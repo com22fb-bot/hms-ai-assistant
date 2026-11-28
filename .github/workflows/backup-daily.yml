@@ -60,6 +60,40 @@ jobs:
         if: success()
         uses: actions/checkout@v4
         with: {sparse-checkout: "scripts\nbackend/app"}
+      - name: Storage (archivos reales + manifiesto sha256) cifrado → R2 storage/
+        # Solo lectura en Supabase Storage; nombre único por corrida (nunca sobrescribe). Funciona con 0 objetos.
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+        run: |
+          set -euo pipefail
+          TS="$(date -u +%Y%m%dT%H%M%SZ)-r${{ github.run_id }}-a${{ github.run_attempt }}"
+          S="$RUNNER_TEMP/st-$TS"; mkdir -p "$S"
+          python3 scripts/backup_storage.py dump "$S/storage"
+          python3 scripts/backup_storage.py verify "$S/storage"
+          CS=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["content_sha256"])' "$S/storage/manifest.json")
+          N=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["object_count"])' "$S/storage/manifest.json")
+          F="$RUNNER_TEMP/donexto-storage-$TS.tar.gpg"
+          tar -C "$S" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - storage \
+            | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 3 --symmetric --cipher-algo AES256 -o "$F" 3<<<"$BACKUP_PASSPHRASE"
+          SHA=$(sha256sum "$F" | cut -d' ' -f1)
+          for i in 1 2 3 4 5; do
+            aws s3 cp "$F" "s3://donexto-backups/storage/$(basename "$F")" --endpoint-url "$R2_ENDPOINT" \
+              --metadata "sha256=$SHA,content-sha256=$CS,objects=$N" --only-show-errors && break
+            [ $i = 5 ] && exit 1; echo "subida falló, reintento $i"; sleep $((i*20))
+          done
+          # verificación: bajar, sha256, descifrar, extraer y recalcular hashes de cada objeto
+          aws s3 cp "s3://donexto-backups/storage/$(basename "$F")" "$F.chk" --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          echo "$SHA  $F.chk" | sha256sum -c --quiet
+          mkdir -p "$S/v" && gpg --batch -q --pinentry-mode loopback --passphrase-fd 3 -d "$F.chk" 3<<<"$BACKUP_PASSPHRASE" | tar -C "$S/v" -xf -
+          python3 scripts/backup_storage.py verify "$S/v/storage"
+          echo "OK storage/$(basename "$F") sha256=$SHA objects=$N content_sha256=$CS"
+          rm -rf "$S" "$F" "$F.chk"
       - name: Checklist · agenda de herramientas y pagos por vencer
         id: agenda
         if: success()
