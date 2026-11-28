@@ -36,6 +36,18 @@ def _req(method, url, key, body=None, headers=None, raw=False):
         return b if raw else (json.loads(b) if b else None)
 
 
+def safe_join(root, *parts):
+    """Une root + bucket + path y rechaza claves que escapen de root (.., absolutas, NUL)."""
+    for part in parts:
+        if not part or "\x00" in part or part.startswith("/") or any(seg in ("..", "") for seg in part.split("/")):
+            raise ValueError(f"clave de Storage no segura: {part!r}")
+    base = os.path.realpath(root)
+    full = os.path.realpath(os.path.join(base, *parts))
+    if os.path.commonpath([base, full]) != base or full == base:
+        raise ValueError(f"clave de Storage fuera del destino: {parts!r}")
+    return full
+
+
 def _q(path):
     return urllib.parse.quote(path, safe="/")
 
@@ -73,7 +85,7 @@ def dump(out, base=None, key=None):
         mb.append({k: b.get(k) for k in ("id", "name", "public", "file_size_limit", "allowed_mime_types")})
         for path, it in sorted(list_objects(base, key, b["id"])):
             data = _req("GET", f"{base}/storage/v1/object/authenticated/{_q(b['id'])}/{_q(path)}", key, raw=True)
-            dst = os.path.join(out, "objects", b["id"], path)
+            dst = safe_join(os.path.join(out, "objects"), b["id"], path)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             with open(dst, "wb") as f:
                 f.write(data)
@@ -106,7 +118,7 @@ def verify(d, root=None):
     m = load(d); root = root or os.path.join(d, "objects"); bad = 0
     ids = {b["id"] for b in m["buckets"]}
     for o in m["objects"]:
-        p = os.path.join(root, o["bucket"], o["path"])
+        p = safe_join(root, o["bucket"], o["path"])
         if o["bucket"] not in ids or not os.path.isfile(p):
             print("FALTA", o["bucket"], o["path"]); bad += 1; continue
         data = open(p, "rb").read()
@@ -120,11 +132,11 @@ def restore_dir(d, target):
     import shutil
     m = load(d)
     for b in m["buckets"]:
-        os.makedirs(os.path.join(target, b["id"]), exist_ok=True)
+        os.makedirs(safe_join(target, b["id"]), exist_ok=True)
     for o in m["objects"]:
-        dst = os.path.join(target, o["bucket"], o["path"])
+        dst = safe_join(target, o["bucket"], o["path"])
         os.makedirs(os.path.dirname(dst), exist_ok=True)
-        shutil.copyfile(os.path.join(d, "objects", o["bucket"], o["path"]), dst)
+        shutil.copyfile(safe_join(os.path.join(d, "objects"), o["bucket"], o["path"]), dst)
     return verify(d, root=target)
 
 
@@ -141,7 +153,7 @@ def restore_url(d, url, key):
             if e.code not in (400, 409):
                 raise
     for o in m["objects"]:
-        data = open(os.path.join(d, "objects", o["bucket"], o["path"]), "rb").read()
+        data = open(safe_join(os.path.join(d, "objects"), o["bucket"], o["path"]), "rb").read()
         h = {"Content-Type": o.get("content_type") or "application/octet-stream", "x-upsert": "false"}
         if o.get("cache_control"):
             h["Cache-Control"] = f"max-age={o['cache_control'].replace('max-age=', '')}"
@@ -223,7 +235,19 @@ def selftest():
         # 3) corrupción detectada
         with open(os.path.join(d1, "objects", "docs", "contrato.pdf"), "ab") as f: f.write(b"x")
         assert not verify(d1)
-    print("SELFTEST OK (0 objetos, 4 objetos/2 buckets, idempotencia, restauración dir+url, corrupción detectada)")
+        # 4) claves maliciosas rechazadas (path traversal)
+        for bad in ("../fuera.txt", "a/../../x", "/abs", "a//b"):
+            try:
+                safe_join(t, "docs", bad); raise AssertionError(f"no rechazó {bad}")
+            except ValueError:
+                pass
+        store["objects"][("docs", "../../escape.txt")] = (b"x", "text/plain")
+        try:
+            dump(os.path.join(t, "c"), base, "fake"); raise AssertionError("dump aceptó traversal")
+        except ValueError:
+            pass
+        assert not os.path.exists(os.path.join(t, "escape.txt"))
+    print("SELFTEST OK (0 objetos, 4 objetos/2 buckets, idempotencia, restauración dir+url, corrupción detectada, traversal rechazado)")
 
 
 if __name__ == "__main__":
