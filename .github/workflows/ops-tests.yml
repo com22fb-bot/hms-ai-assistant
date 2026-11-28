@@ -15,6 +15,8 @@ jobs:
         with: {node-version: '22'}
       - name: Guard de respaldos (Python)
         run: cd scripts && python3 -m unittest tests.test_backup_guard tests.test_log_journal -v
+      - name: Respaldo de Storage y config de Auth (selftest sin red externa)
+        run: python3 scripts/backup_storage.py selftest && python3 scripts/backup_auth_config.py selftest
       - name: Worker backup-cron
         run: node --test workers/backup-cron/index.test.mjs
       - name: Worker backup-watch
