@@ -1,5 +1,7 @@
 # Motor legacy: correcciones D1–D5 y contratos L1–L10 (30-nov-2026)
 
+**Para:** LSCA Héctor M. Salcido Roacho
+
 - **Fecha:** 30-nov-2026 (hora de Chihuahua/CDMX, UTC-6).
 - **Rama:** `fix/motor-legacy-d1-d5`. **Base:** `origin/main` `03d4ab3`. `backend/` es idéntico al SHA del diagnóstico `353ddb9`, verificado con `git diff --quiet`.
 - **Commits:**
@@ -8,7 +10,7 @@
   - `b1883a0`: solo anotación de tipo.
   - `4eed4c0`: solo tests.
   - `220494b`: este informe.
-  - `ab4af1e`: hallazgos de la revisión del PR #222.
+  - `ab4af1e`, `6068d36` y `4590697`: hallazgos de la revisión del PR #222 (REV01–REV06).
 - **Origen:** diagnóstico del DRY-RUN legacy del 30-nov-2026 y brief "Resolución integral: respaldos + motor legacy".
 - **Estado:** LISTO PARA REVISIÓN. No hay merge ni despliegue: los dos requieren la autorización explícita de Héctor.
 - **Privacidad:** el documento no contiene datos personales, correos reales, asuntos reales ni secretos. Todos los fixtures son sintéticos y usan dominios `*.example`.
@@ -67,7 +69,7 @@ Cada vínculo guarda `link_mechanism` en el evento.
 
 ## 2. Matriz de regresión (FASE 5)
 
-Todas las pruebas están en `backend/tests/test_motor_legacy_correcciones.py`, salvo que se indique otra cosa. Cuando "Obtenido" dice "= esperado", la prueba se ejecutó y pasó en `ab4af1e`.
+Todas las pruebas están en `backend/tests/test_motor_legacy_correcciones.py`, salvo que se indique otra cosa. Cuando "Obtenido" dice "= esperado", la prueba se ejecutó y pasó en `4590697`.
 
 | ID | Cat. | Entrada (sintética) | Esperado | Obtenido | Prueba | Estado | Defecto |
 |---|---|---|---|---|---|---|---|
@@ -100,15 +102,15 @@ Todas las pruebas están en `backend/tests/test_motor_legacy_correcciones.py`, s
 | L10-rand1..3 | 23 Orden aleatorio | Tres permutaciones aleatorias con semilla fija | Idéntico al ascendente | = esperado | `test_l10_resultado_identico…` (5) | PASA | L10 |
 | L7 (16+2) | Estados | Matriz 4×4 de estado × tipo de mensaje; caso cerrado | Nunca cambia ni cierra; cerrado no vincula | = esperado | `test_l7_*` | PASA | L7 |
 
-**Control negativo:** los 180 tests del archivo nuevo, ejecutados sobre `main` `03d4ab3`, dan **109 fallan / 71 pasan**. Si se retira el orden cronológico de L10, fallan las 4 permutaciones. Con eso se confirma que los tests detectan los defectos.
+**Control negativo:** los 185 tests del archivo nuevo, ejecutados sobre `main` `03d4ab3`, dan **114 fallan / 71 pasan**. Si se retira el orden cronológico de L10, fallan las 4 permutaciones. Con eso se confirma que los tests detectan los defectos.
 
 ## 3. Pruebas ejecutadas
 
 | Suite | Resultado |
 |---|---|
-| `test_motor_legacy_correcciones.py` (nuevo) | **180 passed** |
-| Suite completa de backend (entorno igual al de CI) | **1175 passed, 93 skipped, 7 xfailed**, 154 subtests passed. Antes: 995 passed / 93 skipped / 7 xfailed. |
-| Integración con Postgres real (CONC-01, PG 17 local desechable) | **49 passed**: 1224 passed y 44 skipped en total. Los 44 omitidos son pruebas R3/CONTACTS que exigen `R3_TEST_ALLOW_LOCAL_DB` y no tocan el motor. No se ejecutaron. |
+| `test_motor_legacy_correcciones.py` (nuevo) | **185 passed** |
+| Suite completa de backend (entorno igual al de CI) | **1180 passed, 93 skipped, 7 xfailed**, 154 subtests passed. Antes: 995 passed / 93 skipped / 7 xfailed. |
+| Integración con Postgres real (CONC-01, PG 17 local desechable) | **49 passed**: 1229 passed y 44 skipped en total. Los 44 omitidos son pruebas R3/CONTACTS que exigen `R3_TEST_ALLOW_LOCAL_DB` y no tocan el motor. No se ejecutaron. |
 | `eval_brain.py --flag both --check` | OK. Aceptación ON 12/12. |
 | Lint (ruff, configuración por defecto; el repo no lo define en CI) | Se corrigieron los hallazgos nuevos de import y uso. Persisten avisos de estilo no bloqueantes (UP017, SIM102, B008 en tests). |
 | Tipos (mypy en los 3 módulos cambiados) | Los mismos 4 errores que en `main`, preexistentes en `brain_v1/analyzer.py` y `case_engine.py`. Ninguno nuevo. |
@@ -132,7 +134,7 @@ La 0.407 de recall no cambia: con el flag OFF el motor legacy no extrae obligaci
 
 ### 4.2 DRY-RUN comparativo de solo lectura sobre los datos actuales
 
-El 30-nov-2026, de 15:27 a 15:28 UTC-6, se ejecutó el motor de `353ddb9` frente al de `ab4af1e` sobre los mismos 1 633 mensajes, en memoria. Las ejecuciones previas sobre `d992c54`, `e592086` y `c1cb7fb` se conservan.
+El 30-nov-2026, de 15:41 a 15:42 UTC-6, se ejecutó el motor de `353ddb9` frente al de `4590697` sobre los mismos 1 633 mensajes, en memoria. Las ejecuciones previas sobre `d992c54`, `e592086`, `c1cb7fb`, `ab4af1e` y `6068d36` se conservan.
 
 **Garantía de solo lectura:**
 
@@ -144,9 +146,9 @@ El 30-nov-2026, de 15:27 a 15:28 UTC-6, se ejecutó el motor de `353ddb9` frente
 | Métrica | Antes (353ddb9) | Después (rama) |
 |---|---|---|
 | action_required (accionables) | 16 | **5** |
-| review | 459 | **228** |
+| review | 459 | **155** |
 | notice | 483 | 505 |
-| informational | 126 | 345 |
+| informational | 126 | 418 |
 | automated / promotional / social / waiting_external | 500 / 21 / 24 / 4 | 501 / 21 / 24 / 4 |
 | Casos nuevos | 5 | **2** |
 | Vínculos nuevos | 8 (a un caso de alerta débil) | 3 (acuses automáticos en el hilo de un caso real, como evidencia) |
@@ -167,12 +169,12 @@ Sobre "casos cuya actividad retrocede": es un caso **preexistente en producción
 
 | De → A | Mensajes |
 |---|---|
-| review → informational | 219 |
+| review → informational | 292 |
 | review → notice | 12 |
 | action_required → notice | 10 (avisos de inicio de sesión) |
 | action_required → automated | 1 (reactivación) |
 
-De las 219 que pasan de review a informational, la mayoría es correo comercial masivo. En la revisión manual se identificaron FN potenciales y se corrigieron, con prueba cada uno:
+De las 292 que pasan de review a informational, la mayoría es correo comercial masivo. En la revisión manual se identificaron FN potenciales y se corrigieron, con prueba cada uno:
 
 - reembolso no afirmado;
 - caída o respaldo fallido;
@@ -185,7 +187,8 @@ Quedan como riesgo residual para el auditor (sección 6):
 - códigos de verificación y mensajes del propio sistema;
 - un "continúe su solicitud";
 - notificaciones bancarias genéricas;
-- avisos de inicio de sesión sin palabras de riesgo.
+- avisos de inicio de sesión sin palabras de riesgo;
+- 73 mensajes que solo eran revisión por el `?` de la query de una URL (REV05): enlaces de acceso y confirmación de cuenta del propio sistema, bolsas de empleo, ofertas de liquidación de deuda de un despacho de cobranza y boletines.
 
 ## 5. Revisión adversarial
 
@@ -203,6 +206,9 @@ Quedan como riesgo residual para el auditor (sección 6):
 | — | Fecha inválida: la ventana de evento fallaba abierta. | Falla cerrada | `test_l6_fecha_invalida…` |
 | REV01 | (Bugbot, PR #222) Una nota propia urgente escalaba el recordatorio, el riesgo y la prioridad del caso. | `process_message(escalate=False)` para la evidencia propia (D4) | `test_rev01` |
 | REV02 | (Bugbot) "any" contaba como negador ("review any suspicious activity"). | Se retira `any` | `test_rev02` (3) |
+| REV04 | (Bugbot) Una nota propia vinculada generaba un evento de severidad 2+ (y notificación). | Evento "Nota propia vinculada" con nivel 1 | `test_rev04` |
+| REV05 | (Bugbot) El `?` de la query de una URL contaba como pregunta y evitaba el aviso de recibo. | `_has_question()` ignora las URLs | `test_rev05` (2) |
+| REV06 | (Bugbot) Al quitar la URL se perdía el `?` final de una pregunta pegada al enlace. | Un `?` seguido de espacio o fin siempre es pregunta | `test_rev06` (2) |
 | REV03 | (Bugbot) "recibo" (verbo) y "comprobante de domicilio" contaban como recibo. Un comprobante tapaba una respuesta humana. | Solo sustantivo de operación. La conversación humana gana. | `test_rev03` (6) |
 
 ## 6. Riesgos residuales (documentados, no ocultos)
@@ -239,4 +245,4 @@ Todo bajo `/workspace/auditorias/evidencia/correcciones_motor_2026-11-30/`:
 
 - `antes/`: evaluación base, y la suite nueva ejecutada sobre `main` (100 fallan / 70 pasan).
 - `despues/`: evaluación y suite completa (con y sin Postgres local).
-- `dryrun/`: guion, cliente de solo lectura y resultados `d992c54`, `e592086`, `c1cb7fb` y final `ab4af1e`. Ninguna ejecución sobrescribió otra.
+- `dryrun/`: guion, cliente de solo lectura y resultados `d992c54`, `e592086`, `c1cb7fb`, `ab4af1e`, `6068d36` y final `4590697`. Ninguna ejecución sobrescribió otra.
