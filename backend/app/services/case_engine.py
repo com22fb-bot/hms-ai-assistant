@@ -623,7 +623,13 @@ def _has_corroborating_evidence(
     if not requester or requester != str(sender_email or "").strip().lower():
         return False
     case_ids = _identifiers(f"{case.get('title') or ''}\n{case.get('summary') or ''}")
-    return bool(case_ids & _identifiers(evidence_text))
+    # R2-D2 (ronda 2, 30-nov-2026): un importe NO identifica un asunto. Pedidos
+    # o cobros distintos del mismo remitente con el mismo importe y el mismo
+    # asunto (p. ej. #A-555 y #B-777 por $499.00, o el cobro de octubre y el de
+    # noviembre por $210.00) se unían por compartir solo el importe. Se exige
+    # al menos un identificador común que no sea un importe.
+    shared = case_ids & _identifiers(evidence_text)
+    return any(not item.startswith("$") for item in shared)
 
 
 def _find_case_by_reply_ids(

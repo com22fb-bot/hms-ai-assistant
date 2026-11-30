@@ -208,6 +208,13 @@ SECURITY_NOTICE_TERMS = (
     "verifica tu correo",
     "confirm your email",
     "confirme la dirección de correo",
+    # R2-D3 (ronda 2, 30-nov-2026): restablecimiento de contraseña y nuevo acceso con
+    # otras redacciones (vistas en el DRY-RUN del 30-nov). La verificación de correo
+    # ("confirma tu correo") NO se añade: el corpus la etiqueta "info" cuando es de la
+    # propia plataforma (D8) y el motor legacy no distingue el remitente verificado.
+    "olvidaste tu contraseña",
+    "forgot your password",
+    "new login",
     "password reset",
     "restablecer contraseña",
     "contraseña restablecida",

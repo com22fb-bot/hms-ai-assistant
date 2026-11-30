@@ -9,6 +9,7 @@ from typing import Any
 
 from postgrest.types import ReturnMethod
 
+from app.services.brain_v1.protected import is_security_or_code
 from app.services.classification_catalog import (
     SECURITY_NOTICE_TERMS,
     identify_sender,
@@ -532,7 +533,11 @@ def _classify_known_vertical(
     region_bit = f" ({region})" if region else ""
 
     if vertical == "social":
-        if _text_has_any(short_text, SECURITY_NOTICE_TERMS):
+        # R2-D1 (ronda 2, 30-nov-2026): la seguridad de una red social conocida
+        # (cambio o restablecimiento de contraseña, código de acceso, actividad
+        # inusual) es un aviso, no ruido social. Se usa también el criterio de
+        # categoría protegida (brain_v1.protected, función pura, sin bandera).
+        if _text_has_any(short_text, SECURITY_NOTICE_TERMS) or is_security_or_code(None, short_text):
             return (
                 "notice",
                 80,
