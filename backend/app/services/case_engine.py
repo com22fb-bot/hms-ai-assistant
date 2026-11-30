@@ -436,7 +436,8 @@ def _event_recipients_compatible(
     - Otro buzón del workspace: solo si ambos se conocen y coinciden; sin ese
       dato no hay contexto suficiente y no se vincula (se crea o revisa aparte).
     """
-    metadata = case.get("metadata") if isinstance(case.get("metadata"), dict) else {}
+    raw_metadata = case.get("metadata")
+    metadata: dict[str, Any] = raw_metadata if isinstance(raw_metadata, dict) else {}
     case_recipients = {
         str(item).strip().lower() for item in (metadata.get("event_recipients") or []) if str(item or "").strip()
     }
