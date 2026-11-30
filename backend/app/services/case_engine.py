@@ -931,6 +931,7 @@ def process_message(
     account_id: str,
     message: dict[str, Any],
     triage_category: str | None = None,
+    escalate: bool = True,
 ) -> tuple[str, str]:
     message_id = str(message["id"])
     allowed, linked_case_id = _scope_guard(
@@ -1130,7 +1131,8 @@ def process_message(
         evidence_only = triage_category == "automated"
         # Un recibo/cancelación/acuse informativo vinculado tampoco escala
         # prioridad, riesgo ni recordatorios (sí cuenta como actividad).
-        no_escalation = evidence_only or triage_category == "informational"
+        # Una nota propia vinculada (D4, escalate=False) tampoco escala.
+        no_escalation = evidence_only or triage_category == "informational" or not escalate
         if no_escalation:
             is_reminder = False
         reminder_count = int(

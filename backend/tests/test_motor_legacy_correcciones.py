@@ -849,3 +849,51 @@ def test_adv10_sin_embargo_no_es_urgencia():
 def test_matriz_compras_y_reservas(mid, subject, body, expected, creates_case):
     result = classify("reservas@viajes-uno.example", subject, body)
     assert result[0] == expected and result[3] is creates_case, (mid, result)
+
+
+# =========================================================================
+# Hallazgos de la revisión automática del PR #222 (Bugbot), con prueba cada uno
+# =========================================================================
+def test_rev01_nota_propia_urgente_no_escala_recordatorio_ni_prioridad():
+    c = case_row("C-r1", thread="t-r1", waiting_on="external", status="in_progress",
+                 last_activity_at=at(3), priority="normal", risk=40)
+    m = msg("r1", A1, OWN_B, "Recordatorio urgente", "Recordatorio urgente: revisar esto hoy, es urgente.", at(4), thread="t-r1")
+    db = world([m], cases=[c])
+    run_pending(db)
+    case = case_of(db, "C-r1")
+    assert link_of(db, "r1") == "C-r1"
+    assert case["reminder_count"] == 0 and case["priority"] == "normal" and case["risk_score"] == 40
+    assert case["waiting_on"] == "external" and case["status"] == "in_progress"
+    titles = [e.get("title") for e in db.tables.get("case_events", []) if e.get("case_id") == "C-r1"]
+    assert "Recordatorio recibido" not in titles, titles
+
+
+def test_rev02_any_ya_no_cuenta_como_negador():
+    assert not scc._SEC_NEGATION_BEFORE.search("please review any ")
+    assert scc._SEC_NEGATION_BEFORE.search("there was no ")
+
+
+@pytest.mark.parametrize("body", [
+    "We detected a new sign-in and ask you to review any suspicious activity on your account.",
+    "Revisa cualquier actividad sospechosa: detectamos un acceso desde un dispositivo nuevo.",
+])
+def test_rev02_any_no_es_negacion(body):
+    assert scc.assess_security(body.lower(), sender="Seguridad <seguridad@servicio.example>").kind == "alert"
+
+
+@pytest.mark.parametrize("text, kind", [
+    ("Hola, recibo tu mensaje y te respondo mañana.", None),
+    ("¿Me envías tu comprobante de domicilio para el trámite?", None),
+    ("Adjunto tu recibo de pago de noviembre.", "paid"),
+    ("Tu recibo electrónico está disponible.", "receipt"),
+    ("Comprobante de transferencia SPEI.", "receipt"),
+])
+def test_rev03_recibo_verbo_y_comprobante_de_domicilio_no_son_recibos(text, kind):
+    assert scc.receipt_kind(text.lower()) == kind
+
+
+def test_rev03_respuesta_humana_con_la_palabra_recibo_va_a_revision():
+    result = classify("Ana Prueba <ana.prueba@empresa-uno.example>", "Re: documentos",
+                      "Te comparto el recibo de pago que me pediste, ¿lo puedes revisar?",
+                      in_reply_to="<orig@empresa-uno.example>")
+    assert result[0] in {"review", "action_required"}, result

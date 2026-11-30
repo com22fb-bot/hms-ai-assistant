@@ -95,7 +95,7 @@ _SEC_NEGATION_BEFORE = re.compile(
     r"\b(?:no|not|never|nunca|didn'?t|did\s+not|haven'?t|have\s+not|hasn'?t|has\s+not|don'?t|do\s+not)\s+"
     r"(?:\w+\s+){0,3}?(?:detect\w*|notic\w*|see|seen|saw|found|find|encontr\w*|observ\w*|vimos|hay|hab[ií]a|registr\w*|identific\w*)\b"
     r"(?:(?!\b(?:but|pero|sin\s+embargo|however)\b).)*$"
-    r"|\b(?:sin|ning[uú]n[ao]?|no|nothing|nada\s+de|zero|cero|any)\s*$",
+    r"|\b(?:sin|ning[uú]n[ao]?|no|nothing|nada\s+de|zero|cero)\s*$",
     re.IGNORECASE,
 )
 _SEC_NEGATION_AFTER = re.compile(
@@ -300,7 +300,15 @@ _RECEIPT_ACK = re.compile(
     re.IGNORECASE,
 )
 # Recibo genérico (sin saldo pendiente detectado): solo aviso, nunca caso ni cierre.
-_RECEIPT_GENERIC = re.compile(r"\b(?:receipt|recibo|ticket\s+de\s+compra|comprobante)\b", re.IGNORECASE)
+# Solo el SUSTANTIVO "recibo"/"comprobante" de una operación: "recibo tu
+# mensaje" (verbo) o "envíame tu comprobante de domicilio" (solicitud) no son
+# recibos (hallazgo de revisión del PR #222).
+_RECEIPT_GENERIC = re.compile(
+    r"\b(?:receipt|(?:tu|su|el|este|nuevo)\s+recibo(?!\s+de\s+domicilio)|"
+    r"recibo\s+(?:de\s+(?:pago|compra|n[oó]mina|luz|agua|gas|tel[eé]fono|servicio|honorarios)|electr[oó]nico|digital|n[oú]m|no\.|#)|"
+    r"ticket\s+de\s+compra|comprobante\s+de\s+(?:pago|compra|operaci[oó]n|transferencia|dep[oó]sito))\b",
+    re.IGNORECASE,
+)
 RECEIPT_SETTLED_KINDS = frozenset({"zero_balance", "refund", "paid", "cancelled", "acknowledgment"})
 
 
@@ -587,6 +595,12 @@ def _classify_known_vertical(
     )
 
 
+OWN_CASE_EVIDENCE_REASON = (
+    "Mensaje de una dirección propia del usuario dentro de un caso abierto; se agrega como evidencia "
+    "sin cambiar de quién se espera la acción ni el estado."
+)
+
+
 def classify_message(
     message: dict[str, Any],
     *,
@@ -627,7 +641,7 @@ def classify_message(
             return (
                 "review",
                 30,
-                "Mensaje de una dirección propia del usuario dentro de un caso abierto; se agrega como evidencia sin cambiar de quién se espera la acción ni el estado.",
+                OWN_CASE_EVIDENCE_REASON,
                 True,
             )
         return (
@@ -760,7 +774,9 @@ def _classify_by_content(
         if "CATEGORY_PERSONAL" in labels or _sender_email(sender) or self_delivered:
             return ("review", max(score, 30), "Mensaje personal sin una solicitud suficientemente clara; requiere revisión humana.", False)
         return ("informational", score, "No se detectó una solicitud operativa clara.", False)
-    if not reasons and not self_delivered and "CATEGORY_PERSONAL" not in labels:
+    if not reasons and not self_delivered and "CATEGORY_PERSONAL" not in labels and not _human_conversation(
+        message, sender, short_text, labels
+    ):
         receipt = receipt_kind(short_text)
         if receipt in RECEIPT_SETTLED_KINDS or receipt == "receipt":
             return ("notice", 60, RECEIPT_NOTICE_REASONS[receipt], False)
@@ -820,6 +836,18 @@ BULK_MAIL_MARKERS = (
 )
 
 
+def _human_conversation(message: dict[str, Any], sender: str, short_text: str, labels: set[str]) -> bool:
+    """Respuesta o pregunta de una persona (no automatizada ni masiva)."""
+    full_body = str(message.get("body_text") or message.get("snippet") or "").lower()
+    if _text_has_any(short_text, BULK_MAIL_MARKERS) or _text_has_any(full_body, BULK_MAIL_MARKERS):
+        return False
+    if _sender_is_automated(sender) or _sender_is_promotional(sender) or is_marketing_local_part(sender):
+        return False
+    if message.get("in_reply_to"):
+        return True
+    return "?" in short_text[:800] and "CATEGORY_PROMOTIONS" not in labels
+
+
 def _review_signal(
     message: dict[str, Any],
     sender: str,
@@ -840,6 +868,9 @@ def _review_signal(
     if receipt == "refund_open":
         return "reembolso o devolución sin confirmar"
     if receipt in RECEIPT_SETTLED_KINDS:
+        if _human_conversation(message, sender, short_text, labels):
+            # Una persona que responde o pregunta gana al comprobante (PR #222).
+            return "respuesta o pregunta de una persona sobre un comprobante"
         return None  # comprobante saldado o acuse: informativo (L9)
     if _text_has_any(short_text, REVIEW_TRANSACTION_TERMS):
         return "transacción o documento comercial"
@@ -1121,6 +1152,9 @@ def classify_pending_messages(
                     account_id=account_id,
                     message=message,
                     triage_category=category,
+                    # D4: una nota propia es evidencia; no es un recordatorio
+                    # del tercero ni escala riesgo/prioridad (revisión PR #222).
+                    escalate=reason != OWN_CASE_EVIDENCE_REASON,
                 )
                 if result == "rejected":
                     raise RuntimeError("process_message rechazó el mensaje por alcance")
