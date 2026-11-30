@@ -836,6 +836,14 @@ BULK_MAIL_MARKERS = (
 )
 
 
+_URL_RE = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
+
+
+def _has_question(short_text: str) -> bool:
+    """'?' de una pregunta, no de la query de una URL (revisión PR #222)."""
+    return "?" in _URL_RE.sub(" ", short_text[:800])
+
+
 def _human_conversation(message: dict[str, Any], sender: str, short_text: str, labels: set[str]) -> bool:
     """Respuesta o pregunta de una persona (no automatizada ni masiva)."""
     full_body = str(message.get("body_text") or message.get("snippet") or "").lower()
@@ -845,7 +853,7 @@ def _human_conversation(message: dict[str, Any], sender: str, short_text: str, l
         return False
     if message.get("in_reply_to"):
         return True
-    return "?" in short_text[:800] and "CATEGORY_PROMOTIONS" not in labels
+    return _has_question(short_text) and "CATEGORY_PROMOTIONS" not in labels
 
 
 def _review_signal(
@@ -888,7 +896,7 @@ def _review_signal(
     automated = _sender_is_automated(sender) or _sender_is_promotional(sender) or is_marketing_local_part(sender)
     if message.get("in_reply_to") and not automated and not bulk:
         return "respuesta dentro de una conversación"
-    if "?" in short_text[:800] and not automated and not bulk and "CATEGORY_PROMOTIONS" not in labels:
+    if _has_question(short_text) and not automated and not bulk and "CATEGORY_PROMOTIONS" not in labels:
         return "pregunta dirigida al usuario"
     email = _sender_email(sender) or ""
     domain = email.rsplit("@", 1)[-1] if "@" in email else ""

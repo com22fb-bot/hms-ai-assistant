@@ -1225,6 +1225,15 @@ def process_message(
                 "humana y no cambia el estado, la prioridad ni la actividad."
             )
             event_level = 1
+        elif not escalate:
+            # D4: nota propia vinculada; evidencia sin escalar (revisión PR #222).
+            event_type = "external_reply"
+            event_title = "Nota propia vinculada"
+            event_description = (
+                "Mensaje de una dirección propia del usuario dentro del caso. "
+                "No cambia el estado, la prioridad ni el riesgo."
+            )
+            event_level = 1
         else:
             event_type = "external_reply"
             event_title = "Nueva evidencia recibida"

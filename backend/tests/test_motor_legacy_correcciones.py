@@ -897,3 +897,19 @@ def test_rev03_respuesta_humana_con_la_palabra_recibo_va_a_revision():
                       "Te comparto el recibo de pago que me pediste, ¿lo puedes revisar?",
                       in_reply_to="<orig@empresa-uno.example>")
     assert result[0] in {"review", "action_required"}, result
+
+
+def test_rev04_nota_propia_vinculada_no_genera_evento_de_alta_severidad():
+    c = case_row("C-r4", thread="t-r4", waiting_on="external", status="in_progress", last_activity_at=at(3))
+    m = msg("r4", A1, OWN_B, "Recordatorio urgente", "Recordatorio urgente: es urgente, revisar hoy.", at(4), thread="t-r4")
+    db = world([m], cases=[c])
+    run_pending(db)
+    events = [e for e in db.tables.get("case_events", []) if e.get("case_id") == "C-r4"]
+    assert events and all(int(e.get("level") or e.get("event_level") or 1) <= 1 for e in events), events
+
+
+@pytest.mark.parametrize("sender", ["tickets@tienda-uno.example", "cobros@empresa-uno.example"])
+def test_rev05_url_con_query_no_es_pregunta(sender):
+    body = "Pago recibido. Gracias. Consulta tu comprobante en https://tienda-uno.example/r?id=123&t=abc"
+    assert classify(sender, "Pago recibido", body)[0] == "notice"
+    assert classify(sender, "Pago recibido", "Pago recibido. ¿Necesitas factura?")[0] == "review"
