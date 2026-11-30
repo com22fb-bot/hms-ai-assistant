@@ -7,14 +7,15 @@ from __future__ import annotations
 
 import os
 import random
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 
 os.environ.setdefault("SUPABASE_URL", "http://127.0.0.1:9")
 os.environ.setdefault("SUPABASE_SECRET_KEY", "dummy-unit-test")
 os.environ["BRAIN_V1_ENABLED"] = "false"
 os.environ["CONTACTS_V1_ENABLED"] = "false"
 
-from tests.fake_supabase import FakeSupabase  # noqa: E402
+from tests.fake_supabase import FakeSupabase
 
 W1, W2 = "00000000-0000-4000-8000-0000000000w1", "00000000-0000-4000-8000-0000000000w2"
 A1, A2, B1 = "acc-u1-buzon-a", "acc-u1-buzon-b", "acc-u2-buzon-a"

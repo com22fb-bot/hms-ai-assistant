@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -8,19 +9,18 @@ from typing import Any
 
 from postgrest.types import ReturnMethod
 
+from app.services.classification_catalog import (
+    SECURITY_NOTICE_TERMS,
+    identify_sender,
+    is_marketing_local_part,
+)
+from app.services.classification_catalog.matching import sender_email as _sender_email
 from app.services.mail_direction import (
     direction_from_labels,
     is_self_delivered,
     normalize_address,
     own_address_set,
 )
-import re
-from app.services.classification_catalog import (
-    identify_sender,
-    is_marketing_local_part,
-    SECURITY_NOTICE_TERMS,
-)
-from app.services.classification_catalog.matching import sender_email as _sender_email
 
 logger = logging.getLogger(__name__)
 
@@ -160,7 +160,9 @@ def _clause_around(text: str, start: int, end: int) -> tuple[str, str]:
 
 
 def _sender_promotional_context(sender: str, labels: set[str] | None) -> bool:
-    from app.services.classification_catalog.matching import sender_domain as _sender_domain
+    from app.services.classification_catalog.matching import (
+        sender_domain as _sender_domain,
+    )
 
     domain = (_sender_domain(sender) or "").lower()
     return bool(
@@ -793,6 +795,16 @@ REVIEW_INCIDENT_TERMS = (
     "incidente", "incident", "falla en", "outage", "aclaración", "aclaracion",
     "reclamación", "reclamacion", "disputa", "dispute", "queja", "complaint",
 )
+# Urgencia operativa, cobranza o salud: el DRY-RUN comparativo del 30-nov-2026
+# mostró avisos de caída/respaldo fallido, cobranza, suspensión de servicio y
+# mensajes de consultorio que sin esto bajaban de revisión a informativo.
+REVIEW_URGENT_TERMS = (
+    "action needed", "action required", "acción requerida", "accion requerida",
+    "requiere tu acción", "requiere tu accion", "will be paused", "going to be paused",
+    "will be suspended", "será suspendid", "sera suspendid", "será pausad", "sera pausad",
+    "cobranza", "extrajudicial", "falló", "fallo:", "failed", "caído", "caido:",
+    "is down", "se cayó", "consultorio", "clínica", "clinica",
+)
 # Proveedores de correo de consumo: señal CONTEXTUAL de remitente persona, solo
 # combinada con la ausencia de marcadores masivos o automáticos.
 CONSUMER_MAIL_DOMAINS = (
@@ -837,6 +849,8 @@ def _review_signal(
         return "trámite oficial o fiscal"
     if _text_has_any(short_text, REVIEW_INCIDENT_TERMS):
         return "incidente o aclaración"
+    if _text_has_any(short_text, REVIEW_URGENT_TERMS):
+        return "urgencia operativa, cobranza o salud"
     # Los marcadores masivos suelen ir al pie: se buscan en el cuerpo completo.
     full_body = str(message.get("body_text") or message.get("snippet") or "").lower()
     bulk = _text_has_any(short_text, BULK_MAIL_MARKERS) or _text_has_any(full_body, BULK_MAIL_MARKERS)
@@ -977,7 +991,11 @@ def classify_pending_messages(
         normalize_subject,
         process_message,
     )
-    from app.services.conc01_fenced_writes import BufferedClient, ClaimLost, commit_fenced
+    from app.services.conc01_fenced_writes import (
+        BufferedClient,
+        ClaimLost,
+        commit_fenced,
+    )
     from app.services.oauth_storage import OAuthStorage
 
     storage = OAuthStorage()

@@ -14,12 +14,27 @@ import re
 
 import pytest
 
-from tests.motor_legacy_world import (
-    A1, A2, B1, OTHER_USER, OWN_A, OWN_B, W1, W2, at, case_of, case_row, link_of, msg, partition,
-    run_pending, shuffled, triage_of, world,
-)
 from app.services import case_engine as ce
 from app.services import safe_case_classifier as scc
+from tests.motor_legacy_world import (
+    A1,
+    A2,
+    B1,
+    OWN_A,
+    OWN_B,
+    W1,
+    W2,
+    at,
+    case_of,
+    case_row,
+    link_of,
+    msg,
+    partition,
+    run_pending,
+    shuffled,
+    triage_of,
+    world,
+)
 
 PROV = "no-reply@cuentas.proveedor-uno.example"
 
@@ -803,3 +818,20 @@ def test_adv09_respuesta_de_soporte_con_formulario_de_reembolso_pide_revision():
         "Gracias por contactarnos. Los reembolsos se manejan a través de este formulario; envíalo con tu cuenta.",
     )
     assert result[0] == "review", result
+
+
+@pytest.mark.parametrize("subject, body", [
+    ("Servicio caído: https://app.servicio.example=403", "Monitor: el sitio respondió 403 durante 10 minutos."),
+    ("Respaldo semanal FALLÓ", "El trabajo de respaldo terminó con error."),
+    ("Your project is going to be paused", "Your project has been inactive and is going to be paused in 7 days."),
+    ("COBRANZA EXTRAJUDICIAL", "Le informamos sobre un adeudo con su cuenta."),
+    ("Nuevo mensaje del consultorio", "Tienes un nuevo mensaje del consultorio. Ingresa para leerlo."),
+])
+def test_adv10_urgencia_operativa_no_baja_a_informativo(subject, body):
+    result = classify("Avisos <avisos@servicio.example>", subject, body)
+    assert result[0] in {"review", "action_required", "notice"}, result
+
+
+def test_adv10_sin_embargo_no_es_urgencia():
+    result = classify("Boletín <hola@tienda.example>", "Novedades", "Sin embargo, hoy tenemos nuevos productos para ti.")
+    assert result[0] not in {"review", "action_required"}, result
