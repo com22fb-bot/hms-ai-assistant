@@ -842,10 +842,14 @@ _URL_RE = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
 def _has_question(short_text: str) -> bool:
     """'?' de una pregunta, no de la query de una URL (revisión PR #222)."""
     window = short_text[:800]
-    # Un '?' al final de una palabra (seguido de espacio o fin) es pregunta,
-    # aunque vaya pegado a un enlace ("…¿lo viste en https://x.example/a?").
-    if re.search(r"\?(?=\s|$)", window):
-        return True
+    # Un '?' sin parámetros detrás (seguido de espacio o del fin REAL del
+    # texto, no del corte de 800) es pregunta, aunque vaya pegado a un enlace
+    # ("…¿lo viste en https://x.example/a?"). Una query "?id=…" cortada justo
+    # en el límite no cuenta (revisión PR #222, REV07).
+    for match in re.finditer(r"\?", window):
+        nxt = short_text[match.end():match.end() + 1]
+        if nxt == "" or nxt.isspace():
+            return True
     return "?" in _URL_RE.sub(" ", window)
 
 

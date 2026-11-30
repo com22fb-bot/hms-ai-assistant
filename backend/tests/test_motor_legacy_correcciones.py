@@ -922,3 +922,10 @@ def test_rev05_url_con_query_no_es_pregunta(sender):
 def test_rev06_pregunta_que_termina_en_enlace_sigue_siendo_pregunta(body):
     assert scc._has_question(body.lower())
     assert classify("Ana Prueba <ana.prueba@empresa-uno.example>", "Documento", body)[0] in {"review", "action_required"}
+
+
+def test_rev07_query_cortada_en_el_limite_no_es_pregunta():
+    prefix = "pago recibido. " + "x" * (799 - len("pago recibido. ") - len("https://t.example/r"))
+    text = prefix + "https://t.example/r?id=123&t=abc"
+    assert text[799] == "?" and not scc._has_question(text)
+    assert scc._has_question("pago recibido. ¿necesitas factura?")
