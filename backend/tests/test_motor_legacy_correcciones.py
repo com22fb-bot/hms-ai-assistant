@@ -913,3 +913,12 @@ def test_rev05_url_con_query_no_es_pregunta(sender):
     body = "Pago recibido. Gracias. Consulta tu comprobante en https://tienda-uno.example/r?id=123&t=abc"
     assert classify(sender, "Pago recibido", body)[0] == "notice"
     assert classify(sender, "Pago recibido", "Pago recibido. ¿Necesitas factura?")[0] == "review"
+
+
+@pytest.mark.parametrize("body", [
+    "Hola, ¿ya revisaste el documento en https://docs.empresa-uno.example/d/123?",
+    "Hola, ¿ya revisaste el documento en https://docs.empresa-uno.example/d/123? Avísame.",
+])
+def test_rev06_pregunta_que_termina_en_enlace_sigue_siendo_pregunta(body):
+    assert scc._has_question(body.lower())
+    assert classify("Ana Prueba <ana.prueba@empresa-uno.example>", "Documento", body)[0] in {"review", "action_required"}

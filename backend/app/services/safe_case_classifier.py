@@ -841,7 +841,12 @@ _URL_RE = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
 
 def _has_question(short_text: str) -> bool:
     """'?' de una pregunta, no de la query de una URL (revisión PR #222)."""
-    return "?" in _URL_RE.sub(" ", short_text[:800])
+    window = short_text[:800]
+    # Un '?' al final de una palabra (seguido de espacio o fin) es pregunta,
+    # aunque vaya pegado a un enlace ("…¿lo viste en https://x.example/a?").
+    if re.search(r"\?(?=\s|$)", window):
+        return True
+    return "?" in _URL_RE.sub(" ", window)
 
 
 def _human_conversation(message: dict[str, Any], sender: str, short_text: str, labels: set[str]) -> bool:
