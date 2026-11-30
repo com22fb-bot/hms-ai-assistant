@@ -835,3 +835,17 @@ def test_adv10_urgencia_operativa_no_baja_a_informativo(subject, body):
 def test_adv10_sin_embargo_no_es_urgencia():
     result = classify("Boletín <hola@tienda.example>", "Novedades", "Sin embargo, hoy tenemos nuevos productos para ti.")
     assert result[0] not in {"review", "action_required"}, result
+
+
+# =========================================================================
+# Matriz FASE 5 · categorías Compras, Reservas y Pagos (fixtures sintéticos)
+# =========================================================================
+@pytest.mark.parametrize("mid, subject, body, expected, creates_case", [
+    ("R01", "Reservación confirmada", "Tu reservación para el 12 de diciembre está confirmada. Código ABC123.", "notice", False),
+    ("R02", "Reservación pendiente de pago",
+     "Tu reservación tiene un pago pendiente; complétalo antes del 5 de diciembre.", "action_required", True),
+    ("C01", "Tu compra", "Gracias por tu compra. Tu pedido 7788 llegará el jueves.", "informational", False),
+])
+def test_matriz_compras_y_reservas(mid, subject, body, expected, creates_case):
+    result = classify("reservas@viajes-uno.example", subject, body)
+    assert result[0] == expected and result[3] is creates_case, (mid, result)
