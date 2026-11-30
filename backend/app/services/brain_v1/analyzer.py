@@ -779,7 +779,8 @@ def _analyze(message: dict[str, Any], *, user_verified: bool | None = None) -> A
     # Resto: el clasificador vigente decide; aquí solo se le pone confianza real.
     from app.services.safe_case_classifier import classify_message
 
-    category, score, reason, actionable = classify_message(message, existing_case=None)
+    # D2 (30-nov-2026): BRAIN_V1 conserva su contrato de respaldo previo a D2.
+    category, score, reason, actionable = classify_message(message, existing_case=None, unknown_sender_review=True)
     if category == "action_required":
         return build("legacy_action", category, True, reason, with_doc=True, protected=prot)
     if category == "review":

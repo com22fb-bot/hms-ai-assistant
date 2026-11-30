@@ -25,12 +25,26 @@ from app.services.classification_catalog.matching import sender_email as _sender
 logger = logging.getLogger(__name__)
 
 
-CLASSIFIER_VERSION = "logistica1-triage-v5"
+CLASSIFIER_VERSION = "logistica1-triage-v6"
 
-# P0.1 (issue #195): alertas de seguridad que REQUIEREN acción del usuario.
-# Se evalúan antes que cualquier regla informativa. Frases condicionales como
-# "si fuiste tú, no necesitas hacer nada" NO cuentan: solo la pregunta directa.
-SECURITY_ACTION_PATTERNS = tuple(
+# Mecanismos de vinculación verificables (case_engine._find_case_for_message).
+STRONG_LINK_MECHANISMS = frozenset({"thread", "reply_headers"})
+
+# P0.1 (issue #195) + D1 (diagnóstico 30-nov-2026): alertas de seguridad que
+# REQUIEREN acción del usuario. Desde D1 la decisión NO depende de que aparezca
+# una frase: se evalúa el contexto de cada coincidencia (cláusula donde aparece,
+# lo que va antes y después) y se separa en
+#   alert          alerta real: pregunta/confirmación dirigida al usuario o una
+#                  detección afirmada ("detectamos…", "we blocked…");
+#   informational  mención condicional ("if you notice…", "si notas…"),
+#                  negada ("no detectamos…") o de consejos;
+#   promotional    publicidad o campaña sin detección afirmada;
+#   reactivation   correo de reactivación ("since you've been gone");
+#   ambiguous      mención sin instrucción ni detección afirmada.
+# Solo "alert" crea acción. El origen automatizado (no-reply) NO invalida una
+# alerta real; el origen promocional solo se ignora si no hay una alerta directa
+# con detección afirmada (una alerta urgente gana a la exclusión promocional).
+SECURITY_DIRECT_PATTERNS = tuple(
     re.compile(p, re.IGNORECASE)
     for p in (
         r"¿\s*fuiste\s+t[uú]\s*\?",
@@ -39,19 +53,174 @@ SECURITY_ACTION_PATTERNS = tuple(
         r"\bconfirm(?:a|e|ar)?\s+que\s+fuiste\s+t[uú]\b",
         r"\bconfirm\s+(?:the\s+)?activity\b",
         r"\bconfirm\s+it\s+was\s+you\b",
-        r"\bactividad\s+sospechosa\b",
-        r"\bsuspicious\s+(?:activity|sign[- ]?in|login)\b",
-        r"\binicio\s+de\s+sesi[oó]n\s+sospechoso\b",
         r"\bintento\s+de\s+inicio\s+de\s+sesi[oó]n\s+(?:sospechoso|bloqueado)\b",
         r"\bbloqueamos\s+un\s+intento\b",
         r"\bblocked\s+(?:a\s+)?(?:suspicious\s+)?sign[- ]?in\s+attempt\b",
         r"\bcritical\s+security\s+alert\b",
         r"\balerta\s+de\s+seguridad\s+cr[ií]tica\b",
+        r"\b(?:your\s+account\s+(?:has\s+been|was|may\s+have\s+been)\s+compromised)\b",
+        r"\btu\s+cuenta\s+(?:ha\s+sido|fue|pudo\s+haber\s+sido)\s+comprometida\b",
     )
 )
+SECURITY_MENTION_PATTERNS = tuple(
+    re.compile(p, re.IGNORECASE)
+    for p in (
+        r"\bactividad\s+sospechosa\b",
+        r"\bsuspicious\s+(?:activity|sign[- ]?in|login)\b",
+        r"\binicio\s+de\s+sesi[oó]n\s+sospechoso\b",
+    )
+)
+# Compatibilidad: el conjunto completo de frases vigiladas.
+SECURITY_ACTION_PATTERNS = SECURITY_DIRECT_PATTERNS + SECURITY_MENTION_PATTERNS
+
+_CLAUSE_BOUNDARY = re.compile(r"[.!\n;]|\?(?=\s)")
+_SEC_CONDITIONAL = re.compile(
+    r"\b(?:if|whenever|should)\s+(?:you\s+)?(?:ever\s+)?(?:notice|see|spot|suspect|detect|think|believe|find|receive|get)\b"
+    r"|\bif\s+there\s+(?:is|are|was|were)\b|\bif\s+there'?s\b|\bin\s+case\s+(?:of|you)\b"
+    r"|\bsi\s+(?:alguna\s+vez\s+)?(?:notas|ves|detectas|sospechas|observas|encuentras|recibes|identificas|hay|existe|notaras|vieras|detectaras|llegas\s+a\s+(?:ver|notar|detectar))\b"
+    r"|\ben\s+caso\s+de\b|\bcuando\s+(?:notes|veas|detectes|sospeches)\b",
+    re.IGNORECASE,
+)
+_SEC_TIPS = re.compile(
+    r"\b(?:learn\s+(?:more|how)|tips?\b|how\s+to\s+(?:spot|recognize|protect|avoid)|consejos?|aprende|"
+    r"c[oó]mo\s+(?:identificar|proteger|reconocer|evitar)|report\s+(?:any|it)|rep[oó]rtala?)",
+    re.IGNORECASE,
+)
+# Negación que GOBIERNA la frase: un verbo de detección negado en la misma
+# cláusula ("no detectamos…", "we did not detect any…") o un negador justo
+# antes ("sin actividad sospechosa", "no suspicious login"). Un "No" suelto al
+# inicio de la cláusula ("No reconocemos este dispositivo: detectamos…") NO
+# anula la alerta (hallazgo de la revisión adversarial).
+_SEC_NEGATION_BEFORE = re.compile(
+    r"\b(?:no|not|never|nunca|didn'?t|did\s+not|haven'?t|have\s+not|hasn'?t|has\s+not|don'?t|do\s+not)\s+"
+    r"(?:\w+\s+){0,3}?(?:detect\w*|notic\w*|see|seen|saw|found|find|encontr\w*|observ\w*|vimos|hay|hab[ií]a|registr\w*|identific\w*)\b"
+    r"(?:(?!\b(?:but|pero|sin\s+embargo|however)\b).)*$"
+    r"|\b(?:sin|ning[uú]n[ao]?|no|nothing|nada\s+de|zero|cero|any)\s*$",
+    re.IGNORECASE,
+)
+_SEC_NEGATION_AFTER = re.compile(
+    r"^\W*(?:(?:was|were|has\s+been|have\s+been|fue)\s+)?(?:not|no)\b|^\W*(?:ninguna|none|no\s+detectada)\b",
+    re.IGNORECASE,
+)
+_SEC_ASSERTION = re.compile(
+    r"\b(?:we\s+(?:have\s+)?(?:detected|noticed|blocked|found|observed|identified|saw|stopped)|"
+    r"(?:detected|noticed|blocked|observed)\s+(?:a|an|some|unusual|suspicious)|"
+    r"there\s+(?:was|were|has\s+been)|"
+    r"(?:hemos\s+)?(?:detectamos|detectado|notamos|observamos|identificamos|bloqueamos|registramos)|"
+    r"se\s+detect[oó]|hubo|someone\s+(?:tried|signed|logged|used)|alguien\s+(?:intent[oó]|inici[oó]|us[oó]))\b",
+    re.IGNORECASE,
+)
+_SEC_USER_ACTION = re.compile(
+    r"\b(?:(?:change|reset|update|secure)\s+your\s+(?:password|account)|"
+    r"cambi(?:a|e|ar)\s+(?:tu|su)\s+contrase[nñ]a|restablece|protege\s+tu\s+cuenta|"
+    r"revis(?:a|e|ar)\s+(?:tu|su|la|esta)\s+(?:cuenta|actividad)|review\s+(?:your|the|this)\s+(?:activity|account|sign-?in)|"
+    r"if\s+(?:this|it)\s+was(?:n'?t|\s+not)\s+you|if\s+you\s+did(?:n'?t|\s+not)|si\s+no\s+fuiste\s+t[uú]|"
+    r"was\s+(?:this|it)\s+you|fuiste\s+t[uú]\s*\?)",
+    re.IGNORECASE,
+)
+_SEC_REACTIVATION = re.compile(
+    r"since\s+you'?ve\s+been\s+(?:gone|away)|we\s+miss\s+you|te\s+extra[nñ]amos|welcome\s+back|"
+    r"bienvenid[oa]\s+de\s+(?:nuevo|vuelta)|come\s+back|it'?s\s+been\s+a\s+while|ha\s+pasado\s+(?:un\s+tiempo|mucho)|"
+    r"\breactiv(?:ate|a|ar)\b",
+    re.IGNORECASE,
+)
+_PROMO_SUBDOMAINS = ("return.", "news.", "newsletter.", "marketing.", "promo.", "promos.", "mkt.", "campaigns.")
+
+
+class SecurityAssessment(tuple):
+    """(kind, motivo). kind ∈ {alert, informational, promotional, reactivation, ambiguous} o None."""
+
+    __slots__ = ()
+
+    def __new__(cls, kind: str | None, why: str = ""):
+        return super().__new__(cls, (kind, why))
+
+    @property
+    def kind(self) -> str | None:
+        return self[0]
+
+    @property
+    def why(self) -> str:
+        return self[1]
+
+
+def _clause_around(text: str, start: int, end: int) -> tuple[str, str]:
+    """Texto de la misma cláusula antes y después de la coincidencia (no una ventana fija)."""
+    before_cut = 0
+    for boundary in _CLAUSE_BOUNDARY.finditer(text, 0, start):
+        before_cut = boundary.end()
+    after = _CLAUSE_BOUNDARY.search(text, end)
+    after_cut = after.start() if after else len(text)
+    before = text[before_cut:start]
+    # Ventana auxiliar (no única): como máximo las 12 palabras previas.
+    words = before.split()
+    if len(words) > 12:
+        before = " ".join(words[-12:])
+    return before, text[end:after_cut]
+
+
+def _sender_promotional_context(sender: str, labels: set[str] | None) -> bool:
+    from app.services.classification_catalog.matching import sender_domain as _sender_domain
+
+    domain = (_sender_domain(sender) or "").lower()
+    return bool(
+        _sender_is_promotional(sender)
+        or is_marketing_local_part(sender)
+        or (labels and "CATEGORY_PROMOTIONS" in labels)
+        or any(domain.startswith(prefix) for prefix in _PROMO_SUBDOMAINS)
+    )
+
+
+def assess_security(text: str, *, sender: str = "", labels: set[str] | None = None) -> SecurityAssessment:
+    """D1: clasifica una mención de seguridad por su contexto (ver comentario superior)."""
+    value = text or ""
+    direct_real = mention_real = False
+    saw_conditional = saw_negation = saw_mention = saw_any = False
+    for kind, patterns in (("direct", SECURITY_DIRECT_PATTERNS), ("mention", SECURITY_MENTION_PATTERNS)):
+        for pattern in patterns:
+            for match in pattern.finditer(value):
+                saw_any = True
+                before, after = _clause_around(value, match.start(), match.end())
+                if _SEC_CONDITIONAL.search(before) or _SEC_TIPS.search(before):
+                    saw_conditional = True
+                    continue
+                if _SEC_NEGATION_BEFORE.search(before) or _SEC_NEGATION_AFTER.search(after):
+                    saw_negation = True
+                    continue
+                if kind == "direct":
+                    direct_real = True
+                else:
+                    saw_mention = True
+                    if _SEC_ASSERTION.search(before) or _SEC_ASSERTION.search(after) or _SEC_USER_ACTION.search(value):
+                        mention_real = True
+    if not saw_any:
+        return SecurityAssessment(None)
+    promotional = _sender_promotional_context(sender, labels)
+    reactivation = bool(_SEC_REACTIVATION.search(value))
+    if promotional or reactivation:
+        # Una alerta urgente gana a la exclusión: pregunta/confirmación directa
+        # Y una detección afirmada. Lo demás es campaña o reactivación.
+        if direct_real and _SEC_ASSERTION.search(value):
+            return SecurityAssessment("alert", "alerta directa con detección afirmada (remitente promocional)")
+        return SecurityAssessment(
+            "reactivation" if reactivation else "promotional",
+            "frase de seguridad dentro de un correo de reactivación" if reactivation
+            else "frase de seguridad dentro de publicidad",
+        )
+    if direct_real:
+        return SecurityAssessment("alert", "pregunta o confirmación de actividad dirigida al usuario")
+    if mention_real:
+        return SecurityAssessment("alert", "actividad sospechosa afirmada con instrucción o detección")
+    if saw_conditional or saw_negation:
+        return SecurityAssessment("informational", "mención condicional, negada o de consejos")
+    if saw_mention:
+        return SecurityAssessment("ambiguous", "mención sin instrucción ni detección afirmada")
+    return SecurityAssessment("ambiguous", "mención sin contexto suficiente")
+
 
 # P0.2 (issue #195): mensajes que, aun relacionados con un caso abierto, son
 # informativos (no crean acción pendiente ni cierran el caso por sí solos).
+# Se conserva por compatibilidad; desde L9 la decisión la toma receipt_kind().
 INFORMATIONAL_UPDATE_TERMS = (
     "pago recibido", "pago realizado", "pago exitoso", "pago aplicado",
     "hemos recibido tu pago", "recibimos tu pago", "tu pago fue recibido",
@@ -62,9 +231,67 @@ INFORMATIONAL_UPDATE_TERMS = (
     "has been cancelled", "has been canceled",
 )
 
+# L9: recibos. Se distingue el TIPO de comprobante en vez de buscar subcadenas
+# ("pagada" estaba dentro de "impagada"). No se extraen ni inventan importes.
+_RECEIPT_ZERO = re.compile(
+    r"\b(?:saldo|balance)(?:\s+(?:pendiente|actual|due|restante))?\s*:?\s*\$\s?0(?:[.,]00)?(?![\d.,]*[1-9])|"
+    r"\bsaldo\s+cero\b|\bzero\s+balance\b|\bno\s+(?:tienes|hay)\s+saldo\s+pendiente\b|\bno\s+balance\s+due\b|\bnothing\s+(?:is\s+)?due\b",
+    re.IGNORECASE,
+)
+_RECEIPT_PENDING = re.compile(
+    r"\b(?:unpaid|not\s+(?:been\s+)?paid|no\s+(?:ha\s+sido\s+)?pagad[oa]|sin\s+pagar|impag\w*|pendiente\s+de\s+pago|pago\s+pendiente|"
+    r"payment\s+(?:is\s+)?(?:due|pending|required|failed|declined)|balance\s+due|amount\s+due|saldo\s+(?:pendiente|a\s+pagar|por\s+pagar|restante|deudor)|"
+    r"remaining\s+balance|adeudo|vencid[oa]|overdue|past\s+due|pago\s+parcial|partial\s+payment|abono\s+parcial|"
+    r"pago\s+(?:rechazado|declinado)|por\s+pagar|total\s+a\s+pagar)\b",
+    re.IGNORECASE,
+)
+_RECEIPT_REFUND = re.compile(r"\b(?:reembolso|refund(?:ed)?|devoluci[oó]n)\b", re.IGNORECASE)
+_RECEIPT_PAID = re.compile(
+    r"\b(?:pago\s+(?:recibido|realizado|exitoso|aplicado|confirmado)|hemos\s+recibido\s+tu\s+pago|recibimos\s+tu\s+pago|"
+    r"tu\s+pago\s+fue\s+(?:recibido|aplicado)|payment\s+(?:received|successful|confirmed)|thank\s+you\s+for\s+your\s+payment|"
+    r"gracias\s+por\s+tu\s+pago|pagad[oa]|paid(?:\s+in\s+full)?|comprobante\s+de\s+pago|recibo\s+de\s+pago)\b",
+    re.IGNORECASE,
+)
+_RECEIPT_CANCELLED = re.compile(
+    r"\b(?:cancelaci[oó]n\s+confirmada|(?:fue|ha\s+sido)\s+cancelad[oa]|subscription\s+cancell?ed|has\s+been\s+cancell?ed)\b",
+    re.IGNORECASE,
+)
+_RECEIPT_ACK = re.compile(
+    r"\b(?:acuse\s+de\s+recibo|hemos\s+recibido\s+tu\s+(?:solicitud|mensaje|correo)|recibimos\s+tu\s+(?:solicitud|mensaje|correo)|"
+    r"we\s+(?:have\s+)?received\s+your\s+(?:request|message|email)|acknowledg(?:e)?ment)\b",
+    re.IGNORECASE,
+)
+# Recibo genérico (sin saldo pendiente detectado): solo aviso, nunca caso ni cierre.
+_RECEIPT_GENERIC = re.compile(r"\b(?:receipt|recibo|ticket\s+de\s+compra|comprobante)\b", re.IGNORECASE)
+RECEIPT_SETTLED_KINDS = frozenset({"zero_balance", "refund", "paid", "cancelled", "acknowledgment"})
+
+
+def receipt_kind(text: str) -> str | None:
+    """L9: zero_balance | pending | refund | paid | cancelled | acknowledgment | receipt | None.
+
+    El saldo cero se evalúa primero ("saldo pendiente: $0.00" es saldo cero); un
+    saldo pendiente o un pago parcial ganan a "pagado".
+    """
+    value = text or ""
+    if _RECEIPT_ZERO.search(value):
+        return "zero_balance"
+    if _RECEIPT_PENDING.search(value):
+        return "pending"
+    if _RECEIPT_REFUND.search(value):
+        return "refund"
+    if _RECEIPT_PAID.search(value):
+        return "paid"
+    if _RECEIPT_CANCELLED.search(value):
+        return "cancelled"
+    if _RECEIPT_ACK.search(value):
+        return "acknowledgment"
+    if _RECEIPT_GENERIC.search(value):
+        return "receipt"
+    return None
+
 
 def requires_security_action(text: str) -> bool:
-    return any(p.search(text) for p in SECURITY_ACTION_PATTERNS)
+    return assess_security(text).kind == "alert"
 
 PROMOTIONAL_MARKERS = (
     "newsletter",
@@ -325,7 +552,12 @@ def classify_message(
     *,
     existing_case: dict[str, Any] | None,
     own_addresses: set[str] | None = None,
+    unknown_sender_review: bool = False,
 ) -> tuple[str, int, str, bool]:
+    """Clasificación legacy. unknown_sender_review=True conserva la regla previa
+    a D2 (cualquier remitente con dirección válida → revisión); solo la usa
+    BRAIN_V1 (apagado) como respaldo de su regla "ambiguous", para no cambiar su
+    contrato. El motor legacy usa el valor por omisión (D2)."""
     labels = {str(item).upper() for item in (message.get("labels") or [])}
     sender = str(message.get("sender") or "")
     subject = str(message.get("subject") or "")
@@ -345,8 +577,19 @@ def classify_message(
 
     # H4 (issue #195): un mensaje de otra dirección propia confirmada (otro
     # buzón conectado del mismo usuario) no es de un tercero externo.
+    # D4: si pertenece a un caso abierto (hilo, In-Reply-To/References o
+    # evidencia corroborada) se vincula como EVIDENCIA: "review" está en
+    # _INFORMATIVE_TRIAGE de case_engine, así que no cambia waiting_on ni el
+    # estado, no crea caso ni convierte la nota propia en compromiso externo.
     own = own_address_set(own_addresses)
     if own and normalize_address(sender) in own:
+        if existing_case is not None:
+            return (
+                "review",
+                30,
+                "Mensaje de una dirección propia del usuario dentro de un caso abierto; se agrega como evidencia sin cambiar de quién se espera la acción ni el estado.",
+                True,
+            )
         return (
             "review",
             30,
@@ -354,19 +597,32 @@ def classify_message(
             False,
         )
 
-    # P0.1: una alerta que pide confirmar actividad o reporta actividad
-    # sospechosa requiere acción; ninguna regla informativa posterior la anula.
-    if requires_security_action(short_text):
+    # P0.1 + D1: solo una alerta REAL (contexto evaluado) requiere acción;
+    # ninguna regla informativa posterior la anula. Una mención condicional,
+    # negada o ambigua queda como aviso sin caso; una frase de seguridad dentro
+    # de publicidad o reactivación sigue el flujo normal (promoción/automatizado).
+    security = assess_security(short_text, sender=sender, labels=labels)
+    if security.kind == "alert":
         return (
             "action_required",
             90,
             "Alerta de seguridad que pide confirmar una actividad o reporta actividad sospechosa. Verifica desde el sitio oficial, no desde enlaces del correo.",
             True,
         )
+    if security.kind in {"informational", "ambiguous"} and existing_case is None:
+        return (
+            "notice",
+            80,
+            f"Aviso de seguridad informativo ({security.why}); no pide una acción concreta.",
+            False,
+        )
 
-    # P0.2: un caso abierto relacionado no convierte un recibo pagado o una
-    # cancelación en acción pendiente. Se vincula como evidencia informativa.
-    if existing_case is not None and _text_has_any(short_text, INFORMATIONAL_UPDATE_TERMS):
+    # P0.2 + L9: un caso abierto relacionado no convierte un recibo pagado, un
+    # saldo cero, un reembolso, una cancelación o un acuse en acción pendiente.
+    # Se vincula como evidencia informativa, sin cerrar el caso. Un saldo
+    # pendiente o un pago parcial NO es informativo: sigue la clasificación.
+    receipt = receipt_kind(short_text)
+    if existing_case is not None and receipt in RECEIPT_SETTLED_KINDS:
         return (
             "informational",
             40,
@@ -394,17 +650,28 @@ def classify_message(
     if "CATEGORY_FORUMS" in labels:
         return ("informational", 10, "Mensaje de foro o lista informativa.", False)
     if _sender_is_automated(sender):
+        # L8: un acuse automático dentro del hilo de un caso (hilo o
+        # In-Reply-To/References, nunca clave de evento ni asunto) se vincula
+        # como evidencia informativa. No es acción, no es respuesta humana y
+        # case_engine no cambia por él waiting_on, prioridad, estado ni actividad.
+        if existing_case is not None and existing_case.get("_link_mechanism") in STRONG_LINK_MECHANISMS:
+            return (
+                "automated",
+                10,
+                "Acuse automático dentro del hilo de un caso abierto; se agrega como evidencia sin cambiar el estado, la prioridad ni de quién se espera la acción.",
+                True,
+            )
         return ("automated", 10, "Remitente automatizado sin una solicitud humana directa.", False)
     if existing_case is not None:
         # P0.2: el mensaje sigue la clasificación por su propio contenido; el
         # caso abierto solo determina la vinculación (existing_case viene de
         # hilo, In-Reply-To/References o evidencia corroborada, nunca del
         # asunto solo).
-        linked = _classify_by_content(message, subject, short_text, labels, self_delivered)
+        linked = _classify_by_content(message, subject, short_text, labels, self_delivered, unknown_sender_review)
         if linked[0] == "action_required":
             return linked
         return (linked[0], linked[1], "Continuación de un caso abierto: " + linked[2], True)
-    return _classify_by_content(message, subject, short_text, labels, self_delivered)
+    return _classify_by_content(message, subject, short_text, labels, self_delivered, unknown_sender_review)
 
 
 def _classify_by_content(
@@ -413,6 +680,7 @@ def _classify_by_content(
     short_text: str,
     labels: set[str],
     self_delivered: bool,
+    unknown_sender_review: bool = False,
 ) -> tuple[str, int, str, bool]:
     sender = str(message.get("sender") or "")
 
@@ -440,9 +708,108 @@ def _classify_by_content(
     if score >= 70 and reasons:
         prefix = "Nota enviada a la misma cuenta: " if self_delivered else "Se detectó que "
         return ("action_required", score, prefix + ", ".join(reasons) + ".", True)
-    if "CATEGORY_PERSONAL" in labels or _sender_email(sender) or self_delivered:
-        return ("review", max(score, 30), "Mensaje personal sin una solicitud suficientemente clara; requiere revisión humana.", False)
+    # D2: una dirección de remitente válida YA NO es señal de relevancia (antes
+    # "or _sender_email(sender)" mandaba casi todo a revisión). La revisión
+    # exige una señal positiva verificable; sin ninguna, el mensaje es
+    # informativo. Umbral documentado en docs/auditorias/motor_legacy_correcciones_2026-11-30.md.
+    # L9: un comprobante saldado (pagado, saldo cero, reembolso, cancelación,
+    # acuse o recibo genérico) SIN caso es un AVISO: visible, sin obligación
+    # pendiente, sin crear caso. No se extraen ni inventan importes.
+    if unknown_sender_review:
+        # Contrato previo a D2, exclusivo de BRAIN_V1 (ver classify_message).
+        if "CATEGORY_PERSONAL" in labels or _sender_email(sender) or self_delivered:
+            return ("review", max(score, 30), "Mensaje personal sin una solicitud suficientemente clara; requiere revisión humana.", False)
+        return ("informational", score, "No se detectó una solicitud operativa clara.", False)
+    if not reasons and not self_delivered and "CATEGORY_PERSONAL" not in labels:
+        receipt = receipt_kind(short_text)
+        if receipt in RECEIPT_SETTLED_KINDS or receipt == "receipt":
+            return ("notice", 60, RECEIPT_NOTICE_REASONS[receipt], False)
+    review_signal = _review_signal(message, sender, short_text, labels, self_delivered, reasons)
+    if review_signal:
+        return ("review", max(score, 30), f"Requiere revisión humana: {review_signal}; sin una solicitud suficientemente clara.", False)
     return ("informational", score, "No se detectó una solicitud operativa clara.", False)
+
+
+# D2: señales positivas de revisión (transacción, incidente, obligación).
+REVIEW_TRANSACTION_TERMS = (
+    "factura", "invoice", "cfdi", "estado de cuenta", "account statement",
+    "cotización", "cotizacion", "quotation", "contrato", "contract",
+    "monto a pagar", "amount due", "balance due", "saldo pendiente",
+)
+_SCHEDULED_RE = re.compile(r"\b(?:citas?|appointments?|consulta\s+m[eé]dica)\b", re.IGNORECASE)
+RECEIPT_NOTICE_REASONS = {
+    "paid": "Comprobante de pago: aviso sin obligación pendiente; no crea caso.",
+    "zero_balance": "Saldo cero: aviso sin obligación pendiente; no crea caso.",
+    "refund": "Reembolso o devolución: aviso sin obligación pendiente; no crea caso.",
+    "cancelled": "Cancelación confirmada: aviso sin obligación pendiente; no crea caso.",
+    "acknowledgment": "Acuse de recibo: aviso sin obligación pendiente; no crea caso.",
+    "receipt": "Recibo o ticket sin saldo pendiente detectado: aviso; no crea caso.",
+}
+# Trámites oficiales o fiscales (categoría protegida): revisión, nunca informativo.
+REVIEW_OFFICIAL_TERMS = (
+    "constancia", "situación fiscal", "situacion fiscal", "trámite", "tramite",
+    "requerimiento", "citatorio", "notificación oficial", "notificacion oficial",
+    "multa", "infracción", "infraccion", "declaración anual", "declaracion anual",
+)
+REVIEW_INCIDENT_TERMS = (
+    "incidente", "incident", "falla en", "outage", "aclaración", "aclaracion",
+    "reclamación", "reclamacion", "disputa", "dispute", "queja", "complaint",
+)
+# Proveedores de correo de consumo: señal CONTEXTUAL de remitente persona, solo
+# combinada con la ausencia de marcadores masivos o automáticos.
+CONSUMER_MAIL_DOMAINS = (
+    "gmail.com", "googlemail.com", "yahoo.com", "yahoo.com.mx", "ymail.com", "hotmail.com",
+    "hotmail.es", "outlook.com", "outlook.es", "live.com", "live.com.mx", "msn.com",
+    "icloud.com", "me.com", "mac.com", "aol.com", "proton.me", "protonmail.com",
+    "prodigy.net.mx", "gmx.com",
+)
+BULK_MAIL_MARKERS = (
+    "unsubscribe", "darte de baja", "darse de baja", "cancelar suscripción", "cancelar suscripcion",
+    "view in browser", "ver en el navegador", "ver en tu navegador", "preferencias de correo",
+    "email preferences", "manage preferences",
+)
+
+
+def _review_signal(
+    message: dict[str, Any],
+    sender: str,
+    short_text: str,
+    labels: set[str],
+    self_delivered: bool,
+    reasons: list[str],
+) -> str | None:
+    if self_delivered:
+        return "nota enviada a la misma cuenta"
+    if "CATEGORY_PERSONAL" in labels:
+        return "el proveedor lo marca como personal"
+    if reasons:
+        return ", ".join(reasons)
+    receipt = receipt_kind(short_text)
+    if receipt == "pending":
+        return "saldo, pago pendiente o vencimiento"
+    if receipt in RECEIPT_SETTLED_KINDS:
+        return None  # comprobante saldado o acuse: informativo (L9)
+    if _text_has_any(short_text, REVIEW_TRANSACTION_TERMS):
+        return "transacción o documento comercial"
+    if _SCHEDULED_RE.search(short_text):
+        return "cita o compromiso agendado"
+    if _text_has_any(short_text, REVIEW_OFFICIAL_TERMS):
+        return "trámite oficial o fiscal"
+    if _text_has_any(short_text, REVIEW_INCIDENT_TERMS):
+        return "incidente o aclaración"
+    # Los marcadores masivos suelen ir al pie: se buscan en el cuerpo completo.
+    full_body = str(message.get("body_text") or message.get("snippet") or "").lower()
+    bulk = _text_has_any(short_text, BULK_MAIL_MARKERS) or _text_has_any(full_body, BULK_MAIL_MARKERS)
+    automated = _sender_is_automated(sender) or _sender_is_promotional(sender) or is_marketing_local_part(sender)
+    if message.get("in_reply_to") and not automated and not bulk:
+        return "respuesta dentro de una conversación"
+    if "?" in short_text[:800] and not automated and not bulk and "CATEGORY_PROMOTIONS" not in labels:
+        return "pregunta dirigida al usuario"
+    email = _sender_email(sender) or ""
+    domain = email.rsplit("@", 1)[-1] if "@" in email else ""
+    if domain in CONSUMER_MAIL_DOMAINS and not automated and not bulk:
+        return "remitente persona (proveedor de consumo) sin marcadores masivos"
+    return None
 
 
 def _mark_without_case(
@@ -544,6 +911,16 @@ def _claim_message_token(client: Any, message_id: str) -> str | None:
     return None
 
 
+def _chronological_key(message: dict[str, Any]) -> tuple[int, float, str]:
+    """L10: orden total determinista (fecha UTC válida, id); sin fecha válida, al final."""
+    from app.services.case_engine import parse_timestamp
+
+    moment = parse_timestamp(message.get("received_at"))
+    if moment is None:
+        return (1, 0.0, str(message.get("id") or ""))
+    return (0, moment.timestamp(), str(message.get("id") or ""))
+
+
 def classify_pending_messages(
     *,
     account_id: str,
@@ -586,13 +963,19 @@ def classify_pending_messages(
             row.get("email")
             for row in _rows(
                 client.table("communication_accounts")
-                .select("email")
+                .select("email,workspace_id")
                 .eq("workspace_id", workspace_id)
                 .execute()
             )
+            if str(row.get("workspace_id") or workspace_id) == str(workspace_id)
         )
-    except Exception:
-        pass
+    except Exception as error:
+        # Revisión adversarial (D4): antes el error se ignoraba y una nota del
+        # otro buzón propio podía tratarse como de un tercero (falla abierta).
+        # Ahora el lote no se procesa: nada se escribe y se reintenta después.
+        raise RuntimeError(
+            "No se pudieron leer los buzones propios del workspace; el lote se omite (falla cerrado)."
+        ) from error
 
     if message_ids is not None and not message_ids:
         messages: list[dict[str, Any]] = []
@@ -612,8 +995,12 @@ def classify_pending_messages(
             query = query.in_("id", list(dict.fromkeys(message_ids)))
         if received_after:
             query = query.gte("received_at", received_after)
+        # La SELECCIÓN del lote no cambia (los más recientes primero, como en
+        # producción); L10: el lote seleccionado se PROCESA en orden
+        # cronológico ascendente y determinista (fecha, id), igual que el
+        # DRY-RUN, para que la respuesta se vea después de su mensaje padre.
         response = query.order("received_at", desc=True).limit(safe_limit).execute()
-        messages = _rows(response)
+        messages = sorted(_rows(response), key=_chronological_key)
 
     from app.services.brain_v1 import brain_v1_enabled
 

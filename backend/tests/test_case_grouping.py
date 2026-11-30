@@ -14,12 +14,16 @@ class _Q:
     def eq(self, c, v): self.f.append(("eq", c, v)); return self
     def in_(self, c, v): return self
     def gte(self, c, v): self.f.append(("gte", c, v)); return self
+    def lte(self, c, v): self.f.append(("lte", c, v)); return self
     def order(self, *_a, **_k): return self
     def limit(self, *_): return self
     def execute(self):
         self.log.append(self.f)
-        hit = ("eq", "metadata->>event_key", "google:security_alert") in self.f
-        return type("R", (), {"data": [{"id": "case-1"}] if hit else []})()
+        hit = ("eq", "metadata->>event_key", "google.com:security_alert") in self.f
+        row = {"id": "case-1", "workspace_id": "ws-1", "account_id": "acc-yahoo",
+               "opened_at": "2026-10-08T10:00:00+00:00", "last_activity_at": "2026-10-08T10:00:00+00:00",
+               "metadata": {"event_key": "google.com:security_alert"}}
+        return type("R", (), {"data": [row] if hit else []})()
 
 
 class _C:
@@ -34,9 +38,10 @@ class EventKeyTests(unittest.TestCase):
         self.assertEqual(ce.brand_of_email("avisos@e.bbva.com.mx"), "bbva")
 
     def test_keys(self):
-        self.assertEqual(ce.event_key_for("no-reply@accounts.google.com", "Alerta de seguridad"), ("google:security_alert", 7))
-        self.assertEqual(ce.event_key_for("no-reply@accounts.google.com", "Alerta de seguridad para hmcelinfo@gmail.com"), ("google:security_alert", 7))
-        self.assertEqual(ce.event_key_for("noreply@google.com", "Código de verificación de Google"), ("google:verification_code", 1))
+        # D5 (30-nov-2026): la clave usa el dominio registrable, no la marca truncada.
+        self.assertEqual(ce.event_key_for("no-reply@accounts.google.com", "Alerta de seguridad"), ("google.com:security_alert", 7))
+        self.assertEqual(ce.event_key_for("no-reply@accounts.google.com", "Alerta de seguridad para hmcelinfo@gmail.com"), ("google.com:security_alert", 7))
+        self.assertEqual(ce.event_key_for("noreply@google.com", "Código de verificación de Google"), ("google.com:verification_code", 1))
         self.assertIsNone(ce.event_key_for("ventas@tienda.com", "Tu pedido"))
 
     def test_mask(self):
@@ -47,13 +52,15 @@ class EventKeyTests(unittest.TestCase):
         client = _C()
         found = ce._find_case_for_message(client=client, account_id="acc-yahoo", thread_id=None,
                                           normalized_subject="alerta de seguridad para x",
-                                          workspace_id="ws-1", event_key="google:security_alert",
+                                          workspace_id="ws-1", event_key="google.com:security_alert",
                                           received_at="2026-10-09T10:00:00+00:00", window_days=7)
-        self.assertEqual(found, {"id": "case-1"})
+        self.assertEqual(found["id"], "case-1")
+        self.assertEqual(found[ce.LINK_MECHANISM_KEY], "event_key")
         q = client.log[0]
         self.assertIn(("eq", "workspace_id", "ws-1"), q)
         self.assertNotIn(("eq", "account_id", "acc-yahoo"), q)
         self.assertTrue(any(f[0] == "gte" for f in q))
+        self.assertTrue(any(f[0] == "lte" for f in q))  # L6: ventana simétrica
 
 
 if __name__ == "__main__":

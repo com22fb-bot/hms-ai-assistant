@@ -108,6 +108,34 @@ def brand_of_email(email: str | None) -> str:
     return labels[-1] if labels else ""
 
 
+# D5 (diagnóstico 30-nov-2026): la CLAVE DE EVENTO ya no usa la marca visual
+# (brand_of_email descarta el TLD y x.com / x.ai daban la misma "x"). Usa el
+# dominio registrable completo (etiqueta + sufijo, con sufijos de dos niveles
+# como com.mx o co.uk). brand_of_email se conserva solo como marca visual.
+# Equivalencias EXPLÍCITAS y documentadas (mismo proveedor, dominios de envío):
+EVENT_DOMAIN_ALIASES = {
+    "facebookmail.com": "facebook.com",  # Meta envía las alertas de Facebook desde facebookmail.com
+    "twitter.com": "x.com",              # X Corp. (antes Twitter) usa ambos dominios
+}
+
+
+def registrable_domain(email: str | None) -> str:
+    """accounts.google.com -> google.com; e.bbva.com.mx -> bbva.com.mx; mail.x.ai -> x.ai."""
+    domain = str(email or "").split("@")[-1].strip().lower().strip("<>").rstrip(".")
+    labels = [part for part in domain.split(".") if part]
+    if len(labels) < 2:
+        return ""
+    keep = 2
+    if len(labels) >= 3 and labels[-2] in _SECOND_LEVEL:
+        keep = 3
+    return ".".join(labels[-keep:])
+
+
+def event_domain(email: str | None) -> str:
+    domain = registrable_domain(email)
+    return EVENT_DOMAIN_ALIASES.get(domain, domain)
+
+
 def event_topic(text: str) -> str | None:
     if _CODE_RE.search(text or ""):
         return "verification_code"
@@ -117,12 +145,45 @@ def event_topic(text: str) -> str | None:
 
 
 def event_key_for(sender_email: str | None, text: str) -> tuple[str, int] | None:
-    """Clave de evento por usuario: marca + tema. Ventana en días."""
+    """Clave de evento por usuario: dominio registrable + tema (D5). Ventana en días."""
+    topic = event_topic(text)
+    domain = event_domain(sender_email)
+    if not topic or not domain:
+        return None
+    return f"{domain}:{topic}", EVENT_WINDOW_DAYS[topic]
+
+
+def legacy_event_key_for(sender_email: str | None, text: str) -> str | None:
+    """Clave anterior a D5 (marca + tema). Solo para encontrar casos ya abiertos
+    con ese formato; el candidato se acepta si su solicitante es del MISMO
+    dominio de evento (así x.ai no se une a un caso legado de x.com)."""
     topic = event_topic(text)
     brand = brand_of_email(sender_email)
     if not topic or not brand:
         return None
-    return f"{brand}:{topic}", EVENT_WINDOW_DAYS[topic]
+    return f"{brand}:{topic}"
+
+
+def parse_timestamp(value: Any) -> datetime | None:
+    """D3: fecha normalizada en UTC con zona; None si falta o no es válida.
+
+    Una fecha sin zona se interpreta como UTC (así la guarda el importador).
+    """
+    if isinstance(value, datetime):
+        moment = value
+    elif isinstance(value, str) and value.strip():
+        text = value.strip()
+        if text.endswith(("Z", "z")):
+            text = text[:-1] + "+00:00"
+        try:
+            moment = datetime.fromisoformat(text)
+        except ValueError:
+            return None
+    else:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(timezone.utc)
 
 
 def mask_codes(text: str | None) -> str | None:
@@ -354,6 +415,95 @@ def _active_context() -> tuple[OAuthStorage, dict[str, Any]]:
     return OAuthStorage(), account
 
 
+LINK_MECHANISM_KEY = "_link_mechanism"
+
+
+def _tag(found: dict[str, Any] | None, mechanism: str) -> dict[str, Any] | None:
+    """L3: registra con qué mecanismo se encontró el caso (no se persiste en la fila)."""
+    if found is not None:
+        found = dict(found)
+        found[LINK_MECHANISM_KEY] = mechanism
+    return found
+
+
+def _event_recipients_compatible(
+    case: dict[str, Any], account_id: str, recipient_emails: list[str] | None
+) -> bool:
+    """L2/L5: identidad del evento por destinatario (la cuenta afectada).
+
+    - Mismo buzón: se vincula salvo que ambos destinatarios se conozcan y no
+      coincidan (dos cuentas distintas del mismo proveedor).
+    - Otro buzón del workspace: solo si ambos se conocen y coinciden; sin ese
+      dato no hay contexto suficiente y no se vincula (se crea o revisa aparte).
+    """
+    metadata = case.get("metadata") if isinstance(case.get("metadata"), dict) else {}
+    case_recipients = {
+        str(item).strip().lower() for item in (metadata.get("event_recipients") or []) if str(item or "").strip()
+    }
+    message_recipients = {str(item).strip().lower() for item in (recipient_emails or []) if str(item or "").strip()}
+    both_known = bool(case_recipients and message_recipients)
+    if str(case.get("account_id") or "") == str(account_id or ""):
+        return not both_known or bool(case_recipients & message_recipients)
+    return both_known and bool(case_recipients & message_recipients)
+
+
+def _find_case_by_event_key(
+    *,
+    client: Any,
+    account_id: str,
+    scope_column: str,
+    scope_value: Any,
+    event_key: str,
+    legacy_event_key: str | None,
+    sender_email: str | None,
+    received_at: str | None,
+    window_days: int,
+    recipient_emails: list[str] | None,
+) -> dict[str, Any] | None:
+    """L6: ventana SIMÉTRICA sobre el intervalo de actividad del caso.
+
+    El mensaje se agrupa si cae a ≤ window_days del intervalo
+    [opened_at, last_activity_at] (límites inclusivos). Sin fecha válida del
+    mensaje NO se agrupa por evento (falla cerrado; antes se omitía la ventana).
+    """
+    anchor = parse_timestamp(received_at)
+    if anchor is None:
+        return None
+    window = _td(days=window_days)
+    lower = (anchor - window).isoformat()
+    upper = (anchor + window).isoformat()
+    keys = [event_key] + ([legacy_event_key] if legacy_event_key and legacy_event_key != event_key else [])
+    message_domain = event_domain(sender_email)
+    for key in keys:
+        candidates = _rows(
+            client.table("intelligent_cases")
+            .select("*")
+            .eq(scope_column, scope_value)
+            .eq("metadata->>event_key", key)
+            .in_("status", _OPEN_STATUSES)
+            .gte("last_activity_at", lower)
+            .lte("opened_at", upper)
+            .order("last_activity_at", desc=True)
+            .limit(20)
+            .execute()
+        )
+        for candidate in candidates:
+            if str(candidate.get(scope_column) or "") != str(scope_value or ""):
+                continue
+            last = parse_timestamp(candidate.get("last_activity_at"))
+            opened = parse_timestamp(candidate.get("opened_at")) or last
+            if last is None or opened is None or not (opened - window <= anchor <= last + window):
+                continue
+            if key != event_key:
+                # Clave legada (marca sin TLD): solo si el solicitante es del mismo dominio.
+                if not message_domain or event_domain(candidate.get("requester_email")) != message_domain:
+                    continue
+            if not _event_recipients_compatible(candidate, account_id, recipient_emails):
+                continue
+            return candidate
+    return None
+
+
 def _find_case_for_message(
     *,
     client: Any,
@@ -367,15 +517,22 @@ def _find_case_for_message(
     reply_ids: list[str] | None = None,
     sender_email: str | None = None,
     evidence_text: str | None = None,
+    recipient_emails: list[str] | None = None,
+    legacy_event_key: str | None = None,
 ) -> dict[str, Any] | None:
     """Busca el caso abierto del mismo evento.
 
-    Alcance: el usuario (workspace, todos sus buzones), no solo el buzón.
-    Orden (P0.2, issue #195): mismo hilo del buzón → In-Reply-To/References
-    → misma clave de evento (marca+tema) dentro de la ventana → mismo asunto
-    normalizado SOLO con evidencia corroborante (mismo remitente que el
-    solicitante del caso y un identificador común: folio/referencia/importe).
-    El asunto normalizado por sí solo nunca basta; sin evidencia no se asocia.
+    Jerarquía de correlación (FASE 4.2, contrato documentado):
+    1. Mismo hilo del MISMO buzón (thread_id).                → "thread"
+    2. In-Reply-To/References a un mensaje del MISMO buzón
+       vinculado a un caso del workspace.                     → "reply_headers"
+    3. Clave de evento (dominio registrable + tema) dentro de la ventana
+       simétrica y con destinatario compatible (workspace).   → "event_key"
+    4. Asunto normalizado SOLO con evidencia corroborante (mismo remitente que
+       el solicitante y un identificador común) (workspace).  → "subject_corroborated"
+    5. Sin evidencia suficiente: None (revisión, no vinculación).
+    El asunto por sí solo nunca basta. El caso devuelto lleva el mecanismo en
+    "_link_mechanism" (solo en memoria).
     """
     if thread_id:
         response = (
@@ -389,8 +546,8 @@ def _find_case_for_message(
             .execute()
         )
         found = _first_row(response)
-        if found:
-            return found
+        if found and str(found.get("account_id") or "") == str(account_id):
+            return _tag(found, "thread")
 
     if reply_ids:
         found = _find_case_by_reply_ids(
@@ -400,33 +557,27 @@ def _find_case_for_message(
             workspace_id=workspace_id,
         )
         if found:
-            return found
+            return _tag(found, "reply_headers")
 
     scope_column, scope_value = (
         ("workspace_id", workspace_id) if workspace_id else ("account_id", account_id)
     )
 
     if event_key:
-        query = (
-            client.table("intelligent_cases")
-            .select("*")
-            .eq(scope_column, scope_value)
-            .eq("metadata->>event_key", event_key)
-            .in_("status", _OPEN_STATUSES)
-        )
-        if received_at:
-            try:
-                anchor = datetime.fromisoformat(str(received_at).replace("Z", "+00:00"))
-                query = query.gte(
-                    "last_activity_at", (anchor - _td(days=window_days)).isoformat()
-                )
-            except ValueError:
-                pass
-        found = _first_row(
-            query.order("last_activity_at", desc=True).limit(1).execute()
+        found = _find_case_by_event_key(
+            client=client,
+            account_id=account_id,
+            scope_column=scope_column,
+            scope_value=scope_value,
+            event_key=event_key,
+            legacy_event_key=legacy_event_key,
+            sender_email=sender_email,
+            received_at=received_at,
+            window_days=window_days,
+            recipient_emails=recipient_emails,
         )
         if found:
-            return found
+            return _tag(found, "event_key")
 
     if normalized_subject and sender_email and evidence_text:
         candidates = _rows(
@@ -440,8 +591,10 @@ def _find_case_for_message(
             .execute()
         )
         for candidate in candidates:
+            if str(candidate.get(scope_column) or "") != str(scope_value or ""):
+                continue
             if _has_corroborating_evidence(candidate, sender_email, evidence_text):
-                return candidate
+                return _tag(candidate, "subject_corroborated")
 
     return None
 
@@ -726,6 +879,50 @@ def _scope_guard_checks(
     return True, None
 
 
+def monotonic_activity(existing: Any, candidate: Any, *, counts: bool = True) -> str | None:
+    """D3: nuevo last_activity_at (ISO UTC) solo si AVANZA; None si no hay que escribir.
+
+    Contrato de actividad: cuentan los recibidos, respuestas humanas, enviados,
+    informativos y avisos vinculados; NO cuentan los acuses automáticos
+    (counts=False). Fecha del mensaje faltante o inválida: no se escribe.
+    """
+    if not counts:
+        return None
+    moment = parse_timestamp(candidate)
+    if moment is None:
+        return None
+    current = parse_timestamp(existing)
+    if current is not None and moment <= current:
+        return None
+    return moment.isoformat()
+
+
+def correlation_headers_present(message: dict[str, Any]) -> dict[str, bool]:
+    """L3: registra explícitamente qué datos de correlación tenía el mensaje.
+
+    La ausencia de In-Reply-To/References NO prueba que no haya relación; solo
+    que no hay evidencia verificable para vincular por encabezados.
+    """
+    refs = message.get("references_header")
+    return {
+        "internet_message_id": bool(message.get("internet_message_id")),
+        "in_reply_to": bool(message.get("in_reply_to")),
+        "references": bool(refs.split() if isinstance(refs, str) else refs),
+        "thread_id": bool(message.get("thread_id")),
+    }
+
+
+def _event_recipient_list(message: dict[str, Any]) -> list[str]:
+    """Destinatarios To/Cc (sin Bcc) que identifican la cuenta afectada; máx. 10."""
+    result: list[str] = []
+    for field in ("recipients", "cc"):
+        for item in message.get(field) or []:
+            email = str(item.get("email") if isinstance(item, dict) else item or "").strip().lower()
+            if email and "@" in email and email not in result:
+                result.append(email)
+    return result[:10]
+
+
 def process_message(
     *,
     client: Any,
@@ -773,6 +970,7 @@ def process_message(
 
     event = event_key_for(sender_email, text)
     event_key = event[0] if event else None
+    legacy_event_key = legacy_event_key_for(sender_email, text) if event_key else None
     is_code = bool(event_key and event_key.endswith(":verification_code"))
     if is_code:
         subject = mask_codes(subject) or subject
@@ -796,7 +994,10 @@ def process_message(
         reply_ids=message_reply_ids(message),
         sender_email=sender_email,
         evidence_text=text,
+        recipient_emails=_event_recipient_list(message),
+        legacy_event_key=legacy_event_key,
     )
+    link_mechanism = (existing_case or {}).get(LINK_MECHANISM_KEY)
 
     # CONC-01: un caso creado por un intento anterior que falló antes de
     # insertar su case_message se reutiliza en vez de crear otro.
@@ -876,6 +1077,12 @@ def process_message(
                         "source_message_id": message_id,
                         "initial_message_direction": direction,
                         **({"event_key": event_key} if event_key else {}),
+                        # L2/L5: cuenta afectada por el evento (destinatarios To/Cc).
+                        **(
+                            {"event_recipients": _event_recipient_list(message)}
+                            if event_key and _event_recipient_list(message)
+                            else {}
+                        ),
                     },
                 }
             )
@@ -902,6 +1109,7 @@ def process_message(
             metadata={
                 "direction": direction,
                 "case_type": case_type,
+                "headers_present": correlation_headers_present(message),
             },
         )
 
@@ -916,6 +1124,14 @@ def process_message(
                 message_id,
             )
             return "", "rejected"
+        # L8: un acuse automático vinculado es SOLO evidencia: no cuenta como
+        # recordatorio, no cambia riesgo, prioridad, waiting_on ni actividad.
+        evidence_only = triage_category == "automated"
+        # Un recibo/cancelación/acuse informativo vinculado tampoco escala
+        # prioridad, riesgo ni recordatorios (sí cuenta como actividad).
+        no_escalation = evidence_only or triage_category == "informational"
+        if no_escalation:
+            is_reminder = False
         reminder_count = int(
             case.get("reminder_count") or 0
         ) + (1 if is_reminder else 0)
@@ -927,23 +1143,25 @@ def process_message(
         )
 
         updates: dict[str, Any] = {
-            "last_activity_at": received_at,
             "source_count": int(
                 case.get("source_count") or 0
             ) + 1,
-            "reminder_count": reminder_count,
-            "risk_score": max(
-                int(case.get("risk_score") or 0),
-                risk,
-            ),
-            "priority": (
-                "low"
-                if is_code
-                else priority
-                if priority in ("high", "critical")
-                else case.get("priority") or priority
-            ),
         }
+        if not no_escalation:
+            updates.update({
+                "reminder_count": reminder_count,
+                "risk_score": max(
+                    int(case.get("risk_score") or 0),
+                    risk,
+                ),
+                "priority": (
+                    "low"
+                    if is_code
+                    else priority
+                    if priority in ("high", "critical")
+                    else case.get("priority") or priority
+                ),
+            })
 
         # P0.2: un mensaje informativo vinculado (recibo, cancelación, aviso)
         # es evidencia; no cambia de quién se espera la acción.
@@ -961,6 +1179,25 @@ def process_message(
             .execute()
         )
 
+        # D3: last_activity_at es el MÁXIMO de la actividad válida del caso y
+        # nunca retrocede. Actualización condicionada (compare-and-set) sobre
+        # el valor leído: si otro trabajador la cambió entre la lectura y la
+        # escritura, esta no se aplica (0 filas) y el valor nunca baja.
+        new_activity = monotonic_activity(
+            case.get("last_activity_at"),
+            message.get("received_at"),
+            counts=not evidence_only,
+        )
+        if new_activity is not None:
+            activity_update = (
+                client.table("intelligent_cases")
+                .update({"last_activity_at": new_activity})
+                .eq("id", case["id"])
+            )
+            if case.get("last_activity_at") is not None:
+                activity_update = activity_update.eq("last_activity_at", case.get("last_activity_at"))
+            activity_update.execute()
+
         if is_reminder:
             event_type = "reminder_received"
             event_title = "Recordatorio recibido"
@@ -975,6 +1212,14 @@ def process_message(
             event_description = (
                 "Se detectó un mensaje enviado. "
                 "Esto no cierra automáticamente el caso."
+            )
+            event_level = 1
+        elif evidence_only:
+            event_type = "external_reply"
+            event_title = "Acuse automático vinculado"
+            event_description = (
+                "Acuse automático dentro del hilo del caso. No es una respuesta "
+                "humana y no cambia el estado, la prioridad ni la actividad."
             )
             event_level = 1
         else:
@@ -998,6 +1243,9 @@ def process_message(
             metadata={
                 "direction": direction,
                 "is_reminder": is_reminder,
+                "link_mechanism": link_mechanism,
+                "headers_present": correlation_headers_present(message),
+                **({"automated_ack": True} if evidence_only else {}),
             },
         )
 
