@@ -10,7 +10,7 @@
   - `b1883a0`: solo anotación de tipo.
   - `4eed4c0`: solo tests.
   - `220494b`: este informe.
-  - `ab4af1e`, `6068d36` y `4590697`: hallazgos de la revisión del PR #222 (REV01–REV06).
+  - `ab4af1e`, `6068d36`, `4590697` y `b7bb297`: hallazgos de la revisión del PR #222 (REV01–REV07).
 - **Origen:** diagnóstico del DRY-RUN legacy del 30-nov-2026 y brief "Resolución integral: respaldos + motor legacy".
 - **Estado:** LISTO PARA REVISIÓN. No hay merge ni despliegue: los dos requieren la autorización explícita de Héctor.
 - **Privacidad:** el documento no contiene datos personales, correos reales, asuntos reales ni secretos. Todos los fixtures son sintéticos y usan dominios `*.example`.
@@ -69,7 +69,7 @@ Cada vínculo guarda `link_mechanism` en el evento.
 
 ## 2. Matriz de regresión (FASE 5)
 
-Todas las pruebas están en `backend/tests/test_motor_legacy_correcciones.py`, salvo que se indique otra cosa. Cuando "Obtenido" dice "= esperado", la prueba se ejecutó y pasó en `4590697`.
+Todas las pruebas están en `backend/tests/test_motor_legacy_correcciones.py`, salvo que se indique otra cosa. Cuando "Obtenido" dice "= esperado", la prueba se ejecutó y pasó en `b7bb297`.
 
 | ID | Cat. | Entrada (sintética) | Esperado | Obtenido | Prueba | Estado | Defecto |
 |---|---|---|---|---|---|---|---|
@@ -102,15 +102,15 @@ Todas las pruebas están en `backend/tests/test_motor_legacy_correcciones.py`, s
 | L10-rand1..3 | 23 Orden aleatorio | Tres permutaciones aleatorias con semilla fija | Idéntico al ascendente | = esperado | `test_l10_resultado_identico…` (5) | PASA | L10 |
 | L7 (16+2) | Estados | Matriz 4×4 de estado × tipo de mensaje; caso cerrado | Nunca cambia ni cierra; cerrado no vincula | = esperado | `test_l7_*` | PASA | L7 |
 
-**Control negativo:** los 185 tests del archivo nuevo, ejecutados sobre `main` `03d4ab3`, dan **114 fallan / 71 pasan**. Si se retira el orden cronológico de L10, fallan las 4 permutaciones. Con eso se confirma que los tests detectan los defectos.
+**Control negativo:** los 186 tests del archivo nuevo, ejecutados sobre `main` `03d4ab3`, dan **115 fallan / 71 pasan**. Si se retira el orden cronológico de L10, fallan las 4 permutaciones. Con eso se confirma que los tests detectan los defectos.
 
 ## 3. Pruebas ejecutadas
 
 | Suite | Resultado |
 |---|---|
-| `test_motor_legacy_correcciones.py` (nuevo) | **185 passed** |
-| Suite completa de backend (entorno igual al de CI) | **1180 passed, 93 skipped, 7 xfailed**, 154 subtests passed. Antes: 995 passed / 93 skipped / 7 xfailed. |
-| Integración con Postgres real (CONC-01, PG 17 local desechable) | **49 passed**: 1229 passed y 44 skipped en total. Los 44 omitidos son pruebas R3/CONTACTS que exigen `R3_TEST_ALLOW_LOCAL_DB` y no tocan el motor. No se ejecutaron. |
+| `test_motor_legacy_correcciones.py` (nuevo) | **186 passed** |
+| Suite completa de backend (entorno igual al de CI) | **1181 passed, 93 skipped, 7 xfailed**, 154 subtests passed. Antes: 995 passed / 93 skipped / 7 xfailed. |
+| Integración con Postgres real (CONC-01, PG 17 local desechable) | **49 passed**: 1230 passed y 44 skipped en total. Los 44 omitidos son pruebas R3/CONTACTS que exigen `R3_TEST_ALLOW_LOCAL_DB` y no tocan el motor. No se ejecutaron. |
 | `eval_brain.py --flag both --check` | OK. Aceptación ON 12/12. |
 | Lint (ruff, configuración por defecto; el repo no lo define en CI) | Se corrigieron los hallazgos nuevos de import y uso. Persisten avisos de estilo no bloqueantes (UP017, SIM102, B008 en tests). |
 | Tipos (mypy en los 3 módulos cambiados) | Los mismos 4 errores que en `main`, preexistentes en `brain_v1/analyzer.py` y `case_engine.py`. Ninguno nuevo. |
@@ -134,7 +134,7 @@ La 0.407 de recall no cambia: con el flag OFF el motor legacy no extrae obligaci
 
 ### 4.2 DRY-RUN comparativo de solo lectura sobre los datos actuales
 
-El 30-nov-2026, de 15:41 a 15:42 UTC-6, se ejecutó el motor de `353ddb9` frente al de `4590697` sobre los mismos 1 633 mensajes, en memoria. Las ejecuciones previas sobre `d992c54`, `e592086`, `c1cb7fb`, `ab4af1e` y `6068d36` se conservan.
+El 30-nov-2026, de 15:50 a 15:51 UTC-6, se ejecutó el motor de `353ddb9` frente al de `b7bb297` sobre los mismos 1 633 mensajes, en memoria. Las ejecuciones previas sobre `d992c54`, `e592086`, `c1cb7fb`, `ab4af1e`, `6068d36` y `4590697` se conservan.
 
 **Garantía de solo lectura:**
 
@@ -209,6 +209,7 @@ Quedan como riesgo residual para el auditor (sección 6):
 | REV04 | (Bugbot) Una nota propia vinculada generaba un evento de severidad 2+ (y notificación). | Evento "Nota propia vinculada" con nivel 1 | `test_rev04` |
 | REV05 | (Bugbot) El `?` de la query de una URL contaba como pregunta y evitaba el aviso de recibo. | `_has_question()` ignora las URLs | `test_rev05` (2) |
 | REV06 | (Bugbot) Al quitar la URL se perdía el `?` final de una pregunta pegada al enlace. | Un `?` seguido de espacio o fin siempre es pregunta | `test_rev06` (2) |
+| REV07 | (Bugbot, baja) Una query de URL cortada justo en el límite de 800 caracteres contaba como pregunta. | El `?` se evalúa contra el texto completo, no contra el corte | `test_rev07` |
 | REV03 | (Bugbot) "recibo" (verbo) y "comprobante de domicilio" contaban como recibo. Un comprobante tapaba una respuesta humana. | Solo sustantivo de operación. La conversación humana gana. | `test_rev03` (6) |
 
 ## 6. Riesgos residuales (documentados, no ocultos)
@@ -245,4 +246,4 @@ Todo bajo `/workspace/auditorias/evidencia/correcciones_motor_2026-11-30/`:
 
 - `antes/`: evaluación base, y la suite nueva ejecutada sobre `main` (100 fallan / 70 pasan).
 - `despues/`: evaluación y suite completa (con y sin Postgres local).
-- `dryrun/`: guion, cliente de solo lectura y resultados `d992c54`, `e592086`, `c1cb7fb`, `ab4af1e`, `6068d36` y final `4590697`. Ninguna ejecución sobrescribió otra.
+- `dryrun/`: guion, cliente de solo lectura y resultados `d992c54`, `e592086`, `c1cb7fb`, `ab4af1e`, `6068d36`, `4590697` y final `b7bb297`. Ninguna ejecución sobrescribió otra.
