@@ -759,3 +759,47 @@ def test_adv06_orden_cronologico_con_microsegundos_y_zonas():
             {"id": "c", "received_at": None},
             {"id": "d", "received_at": "2026-10-01T10:00:00.400000Z"}]
     assert [r["id"] for r in sorted(rows, key=scc._chronological_key)] == ["a", "d", "b", "c"]
+
+
+# =========================================================================
+# Hallazgos del DRY-RUN comparativo (solo lectura) del 30-nov-2026.
+# Fixtures sintéticos equivalentes; ningún dato real.
+# =========================================================================
+REACTIVATION_BODY = (
+    "A lot's changed since you've been gone. We noticed inactivity and want to confirm "
+    "you're still using this account. Is this thing on? Logging in keeps your account secure.\n"
+    "Confirm activity\nNo action needed if you no longer plan to use your account.\n"
+    "You receive news and promotions. Unsubscribe."
+)
+
+
+def test_adv07_reactivacion_con_inactividad_no_es_alerta():
+    assessment = scc.assess_security(REACTIVATION_BODY.lower(), sender="Servicio <hello@return.servicio.example>")
+    assert assessment.kind == "reactivation"
+    result = classify("Servicio <hello@return.servicio.example>", "A lot's changed since you've been gone.", REACTIVATION_BODY)
+    assert result[0] != "action_required" and result[3] is False
+
+
+def test_adv08_promocional_con_riesgo_afirmado_sigue_siendo_alerta():
+    body = "We detected a suspicious sign-in to your account. Was this you? Confirm the activity."
+    assessment = scc.assess_security(body.lower(), sender="Servicio <news@news.servicio.example>")
+    assert assessment.kind == "alert"
+
+
+@pytest.mark.parametrize("text, kind", [
+    ("Los reembolsos se manejan a través de este formulario: envíalo con tu cuenta.", "refund_open"),
+    ("Refunds for subscriptions are handled through this form.", "refund_open"),
+    ("Tu reembolso fue procesado.", "refund"),
+    ("We have issued your refund.", "refund"),
+    ("Pago recibido. Consulta nuestra política de devoluciones.", "paid"),
+])
+def test_adv09_reembolso_sin_afirmar_no_es_saldado(text, kind):
+    assert scc.receipt_kind(text.lower()) == kind
+
+
+def test_adv09_respuesta_de_soporte_con_formulario_de_reembolso_pide_revision():
+    result = classify(
+        "Soporte <support@proveedor.example>", "Re: Reclamo: pagué y no se activó",
+        "Gracias por contactarnos. Los reembolsos se manejan a través de este formulario; envíalo con tu cuenta.",
+    )
+    assert result[0] == "review", result

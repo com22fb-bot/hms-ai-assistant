@@ -171,6 +171,32 @@ def _sender_promotional_context(sender: str, labels: set[str] | None) -> bool:
     )
 
 
+_SEC_RISK_OBJECT = re.compile(
+    r"\b(?:suspicious|unusual|unrecognized|new\s+(?:sign-?in|login|device)|sign-?in|log-?in|login\s+attempt|password|"
+    r"sospechos[oa]|inusual|desconocid[oa]|inicio\s+de\s+sesi[oó]n|intento\s+de\s+acceso|acceso\s+no\s+autorizado|contrase[nñ]a|"
+    r"nuevo\s+dispositivo|unauthori[sz]ed|compromised|comprometid[oa])\b",
+    re.IGNORECASE,
+)
+_SEC_INACTIVITY = re.compile(r"\b(?:inactivity|inactive|inactividad|inactiv[oa])\b", re.IGNORECASE)
+
+
+def _risk_assertion(text: str) -> bool:
+    """Detección afirmada CUYO OBJETO es un riesgo de seguridad, en la misma cláusula.
+
+    "We noticed inactivity and want to confirm…" (reactivación comercial) no es
+    una detección de riesgo: sin esto un remitente promocional ganaba la
+    excepción de "alerta" (hallazgo del DRY-RUN comparativo del 30-nov-2026).
+    """
+    for match in _SEC_ASSERTION.finditer(text):
+        _, after = _clause_around(text, match.start(), match.end())
+        window = after[:160]
+        if _SEC_INACTIVITY.search(window):
+            continue
+        if _SEC_RISK_OBJECT.search(window):
+            return True
+    return False
+
+
 def assess_security(text: str, *, sender: str = "", labels: set[str] | None = None) -> SecurityAssessment:
     """D1: clasifica una mención de seguridad por su contexto (ver comentario superior)."""
     value = text or ""
@@ -200,7 +226,7 @@ def assess_security(text: str, *, sender: str = "", labels: set[str] | None = No
     if promotional or reactivation:
         # Una alerta urgente gana a la exclusión: pregunta/confirmación directa
         # Y una detección afirmada. Lo demás es campaña o reactivación.
-        if direct_real and _SEC_ASSERTION.search(value):
+        if direct_real and _risk_assertion(value):
             return SecurityAssessment("alert", "alerta directa con detección afirmada (remitente promocional)")
         return SecurityAssessment(
             "reactivation" if reactivation else "promotional",
@@ -245,7 +271,17 @@ _RECEIPT_PENDING = re.compile(
     r"pago\s+(?:rechazado|declinado)|por\s+pagar|total\s+a\s+pagar)\b",
     re.IGNORECASE,
 )
-_RECEIPT_REFUND = re.compile(r"\b(?:reembolso|refund(?:ed)?|devoluci[oó]n)\b", re.IGNORECASE)
+# Reembolso SALDADO solo si se afirma que ya se emitió/procesó. Una mención sin
+# afirmación ("los reembolsos se manejan con este formulario") es trámite abierto
+# (hallazgo del DRY-RUN comparativo del 30-nov-2026).
+_RECEIPT_REFUND = re.compile(
+    r"\b(?:(?:reembolso|devoluci[oó]n)\s+(?:fue\s+|ha\s+sido\s+)?(?:procesad[oa]|emitid[oa]|realizad[oa]|aplicad[oa]|completad[oa]|aprobad[oa]|acreditad[oa])|"
+    r"(?:hemos|ya)\s+(?:procesado|emitido|realizado|aplicado|acreditado)\s+(?:tu|su|el|la)\s+(?:reembolso|devoluci[oó]n)|"
+    r"refund\s+(?:has\s+been\s+|was\s+|is\s+)?(?:issued|processed|completed|approved|sent)|"
+    r"we(?:'ve|\s+have)?\s+(?:issued|processed|sent)\s+(?:a|your|the)\s+refund|(?:you(?:'ve|\s+have)\s+been|has\s+been|was)\s+refunded)\b",
+    re.IGNORECASE,
+)
+_RECEIPT_REFUND_MENTION = re.compile(r"\b(?:reembolsos?|refunds?|devoluci[oó]n(?:es)?)\b", re.IGNORECASE)
 _RECEIPT_PAID = re.compile(
     r"\b(?:pago\s+(?:recibido|realizado|exitoso|aplicado|confirmado)|hemos\s+recibido\s+tu\s+pago|recibimos\s+tu\s+pago|"
     r"tu\s+pago\s+fue\s+(?:recibido|aplicado)|payment\s+(?:received|successful|confirmed)|thank\s+you\s+for\s+your\s+payment|"
@@ -267,7 +303,7 @@ RECEIPT_SETTLED_KINDS = frozenset({"zero_balance", "refund", "paid", "cancelled"
 
 
 def receipt_kind(text: str) -> str | None:
-    """L9: zero_balance | pending | refund | paid | cancelled | acknowledgment | receipt | None.
+    """L9: zero_balance | pending | refund | refund_open | paid | cancelled | acknowledgment | receipt | None.
 
     El saldo cero se evalúa primero ("saldo pendiente: $0.00" es saldo cero); un
     saldo pendiente o un pago parcial ganan a "pagado".
@@ -285,6 +321,8 @@ def receipt_kind(text: str) -> str | None:
         return "cancelled"
     if _RECEIPT_ACK.search(value):
         return "acknowledgment"
+    if _RECEIPT_REFUND_MENTION.search(value):
+        return "refund_open"
     if _RECEIPT_GENERIC.search(value):
         return "receipt"
     return None
@@ -787,6 +825,8 @@ def _review_signal(
     receipt = receipt_kind(short_text)
     if receipt == "pending":
         return "saldo, pago pendiente o vencimiento"
+    if receipt == "refund_open":
+        return "reembolso o devolución sin confirmar"
     if receipt in RECEIPT_SETTLED_KINDS:
         return None  # comprobante saldado o acuse: informativo (L9)
     if _text_has_any(short_text, REVIEW_TRANSACTION_TERMS):
