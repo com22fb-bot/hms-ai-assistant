@@ -3,6 +3,7 @@
 **Para:** LSCA Héctor M. Salcido Roacho
 
 - **Fecha:** 30-nov-2026 (hora de Chihuahua/CDMX, UTC-6).
+- **Estado de cierre (añadido el 30-nov-2026):** PR #222 integrada en `main` y desplegada. Ver la sección 9. Las secciones 0–8 se conservan sin cambios como registro de la revisión.
 - **Rama:** `fix/motor-legacy-d1-d5`. **Base:** `origin/main` `03d4ab3`. `backend/` es idéntico al SHA del diagnóstico `353ddb9`, verificado con `git diff --quiet`.
 - **Commits:**
   - `d992c54`: D1–D5 y L1–L10.
@@ -247,3 +248,61 @@ Todo bajo `/workspace/auditorias/evidencia/correcciones_motor_2026-11-30/`:
 - `antes/`: evaluación base, y la suite nueva ejecutada sobre `main` (100 fallan / 70 pasan).
 - `despues/`: evaluación y suite completa (con y sin Postgres local).
 - `dryrun/`: guion, cliente de solo lectura y resultados `d992c54`, `e592086`, `c1cb7fb`, `ab4af1e`, `6068d36`, `4590697` y final `b7bb297`. Ninguna ejecución sobrescribió otra.
+
+## 9. Estado de cierre (30-nov-2026, UTC-6)
+
+Esta sección se añade **sin modificar** las secciones 0–8: cifras, resultados, conclusiones y limitaciones quedan como se registraron. Su único fin es dejar constancia del estado posterior a la integración.
+
+### 9.1 Integración y despliegue
+
+| Hecho | Valor | Tipo de evidencia |
+|---|---|---|
+| PR #222 | Integrada en `main` con merge commit el 30-nov-2026 a las 16:01 (UTC-6). Head de la rama: `f79ba30`. | Verificado directamente por el ejecutor el 30-nov (`gh pr view`: `state=MERGED`, `mergedAt=2026-11-30T22:01:18Z`). |
+| Commit de integración | `6228914aac706f9c6d7821afec7be63169343eb0` | Verificado directamente: `git fetch` muestra `origin/main` = `6228914`. |
+| Despliegue Railway | Servicio `hms-ai-assistant`, entorno production, deployment `d4056b64-40a1-4ce9-9e72-005faefe17e8`, estado **SUCCESS**, commit `6228914`. | Verificado directamente el 30-nov a las 16:02 (UTC-6) con una consulta de solo lectura (lista de deployments) y los logs de arranque ("Application startup complete"). |
+| Health | `GET https://api.donexto.com/health` → **HTTP 200**, `status: ok`, `version: 0.4.6`. | Verificado directamente el 30-nov a las 16:03 (UTC-6). |
+| Correcciones D1–D5 y L1–L10 | Integradas en `main` (`6228914`) según las secciones 1 y 2. | Contenido del merge (verificado); el comportamiento está documentado en las secciones 2–4. |
+| Pruebas, métricas y DRY-RUN | Conforme a las secciones 3 y 4. Antes del merge: CI en `f79ba30` en verde (test, Bugbot, Security Reviewer). | Reportado en este informe; la evidencia está fuera de Git. |
+
+En este cierre documental **no** se repitió ninguna verificación: no se corrieron pruebas ni DRY-RUN y no se consultó Railway, Supabase ni R2.
+
+**Nota de trazabilidad:** la sección 8 menciona "100 fallan / 70 pasan" para `antes/`. Corresponde a una corrida intermedia de 170 tests. La cifra final del control negativo, con 186 tests, es **115 fallan / 71 pasan**, como indica la sección 2. Ambas corridas están en `antes/`.
+
+### 9.2 Qué no se hizo (declaración del ejecutor)
+
+- **BRAIN_V1:** la variable **no se modificó**. Su valor **no se leyó** en esta integración para no exponer variables del entorno. Según la configuración previa documentada, permanece **OFF**. No se presenta como verificado el 30-nov. Lo mismo aplica a CONTACTS_V1 (`CONTACTS_V1_ENABLED=false` según la configuración previa).
+- No se tocaron las variables de entorno: el despliegue lo disparó solo el commit en `main`.
+- No hubo migraciones (la 20261127_001 incluida).
+- No se reimportaron correos ni se modificaron datos de producción. El DRY-RUN comparativo fue de solo lectura (sección 4.2).
+- No se ejecutó `_recover_recent_unprocessed`.
+- No se tocaron buzones, R1 ni EVAL-01.
+
+### 9.3 Respaldos
+
+- **Retención R2:** `db/` 30 días, `logs/` 30 días, `storage/` 30 días y `weekly/` 90 días. Detalle en `docs/ops/RESPALDO_INTEGRAL.md` y en la sección 0.
+- **Respaldo administrativo de Supabase Auth:** sigue **PENDIENTE (BLOQUEADO)** por falta de `SUPABASE_ACCESS_TOKEN` en Doppler `donexto/prd`. No se simuló ni se generó evidencia sustituta.
+
+### 9.4 Riesgos residuales conservados (sin cambios respecto de la sección 6)
+
+1. Bajo concurrencia, el compare-and-set de D3 puede perder una actualización de actividad, sin retroceso.
+2. `source_count` puede perder un incremento, y la creación concurrente de casos puede duplicar (preexistentes).
+3. La misma entidad en dominios de distintos países no se agrupa sin alias.
+4. Casos puente: dos casos existentes que una ventana toca no se consolidan.
+5. Entre lotes distintos, el orden sigue importando.
+6. Headers falsificados pueden contribuir a vincular evidencia, nunca a cambiar estado.
+7. 292 mensajes pasan de `review` a `informational` en el DRY-RUN final. Siguen visibles, pero sin marca de revisión. La composición está en la sección 4.2.
+8. Los datos inconsistentes preexistentes en producción no se corrigen.
+9. La alerta de 2023 sigue abierta: el motor no cierra casos (L7).
+
+### 9.5 Rollback
+
+Sin cambios respecto de la sección 7. Con el merge ya hecho:
+
+- `git revert -m 1 6228914` y desplegar, o hacer rollback en Railway al deployment anterior `a12f46c1` (commit `03d4ab3`).
+- Sin reversión de datos, sin migraciones, sin cerrar ni borrar casos.
+- `HMS_CASE_ENGINE_ENABLED=false` funciona como interruptor.
+
+### 9.6 Dictamen
+
+- **Motor legacy:** CERRADO Y VERIFICADO. La integración, el despliegue y el health se verificaron el 30-nov; las pruebas y métricas, según la evidencia registrada.
+- **Respaldos:** retención `weekly/` a 90 días verificada; respaldo administrativo de Auth BLOQUEADO (falta `SUPABASE_ACCESS_TOKEN`).
