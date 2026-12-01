@@ -7,6 +7,18 @@ from types import SimpleNamespace
 from typing import Any
 
 
+def _order_key(v):
+    """GREATEST de SQL: números como números y fechas ISO como instantes UTC."""
+    if isinstance(v, (int, float)):
+        return (0, float(v), "")
+    from datetime import UTC, datetime
+    try:
+        d = datetime.fromisoformat(str(v))
+        return (1, (d if d.tzinfo else d.replace(tzinfo=UTC)).timestamp(), "")
+    except ValueError:
+        return (2, 0.0, str(v))
+
+
 class UniqueViolation(Exception):
     code = "23505"
 
@@ -152,7 +164,32 @@ class FakeSupabase:
             try:
                 for op in params["p_ops"]:
                     t, rows = op["table"], db.tables.setdefault(op["table"], [])
-                    if op["kind"] == "insert":
+                    if op["kind"] == "insert_guarded":
+                        # Emula la guarda de 20261130_001 (R2-C2), sin concurrencia real.
+                        g, row0 = op["guard"], op["row"]
+                        if t != "intelligent_cases" or g.get("event_key") != (row0.get("metadata") or {}).get("event_key"):
+                            raise ValueError("conc01: guarda no coincide con la clave del caso")
+                        seen = {str(x) for x in g.get("seen") or []}
+                        if any(str(r.get("workspace_id")) == str(params["p_workspace_id"])
+                               and (r.get("metadata") or {}).get("event_key") == g["event_key"]
+                               and r.get("status") in g["statuses"]
+                               and str(r.get("last_activity_at")) >= str(g["lower"])
+                               and str(r.get("opened_at")) <= str(g["upper"])
+                               and str(r.get("id")) not in seen for r in rows):
+                            raise RuntimeError("40001 conc01: caso concurrente con la misma clave de evento")
+                    if op["kind"] == "update_atomic":
+                        if t != "intelligent_cases" or set(op["where"]) != {"id"}:
+                            raise PermissionError("conc01: update atómico no permitido")
+                        for r in rows:
+                            if str(r.get("id")) == str(op["where"]["id"]) and str(r.get("workspace_id")) == str(params["p_workspace_id"]):
+                                r.update(copy.deepcopy(op.get("set") or {}))
+                                for k, n in (op.get("increment") or {}).items():
+                                    r[k] = int(r.get(k) or 0) + int(n)
+                                for k, v in (op.get("greatest") or {}).items():
+                                    cur = r.get(k)
+                                    r[k] = v if cur is None or _order_key(v) > _order_key(cur) else cur
+                        continue
+                    if op["kind"] in ("insert", "insert_guarded"):
                         row = copy.deepcopy(op["row"])
                         if t in ("case_events", "case_messages") and str(row.get("message_id")) != str(params["p_message_id"]):
                             raise PermissionError("conc01: mensaje no coincide")

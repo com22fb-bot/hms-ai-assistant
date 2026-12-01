@@ -8,6 +8,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from app.services.conc01_fenced_writes import Greatest, Increment
 from app.services.mail_direction import direction_from_labels
 from app.services.event_engine import create_case_event
 from app.services.learning_engine import register_pattern
@@ -460,6 +461,7 @@ def _find_case_by_event_key(
     received_at: str | None,
     window_days: int,
     recipient_emails: list[str] | None,
+    seen_ids: list[str] | None = None,
 ) -> dict[str, Any] | None:
     """L6: ventana SIMÉTRICA sobre el intervalo de actividad del caso.
 
@@ -488,6 +490,10 @@ def _find_case_by_event_key(
             .limit(20)
             .execute()
         )
+        if seen_ids is not None and key == event_key:
+            # R2-C2: casos de esta clave ya evaluados en esta lectura (la guarda de la RPC
+            # solo detecta los confirmados DESPUÉS de ella).
+            seen_ids.extend(str(c.get("id")) for c in candidates if c.get("id"))
         for candidate in candidates:
             if str(candidate.get(scope_column) or "") != str(scope_value or ""):
                 continue
@@ -520,6 +526,7 @@ def _find_case_for_message(
     evidence_text: str | None = None,
     recipient_emails: list[str] | None = None,
     legacy_event_key: str | None = None,
+    seen_event_case_ids: list[str] | None = None,
 ) -> dict[str, Any] | None:
     """Busca el caso abierto del mismo evento.
 
@@ -576,6 +583,7 @@ def _find_case_for_message(
             received_at=received_at,
             window_days=window_days,
             recipient_emails=recipient_emails,
+            seen_ids=seen_event_case_ids,
         )
         if found:
             return _tag(found, "event_key")
@@ -986,6 +994,10 @@ def process_message(
         text = f"{subject}\n{body}"
         normalized_subject = normalize_subject(subject)
 
+    # Ronda 2B: con el cliente de escrituras protegidas (RPC 20261130_001) los contadores,
+    # la actividad y el alta por clave de evento se resuelven atómicamente en la BD.
+    atomic = getattr(type(client), "supports_atomic_ops", False) is True
+    seen_event_case_ids: list[str] = []
     existing_case = _find_case_for_message(
         client=client,
         account_id=account_id,
@@ -996,6 +1008,7 @@ def process_message(
         ),
         normalized_subject=normalized_subject,
         workspace_id=workspace_id,
+        seen_event_case_ids=seen_event_case_ids,
         event_key=event_key,
         received_at=received_at,
         window_days=event[1] if event else 7,
@@ -1040,6 +1053,19 @@ def process_message(
             else None
         )
 
+        guard: dict[str, Any] = {}
+        anchor = parse_timestamp(received_at) if event_key else None
+        if atomic and event_key and anchor is not None:
+            # R2-C2: la RPC serializa el alta por (workspace, event_key) y rechaza (40001) si
+            # otro trabajador confirmó entre tanto un caso abierto de la misma clave y ventana.
+            window = _td(days=event[1] if event else 7)
+            guard = {"conc01_guard": {
+                "event_key": event_key,
+                "lower": (anchor - window).isoformat(),
+                "upper": (anchor + window).isoformat(),
+                "seen": sorted(set(seen_event_case_ids))[:50],
+                "statuses": list(_OPEN_STATUSES),
+            }}
         response = (
             client.table("intelligent_cases")
             .insert(
@@ -1092,7 +1118,8 @@ def process_message(
                             else {}
                         ),
                     },
-                }
+                },
+                **guard,
             )
             .execute()
         )
@@ -1151,15 +1178,19 @@ def process_message(
             reminder_count=reminder_count,
         )
 
+        # R2-C1: con la RPC atómica, source_count/reminder_count se incrementan en SQL y
+        # risk_score sube con GREATEST; sin ella (rutas directas) se conserva el cálculo previo.
         updates: dict[str, Any] = {
-            "source_count": int(
+            "source_count": Increment(1) if atomic else int(
                 case.get("source_count") or 0
             ) + 1,
         }
         if not no_escalation:
             updates.update({
-                "reminder_count": reminder_count,
-                "risk_score": max(
+                "reminder_count": (
+                    Increment(1 if is_reminder else 0) if atomic else reminder_count
+                ),
+                "risk_score": Greatest(risk) if atomic else max(
                     int(case.get("risk_score") or 0),
                     risk,
                 ),
@@ -1181,6 +1212,17 @@ def process_message(
         elif direction == "inbound":
             updates["waiting_on"] = "internal"
 
+        new_activity = monotonic_activity(
+            case.get("last_activity_at"),
+            message.get("received_at"),
+            counts=not evidence_only,
+        )
+        if atomic and new_activity is not None:
+            # R2-C3: GREATEST en SQL; el compare-and-set sobre el valor leído perdía el avance
+            # cuando otro trabajador confirmaba antes con una actividad más antigua.
+            updates["last_activity_at"] = Greatest(new_activity)
+            new_activity = None
+
         (
             client.table("intelligent_cases")
             .update(updates)
@@ -1192,11 +1234,6 @@ def process_message(
         # nunca retrocede. Actualización condicionada (compare-and-set) sobre
         # el valor leído: si otro trabajador la cambió entre la lectura y la
         # escritura, esta no se aplica (0 filas) y el valor nunca baja.
-        new_activity = monotonic_activity(
-            case.get("last_activity_at"),
-            message.get("received_at"),
-            counts=not evidence_only,
-        )
         if new_activity is not None:
             activity_update = (
                 client.table("intelligent_cases")
