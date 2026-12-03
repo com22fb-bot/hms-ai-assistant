@@ -79,6 +79,9 @@ class Q:
     def gte(self, c, v):
         return self._w(f"{_col(c)} >= %s", v)
 
+    def lte(self, c, v):
+        return self._w(f"{_col(c)} <= %s", v)
+
     def lt(self, c, v):
         return self._w(f"{_col(c)} < %s", v)
 
