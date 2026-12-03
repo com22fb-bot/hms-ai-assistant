@@ -165,18 +165,36 @@ class FakeSupabase:
                 for op in params["p_ops"]:
                     t, rows = op["table"], db.tables.setdefault(op["table"], [])
                     if op["kind"] == "insert_guarded":
-                        # Emula la guarda de 20261130_001 (R2-C2), sin concurrencia real.
+                        # Emula la guarda de 20261130_002 (R2-C2/R2-C4), sin concurrencia real.
                         g, row0 = op["guard"], op["row"]
-                        if t != "intelligent_cases" or g.get("event_key") != (row0.get("metadata") or {}).get("event_key"):
+                        if t != "intelligent_cases" or not isinstance(g, dict):
+                            raise ValueError("conc01: guarda inválida")
+                        ev, th = g.get("event_key") or None, g.get("thread_id") or None
+                        if not ev and not th:
+                            raise ValueError("conc01: guarda inválida")
+                        if ev and ev != (row0.get("metadata") or {}).get("event_key"):
                             raise ValueError("conc01: guarda no coincide con la clave del caso")
-                        seen = {str(x) for x in g.get("seen") or []}
-                        if any(str(r.get("workspace_id")) == str(params["p_workspace_id"])
-                               and (r.get("metadata") or {}).get("event_key") == g["event_key"]
-                               and r.get("status") in g["statuses"]
-                               and str(r.get("last_activity_at")) >= str(g["lower"])
-                               and str(r.get("opened_at")) <= str(g["upper"])
-                               and str(r.get("id")) not in seen for r in rows):
-                            raise RuntimeError("40001 conc01: caso concurrente con la misma clave de evento")
+                        if th and (str(row0.get("primary_thread_id")) != str(th)
+                                   or str(row0.get("account_id")) != str(g.get("account_id") or "")
+                                   or str(g.get("account_id")) != str(params["p_account_id"])):
+                            raise ValueError("conc01: guarda no coincide con el hilo del caso")
+                        if th:
+                            seen_t = {str(x) for x in g.get("seen_thread") or []}
+                            if any(str(r.get("workspace_id")) == str(params["p_workspace_id"])
+                                   and str(r.get("account_id")) == str(params["p_account_id"])
+                                   and str(r.get("primary_thread_id")) == str(th)
+                                   and r.get("status") in g["statuses"]
+                                   and str(r.get("id")) not in seen_t for r in rows):
+                                raise RuntimeError("40001 conc01: caso concurrente del mismo hilo")
+                        if ev:
+                            seen = {str(x) for x in g.get("seen") or []}
+                            if any(str(r.get("workspace_id")) == str(params["p_workspace_id"])
+                                   and (r.get("metadata") or {}).get("event_key") == ev
+                                   and r.get("status") in g["statuses"]
+                                   and str(r.get("last_activity_at")) >= str(g["lower"])
+                                   and str(r.get("opened_at")) <= str(g["upper"])
+                                   and str(r.get("id")) not in seen for r in rows):
+                                raise RuntimeError("40001 conc01: caso concurrente con la misma clave de evento")
                     if op["kind"] == "update_atomic":
                         if t != "intelligent_cases" or set(op["where"]) != {"id"}:
                             raise PermissionError("conc01: update atómico no permitido")

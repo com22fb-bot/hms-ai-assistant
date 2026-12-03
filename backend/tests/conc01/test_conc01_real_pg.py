@@ -30,6 +30,8 @@ RPC_ROLLBACK = ROOT / "supabase/rollbacks/20261031_001_conc01_commit_message_rol
 # Ronda 2B (R2-C1..C3): reemplaza la función con update_atomic / insert_guarded. El código de esta
 # rama los emite; sin ella la función anterior los rechaza (falla cerrado).
 RPC_V2_SQL = ROOT / "supabase/migrations/20261130_001_conc01_atomic_case_updates.sql"
+# Ronda 2C (R2-C4): extiende insert_guarded con la guarda de hilo.
+RPC_V3_SQL = ROOT / "supabase/migrations/20261130_002_conc01_thread_guard.sql"
 WS = "15c1e9b8-0000-4000-8000-000000000001"
 ACC = "d493c747-0000-4000-8000-000000000001"
 
@@ -45,6 +47,8 @@ def env(monkeypatch):
     admin.conn().execute(RPC_SQL.read_text())
     if RPC_V2_SQL.exists():
         admin.conn().execute(RPC_V2_SQL.read_text())
+    if RPC_V3_SQL.exists():
+        admin.conn().execute(RPC_V3_SQL.read_text())
     # conc01_anon = rol de PostgREST local; como service_role en producción: BYPASSRLS.
     admin.conn().execute("alter role conc01_anon bypassrls; grant usage on schema public to conc01_anon;"
                          " grant all on all tables in schema public to conc01_anon;"

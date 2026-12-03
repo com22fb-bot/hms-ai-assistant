@@ -527,6 +527,7 @@ def _find_case_for_message(
     recipient_emails: list[str] | None = None,
     legacy_event_key: str | None = None,
     seen_event_case_ids: list[str] | None = None,
+    seen_thread_case_ids: list[str] | None = None,
 ) -> dict[str, Any] | None:
     """Busca el caso abierto del mismo evento.
 
@@ -543,19 +544,23 @@ def _find_case_for_message(
     "_link_mechanism" (solo en memoria).
     """
     if thread_id:
-        response = (
+        thread_candidates = _rows(
             client.table("intelligent_cases")
             .select("*")
             .eq("account_id", account_id)
             .eq("primary_thread_id", thread_id)
             .in_("status", _OPEN_STATUSES)
             .order("last_activity_at", desc=True)
-            .limit(1)
+            .limit(20)
             .execute()
         )
-        found = _first_row(response)
-        if found and str(found.get("account_id") or "") == str(account_id):
-            return _tag(found, "thread")
+        if seen_thread_case_ids is not None:
+            # R2-C4: casos de este hilo ya evaluados (la guarda de la RPC solo
+            # detecta los confirmados DESPUÉS de esta lectura).
+            seen_thread_case_ids.extend(str(c.get("id")) for c in thread_candidates if c.get("id"))
+        for found in thread_candidates:
+            if found and str(found.get("account_id") or "") == str(account_id):
+                return _tag(found, "thread")
 
     if reply_ids:
         found = _find_case_by_reply_ids(
@@ -994,10 +999,12 @@ def process_message(
         text = f"{subject}\n{body}"
         normalized_subject = normalize_subject(subject)
 
-    # Ronda 2B: con el cliente de escrituras protegidas (RPC 20261130_001) los contadores,
-    # la actividad y el alta por clave de evento se resuelven atómicamente en la BD.
+    # Ronda 2B/2C: con el cliente de escrituras protegidas (RPC 20261130_002) los
+    # contadores, la actividad y el alta por clave de evento o por hilo se resuelven
+    # atómicamente en la BD.
     atomic = getattr(type(client), "supports_atomic_ops", False) is True
     seen_event_case_ids: list[str] = []
+    seen_thread_case_ids: list[str] = []
     existing_case = _find_case_for_message(
         client=client,
         account_id=account_id,
@@ -1009,6 +1016,7 @@ def process_message(
         normalized_subject=normalized_subject,
         workspace_id=workspace_id,
         seen_event_case_ids=seen_event_case_ids,
+        seen_thread_case_ids=seen_thread_case_ids,
         event_key=event_key,
         received_at=received_at,
         window_days=event[1] if event else 7,
@@ -1054,18 +1062,28 @@ def process_message(
         )
 
         guard: dict[str, Any] = {}
-        anchor = parse_timestamp(received_at) if event_key else None
-        if atomic and event_key and anchor is not None:
-            # R2-C2: la RPC serializa el alta por (workspace, event_key) y rechaza (40001) si
-            # otro trabajador confirmó entre tanto un caso abierto de la misma clave y ventana.
-            window = _td(days=event[1] if event else 7)
-            guard = {"conc01_guard": {
-                "event_key": event_key,
-                "lower": (anchor - window).isoformat(),
-                "upper": (anchor + window).isoformat(),
-                "seen": sorted(set(seen_event_case_ids))[:50],
-                "statuses": list(_OPEN_STATUSES),
-            }}
+        thread_id_value = (
+            str(message.get("thread_id")) if message.get("thread_id") else None
+        )
+        if atomic and (thread_id_value or event_key):
+            # R2-C4 / R2-C2: la RPC serializa el alta. Orden de bloqueo FIJO en SQL:
+            # primero (workspace, account, thread) si hay hilo; después event_key si hay clave.
+            # Rechaza (40001) si otro trabajador confirmó un caso compatible entre tanto.
+            g: dict[str, Any] = {"statuses": list(_OPEN_STATUSES)}
+            if thread_id_value:
+                g["thread_id"] = thread_id_value
+                g["account_id"] = account_id
+                g["seen_thread"] = sorted(set(seen_thread_case_ids))[:50]
+            if event_key:
+                anchor = parse_timestamp(received_at)
+                if anchor is not None:
+                    window = _td(days=event[1] if event else 7)
+                    g["event_key"] = event_key
+                    g["lower"] = (anchor - window).isoformat()
+                    g["upper"] = (anchor + window).isoformat()
+                    g["seen"] = sorted(set(seen_event_case_ids))[:50]
+            if g.get("thread_id") or g.get("event_key"):
+                guard = {"conc01_guard": g}
         response = (
             client.table("intelligent_cases")
             .insert(

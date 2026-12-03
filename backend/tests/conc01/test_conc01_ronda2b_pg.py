@@ -325,6 +325,8 @@ def test_r2b_migracion_idempotente_rollback_verbatim_y_falla_cerrado(env):
     acl = lambda: _one(admin, "select proacl::text a from pg_proc where proname='conc01_commit_message'")["a"]  # noqa: E731
     cid = _case_with_warmup(env)
     data = lambda: _q(admin, "select * from intelligent_cases order by id")  # noqa: E731
+    # El fixture puede haber aplicado 20261130_002; este test aísla 001.
+    admin.conn().execute(v2.read_text())
     before_data, v2_src, v2_acl = data(), src(), acl()
     admin.conn().execute(v2.read_text())  # reaplicar: idempotente
     assert src() == v2_src and acl() == v2_acl and data() == before_data

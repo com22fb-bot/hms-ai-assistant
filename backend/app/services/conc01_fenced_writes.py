@@ -84,7 +84,7 @@ class _BufferedWrite:
                 row["id"] = str(uuid.uuid4())
             op: dict[str, Any] = {"table": self.table, "kind": "insert", "row": _jsonable(row)}
             if self.guard is not None:
-                # R2-C2: alta serializada por (workspace, event_key) dentro de la RPC.
+                # R2-C2/R2-C4: alta serializada por event_key y/o hilo dentro de la RPC.
                 if self.table != "intelligent_cases":
                     raise NotImplementedError("conc01: guarda solo en intelligent_cases")
                 op["kind"] = "insert_guarded"
