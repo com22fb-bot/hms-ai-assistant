@@ -129,7 +129,7 @@ Evidencia anonimizada: `/workspace/auditorias/evidencia/ronda2c_2026-12-03/clasi
 - Rama: `fix/motor-legacy-ronda2b-concurrencia`
 - Referencia Ronda 2B (sin C4): `bf1c0af033b3f64b9a773b0e66214f608c272257`
 - Commit de corrección C4: `4bc9a0d007245d253a6493a045dacfc1616f21cb`
-- Head de entrega (informe incluido): se anota al confirmar el push.
+- Commit del informe: `1705d09ab51106b0f136568f974c38a57398c74c`. El head del PR #225 tras este apunte (y el estado de CI) se declara en el bloque para GPT-6; no se reescribe esta línea para perseguir el SHA.
 - CI: se confirma con `gh pr checks 225` después del push y se declara con honestidad (pendiente o en verde). No se hace merge aunque esté en verde.
 
 ## 8. Dictamen
