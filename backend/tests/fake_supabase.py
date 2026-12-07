@@ -117,6 +117,9 @@ class _Query:
 
 
 class FakeSupabase:
+    # Ronda 2D: cliente EN MEMORIA de pruebas/evaluación; declara la vía directa.
+    conc01_direct_writes_ok = True
+
     def __init__(self, tables: dict[str, list[dict[str, Any]]] | None = None):
         self.tables = tables or {}
         for name, rows in self.tables.items():

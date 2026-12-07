@@ -121,6 +121,11 @@ class Q:
         self._limit = int(n)
         return self
 
+    def range(self, start, end):
+        # Ronda 2D: paginación de postgrest-py (offset/limit inclusivo).
+        self._offset, self._limit = int(start), int(end) - int(start) + 1
+        return self
+
     def execute(self):
         self.c.before(self.t, self.op, self.payload)
         w = (" where " + " and ".join(self.where)) if self.where else ""
@@ -131,6 +136,8 @@ class Q:
                 sql += f" order by {self._order}"
             if self._limit:
                 sql += f" limit {self._limit}"
+            if getattr(self, "_offset", 0):
+                sql += f" offset {self._offset}"
             args = self.args
         elif self.op == "insert":
             rows = self.payload if isinstance(self.payload, list) else [self.payload]

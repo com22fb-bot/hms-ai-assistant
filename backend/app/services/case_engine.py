@@ -952,6 +952,12 @@ def process_message(
     triage_category: str | None = None,
     escalate: bool = True,
 ) -> tuple[str, str]:
+    atomic = getattr(type(client), "supports_atomic_ops", False) is True
+    if not atomic and getattr(type(client), "conc01_direct_writes_ok", False) is not True:
+        # Ronda 2D (OBS-RUTAS-DIRECTAS): sin la RPC protegida no hay garantías C1–C4.
+        # Falla cerrado ANTES de cualquier escritura; solo los clientes falsos de
+        # pruebas/evaluación (en memoria) declaran explícitamente la vía directa.
+        raise RuntimeError("conc01: process_message exige escrituras protegidas (BufferedClient)")
     message_id = str(message["id"])
     allowed, linked_case_id = _scope_guard(
         client=client,
@@ -1002,7 +1008,6 @@ def process_message(
     # Ronda 2B/2C: con el cliente de escrituras protegidas (RPC 20261130_002) los
     # contadores, la actividad y el alta por clave de evento o por hilo se resuelven
     # atómicamente en la BD.
-    atomic = getattr(type(client), "supports_atomic_ops", False) is True
     seen_event_case_ids: list[str] = []
     seen_thread_case_ids: list[str] = []
     existing_case = _find_case_for_message(
@@ -1449,7 +1454,8 @@ def process_pending_messages(
         .select(
             "id,thread_id,account_id,external_message_id,sender,"
             "recipients,cc,bcc,subject,body_text,snippet,"
-            "received_at,labels,is_unread,direction,case_processed"
+            "received_at,labels,is_unread,direction,case_processed,"
+            "triage_category,triage_reason,triaged_at"
         )
         .eq("account_id", account_id)
         .eq("case_processed", False)
@@ -1463,16 +1469,55 @@ def process_pending_messages(
     created_cases = 0
     linked_to_existing = 0
     errors = 0
+    rejected = 0
+    skipped_claimed = 0
+    lost_claims = 0
     error_details: list[dict[str, str]] = []
 
+    # Ronda 2D (OBS-RUTAS-DIRECTAS): esta ruta (api/cases, api/gmail,
+    # gmail_sync_job_service) ya no escribe directo. Igual que el clasificador
+    # seguro: reclama el mensaje, acumula TODAS las escrituras en BufferedClient y
+    # las confirma en UNA transacción (RPC conc01_commit_message) con las guardas
+    # C1–C4. Un 40001/23505 revierte todo y el mensaje queda pendiente para la
+    # siguiente pasada (reintento controlado, sin segundo caso).
+    from app.services.conc01_fenced_writes import (
+        BufferedClient,
+        ClaimLost,
+        commit_fenced,
+        release_claim_payload,
+    )
+    from app.services.safe_case_classifier import _claim_message_token
+
     for message in messages:
+        message_id = str(message.get("id") or "")
+        if str(message.get("account_id") or "") != str(account_id):
+            # Revisión adversarial 2D: nunca reclamar (ni tocar) un mensaje de otra cuenta.
+            errors += 1
+            rejected += 1
+            continue
+        claim_token = _claim_message_token(client, message_id)
+        if claim_token is None:
+            skipped_claimed += 1
+            continue
+        wclient = BufferedClient(client)
         try:
             _, result = process_message(
-                client=client,
+                client=wclient,
                 workspace_id=workspace_id,
                 account_id=account_id,
                 message=message,
             )
+            if result == "rejected":
+                raise RuntimeError("process_message rechazó el mensaje por alcance")
+            # La reclamación no deja rastro: triage_* vuelve a su valor previo.
+            (
+                wclient.table("communication_messages")
+                .update(release_claim_payload(message))
+                .eq("id", message_id)
+                .execute()
+            )
+            commit_fenced(client, message_id, claim_token, wclient.ops,
+                          workspace_id=workspace_id, account_id=account_id)
 
             processed += 1
 
@@ -1481,15 +1526,33 @@ def process_pending_messages(
             else:
                 linked_to_existing += 1
 
+        except ClaimLost:
+            lost_claims += 1
+            continue
         except Exception as error:
+            if "rechazó el mensaje por alcance" in str(error):
+                rejected += 1
             errors += 1
+            # Nada se escribió. Se libera la reclamación (solo si sigue siendo
+            # nuestra) para que el mensaje quede pendiente como antes.
+            release = BufferedClient(client)
+            (
+                release.table("communication_messages")
+                .update(release_claim_payload(message))
+                .eq("id", message_id)
+                .execute()
+            )
+            try:
+                commit_fenced(client, message_id, claim_token, release.ops,
+                              workspace_id=workspace_id, account_id=account_id)
+            except Exception:
+                # Falla cerrado: el mensaje se recupera al vencer el lease.
+                logger.warning("conc01: no se pudo liberar la reclamación de %s", message_id)
 
             if len(error_details) < 20:
                 error_details.append(
                     {
-                        "message_id": str(
-                            message.get("id") or ""
-                        ),
+                        "message_id": message_id,
                         "error": str(error),
                     }
                 )
@@ -1503,5 +1566,8 @@ def process_pending_messages(
         "created_cases": created_cases,
         "linked_to_existing": linked_to_existing,
         "errors": errors,
+        "rejected": rejected,
+        "skipped_claimed": skipped_claimed,
+        "lost_claims": lost_claims,
         "error_details": error_details,
     }

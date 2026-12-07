@@ -166,6 +166,27 @@ def ordered_ops(ops: list[dict[str, Any]]) -> list[dict[str, Any]]:
     )
 
 
+_CLAIM_PREFIX = "classifying"
+
+
+def release_claim_payload(message: dict[str, Any]) -> dict[str, Any]:
+    """Ronda 2D: devuelve triage_* al estado previo a la reclamación.
+
+    Las rutas que antes escribían directo (process_pending_messages, reglas) no
+    clasifican: al confirmar (o al liberar tras un error) no deben dejar el
+    testigo ni la categoría "classifying" en el mensaje. Un testigo previo
+    (reclamación muerta) nunca se restaura: así no puede revalidarse.
+    """
+    category = message.get("triage_category")
+    reason = message.get("triage_reason")
+    if not category or category == _CLAIM_PREFIX:
+        category = "unreviewed"  # valor por omisión de la columna (NOT NULL)
+    if isinstance(reason, str) and reason.startswith(_CLAIM_PREFIX + ":"):
+        reason = None
+    return {"triage_category": category, "triage_reason": reason,
+            "triaged_at": message.get("triaged_at")}
+
+
 def commit_fenced(client: Any, message_id: str, token: str, ops: list[dict[str, Any]], *,
                   workspace_id: str, account_id: str) -> dict[str, Any]:
     """Aplica ops atómicamente si el testigo sigue vigente; si no, ClaimLost y 0 escrituras.

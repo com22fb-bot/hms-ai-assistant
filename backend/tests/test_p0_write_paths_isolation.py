@@ -71,6 +71,9 @@ class _Q:
 
 
 class FakeClient:
+    # Ronda 2D: cliente EN MEMORIA de pruebas/evaluación; declara la vía directa.
+    conc01_direct_writes_ok = True
+
     def __init__(self, cases=(), msgs=(), links=()):
         self.inserts = []
         self.t = {
