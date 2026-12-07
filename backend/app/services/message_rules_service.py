@@ -298,17 +298,23 @@ def _apply_rule_to_message(
         return result
 
     if category == "action_required":
-        client.table("communication_messages").update(
-            {
-                "classification_rule_id": str(rule["id"]),
-                "triage_category": category,
-                "actionability_score": 100,
-                "triage_reason": f"Clasificado por la regla: {rule.get('name')}",
-                "triaged_at": now,
-                "case_processed": False,
-                "processed_at": None,
-            }
-        ).eq("id", message_id).execute()
+        rule_mark = {
+            "classification_rule_id": str(rule["id"]),
+            "triage_category": category,
+            "actionability_score": 100,
+            "triage_reason": f"Clasificado por la regla: {rule.get('name')}",
+            "triaged_at": now,
+        }
+        if message.get("case_processed") is True:
+            # Reabrir un mensaje YA procesado (nadie puede tenerlo reclamado: la
+            # reclamación exige case_processed=false). Condicionado a que siga
+            # procesado, para no pisar nunca una reclamación viva de otro trabajador.
+            client.table("communication_messages").update(
+                {**rule_mark, "case_processed": False, "processed_at": None}
+            ).eq("id", message_id).eq("case_processed", True).execute()
+        # Pendiente: NO se escribe nada antes de reclamar (revisión Bugbot 2D: una
+        # escritura previa borraba el testigo de otro trabajador y su restauración
+        # descartaba la clasificación de la regla). La marca va dentro de la RPC.
         # Ronda 2D (OBS-RUTAS-DIRECTAS): el alta/vinculación del caso ya no escribe
         # directo. Se reclama el mensaje y TODAS las escrituras (caso, evento,
         # vínculo, participantes, marca final) se confirman en UNA transacción
@@ -319,7 +325,7 @@ def _apply_rule_to_message(
             result["skipped_claimed"] = 1
             return result
         wclient = BufferedClient(client)
-        rule_reason = f"Clasificado por la regla: {rule.get('name')}"
+        rule_reason = rule_mark["triage_reason"]
         try:
             _, case_status = process_message(
                 client=wclient,
@@ -347,9 +353,7 @@ def _apply_rule_to_message(
             # Nada se escribió: se libera la reclamación dejando la marca de la regla
             # (pendiente, como antes de esta ronda) y se propaga el error.
             release = BufferedClient(client)
-            release.table("communication_messages").update(
-                {"triage_category": category, "triage_reason": rule_reason, "triaged_at": now}
-            ).eq("id", message_id).execute()
+            release.table("communication_messages").update(dict(rule_mark)).eq("id", message_id).execute()
             try:
                 commit_fenced(client, message_id, claim_token, release.ops,
                               workspace_id=workspace_id, account_id=account_id)

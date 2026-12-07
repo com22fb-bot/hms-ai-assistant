@@ -461,3 +461,31 @@ def test_2d_rutas_directas_sin_002_o_sin_rpc_fallan_cerrado(env2d):
     _legacy()
     assert len(_cases_of(admin, [a])) == 1
     _assert_clean(admin)
+
+
+# ================================================================== Bugbot 2D: escritura previa a la reclamación
+@pytest.mark.parametrize("ruta", ["reglas_existentes", "reglas_activas"])
+def test_2d_regla_no_pisa_la_reclamacion_viva_de_otro_trabajador(env2d, ruta):
+    """La regla no escribe nada antes de reclamar: el testigo del otro trabajador sobrevive y
+    su confirmación protegida sigue siendo válida (sin perder ni duplicar el caso)."""
+    import app.services.oauth_storage as oauth_storage
+    from app.services.case_engine import process_message
+    from app.services.conc01_fenced_writes import BufferedClient, commit_fenced, release_claim_payload
+    from app.services.safe_case_classifier import _claim_message_token
+    admin = env2d["admin"]
+    a = _msg(admin, thread_i=820, sender=SENDER, subject="Pedido 120", body=COT.format(n=120), minutes_ago=10, ext="2d:bb:a")
+    snap = dict(_one(admin, "select * from communication_messages where id=%s", a))
+    other = oauth_storage.OAuthStorage().client
+    token = _claim_message_token(other, a)  # otro trabajador (p. ej. process_pending_messages)
+    assert token
+    r = ROUTES[ruta](env2d)()
+    assert r["skipped_claimed"] == 1 and r["cases_created"] == 0, r
+    row = _one(admin, "select triage_reason, case_processed from communication_messages where id=%s", a)
+    assert row["triage_reason"] == token and row["case_processed"] is False
+    # El dueño de la reclamación confirma con éxito: un solo caso, nada perdido.
+    buf = BufferedClient(other)
+    process_message(client=buf, workspace_id=WS, account_id=ACC, message=snap)
+    buf.table("communication_messages").update(release_claim_payload(snap)).eq("id", a).execute()
+    commit_fenced(other, a, token, buf.ops, workspace_id=WS, account_id=ACC)
+    assert len(_cases_of(admin, [a])) == 1
+    _assert_clean(admin)
