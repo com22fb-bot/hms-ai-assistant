@@ -7,6 +7,18 @@ from types import SimpleNamespace
 from typing import Any
 
 
+def _order_key(v):
+    """GREATEST de SQL: números como números y fechas ISO como instantes UTC."""
+    if isinstance(v, (int, float)):
+        return (0, float(v), "")
+    from datetime import UTC, datetime
+    try:
+        d = datetime.fromisoformat(str(v))
+        return (1, (d if d.tzinfo else d.replace(tzinfo=UTC)).timestamp(), "")
+    except ValueError:
+        return (2, 0.0, str(v))
+
+
 class UniqueViolation(Exception):
     code = "23505"
 
@@ -105,6 +117,9 @@ class _Query:
 
 
 class FakeSupabase:
+    # Ronda 2D: cliente EN MEMORIA de pruebas/evaluación; declara la vía directa.
+    conc01_direct_writes_ok = True
+
     def __init__(self, tables: dict[str, list[dict[str, Any]]] | None = None):
         self.tables = tables or {}
         for name, rows in self.tables.items():
@@ -152,7 +167,50 @@ class FakeSupabase:
             try:
                 for op in params["p_ops"]:
                     t, rows = op["table"], db.tables.setdefault(op["table"], [])
-                    if op["kind"] == "insert":
+                    if op["kind"] == "insert_guarded":
+                        # Emula la guarda de 20261130_002 (R2-C2/R2-C4), sin concurrencia real.
+                        g, row0 = op["guard"], op["row"]
+                        if t != "intelligent_cases" or not isinstance(g, dict):
+                            raise ValueError("conc01: guarda inválida")
+                        ev, th = g.get("event_key") or None, g.get("thread_id") or None
+                        if not ev and not th:
+                            raise ValueError("conc01: guarda inválida")
+                        if ev and ev != (row0.get("metadata") or {}).get("event_key"):
+                            raise ValueError("conc01: guarda no coincide con la clave del caso")
+                        if th and (str(row0.get("primary_thread_id")) != str(th)
+                                   or str(row0.get("account_id")) != str(g.get("account_id") or "")
+                                   or str(g.get("account_id")) != str(params["p_account_id"])):
+                            raise ValueError("conc01: guarda no coincide con el hilo del caso")
+                        if th:
+                            seen_t = {str(x) for x in g.get("seen_thread") or []}
+                            if any(str(r.get("workspace_id")) == str(params["p_workspace_id"])
+                                   and str(r.get("account_id")) == str(params["p_account_id"])
+                                   and str(r.get("primary_thread_id")) == str(th)
+                                   and r.get("status") in g["statuses"]
+                                   and str(r.get("id")) not in seen_t for r in rows):
+                                raise RuntimeError("40001 conc01: caso concurrente del mismo hilo")
+                        if ev:
+                            seen = {str(x) for x in g.get("seen") or []}
+                            if any(str(r.get("workspace_id")) == str(params["p_workspace_id"])
+                                   and (r.get("metadata") or {}).get("event_key") == ev
+                                   and r.get("status") in g["statuses"]
+                                   and str(r.get("last_activity_at")) >= str(g["lower"])
+                                   and str(r.get("opened_at")) <= str(g["upper"])
+                                   and str(r.get("id")) not in seen for r in rows):
+                                raise RuntimeError("40001 conc01: caso concurrente con la misma clave de evento")
+                    if op["kind"] == "update_atomic":
+                        if t != "intelligent_cases" or set(op["where"]) != {"id"}:
+                            raise PermissionError("conc01: update atómico no permitido")
+                        for r in rows:
+                            if str(r.get("id")) == str(op["where"]["id"]) and str(r.get("workspace_id")) == str(params["p_workspace_id"]):
+                                r.update(copy.deepcopy(op.get("set") or {}))
+                                for k, n in (op.get("increment") or {}).items():
+                                    r[k] = int(r.get(k) or 0) + int(n)
+                                for k, v in (op.get("greatest") or {}).items():
+                                    cur = r.get(k)
+                                    r[k] = v if cur is None or _order_key(v) > _order_key(cur) else cur
+                        continue
+                    if op["kind"] in ("insert", "insert_guarded"):
                         row = copy.deepcopy(op["row"])
                         if t in ("case_events", "case_messages") and str(row.get("message_id")) != str(params["p_message_id"]):
                             raise PermissionError("conc01: mensaje no coincide")

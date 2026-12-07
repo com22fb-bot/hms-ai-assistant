@@ -8,6 +8,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from app.services.conc01_fenced_writes import Greatest, Increment
 from app.services.mail_direction import direction_from_labels
 from app.services.event_engine import create_case_event
 from app.services.learning_engine import register_pattern
@@ -460,6 +461,7 @@ def _find_case_by_event_key(
     received_at: str | None,
     window_days: int,
     recipient_emails: list[str] | None,
+    seen_ids: list[str] | None = None,
 ) -> dict[str, Any] | None:
     """L6: ventana SIMÉTRICA sobre el intervalo de actividad del caso.
 
@@ -488,6 +490,10 @@ def _find_case_by_event_key(
             .limit(20)
             .execute()
         )
+        if seen_ids is not None and key == event_key:
+            # R2-C2: casos de esta clave ya evaluados en esta lectura (la guarda de la RPC
+            # solo detecta los confirmados DESPUÉS de ella).
+            seen_ids.extend(str(c.get("id")) for c in candidates if c.get("id"))
         for candidate in candidates:
             if str(candidate.get(scope_column) or "") != str(scope_value or ""):
                 continue
@@ -520,6 +526,8 @@ def _find_case_for_message(
     evidence_text: str | None = None,
     recipient_emails: list[str] | None = None,
     legacy_event_key: str | None = None,
+    seen_event_case_ids: list[str] | None = None,
+    seen_thread_case_ids: list[str] | None = None,
 ) -> dict[str, Any] | None:
     """Busca el caso abierto del mismo evento.
 
@@ -536,19 +544,23 @@ def _find_case_for_message(
     "_link_mechanism" (solo en memoria).
     """
     if thread_id:
-        response = (
+        thread_candidates = _rows(
             client.table("intelligent_cases")
             .select("*")
             .eq("account_id", account_id)
             .eq("primary_thread_id", thread_id)
             .in_("status", _OPEN_STATUSES)
             .order("last_activity_at", desc=True)
-            .limit(1)
+            .limit(20)
             .execute()
         )
-        found = _first_row(response)
-        if found and str(found.get("account_id") or "") == str(account_id):
-            return _tag(found, "thread")
+        if seen_thread_case_ids is not None:
+            # R2-C4: casos de este hilo ya evaluados (la guarda de la RPC solo
+            # detecta los confirmados DESPUÉS de esta lectura).
+            seen_thread_case_ids.extend(str(c.get("id")) for c in thread_candidates if c.get("id"))
+        for found in thread_candidates:
+            if found and str(found.get("account_id") or "") == str(account_id):
+                return _tag(found, "thread")
 
     if reply_ids:
         found = _find_case_by_reply_ids(
@@ -576,6 +588,7 @@ def _find_case_for_message(
             received_at=received_at,
             window_days=window_days,
             recipient_emails=recipient_emails,
+            seen_ids=seen_event_case_ids,
         )
         if found:
             return _tag(found, "event_key")
@@ -939,6 +952,12 @@ def process_message(
     triage_category: str | None = None,
     escalate: bool = True,
 ) -> tuple[str, str]:
+    atomic = getattr(type(client), "supports_atomic_ops", False) is True
+    if not atomic and getattr(type(client), "conc01_direct_writes_ok", False) is not True:
+        # Ronda 2D (OBS-RUTAS-DIRECTAS): sin la RPC protegida no hay garantías C1–C4.
+        # Falla cerrado ANTES de cualquier escritura; solo los clientes falsos de
+        # pruebas/evaluación (en memoria) declaran explícitamente la vía directa.
+        raise RuntimeError("conc01: process_message exige escrituras protegidas (BufferedClient)")
     message_id = str(message["id"])
     allowed, linked_case_id = _scope_guard(
         client=client,
@@ -986,6 +1005,11 @@ def process_message(
         text = f"{subject}\n{body}"
         normalized_subject = normalize_subject(subject)
 
+    # Ronda 2B/2C: con el cliente de escrituras protegidas (RPC 20261130_002) los
+    # contadores, la actividad y el alta por clave de evento o por hilo se resuelven
+    # atómicamente en la BD.
+    seen_event_case_ids: list[str] = []
+    seen_thread_case_ids: list[str] = []
     existing_case = _find_case_for_message(
         client=client,
         account_id=account_id,
@@ -996,6 +1020,8 @@ def process_message(
         ),
         normalized_subject=normalized_subject,
         workspace_id=workspace_id,
+        seen_event_case_ids=seen_event_case_ids,
+        seen_thread_case_ids=seen_thread_case_ids,
         event_key=event_key,
         received_at=received_at,
         window_days=event[1] if event else 7,
@@ -1040,6 +1066,29 @@ def process_message(
             else None
         )
 
+        guard: dict[str, Any] = {}
+        thread_id_value = (
+            str(message.get("thread_id")) if message.get("thread_id") else None
+        )
+        if atomic and (thread_id_value or event_key):
+            # R2-C4 / R2-C2: la RPC serializa el alta. Orden de bloqueo FIJO en SQL:
+            # primero (workspace, account, thread) si hay hilo; después event_key si hay clave.
+            # Rechaza (40001) si otro trabajador confirmó un caso compatible entre tanto.
+            g: dict[str, Any] = {"statuses": list(_OPEN_STATUSES)}
+            if thread_id_value:
+                g["thread_id"] = thread_id_value
+                g["account_id"] = account_id
+                g["seen_thread"] = sorted(set(seen_thread_case_ids))[:50]
+            if event_key:
+                anchor = parse_timestamp(received_at)
+                if anchor is not None:
+                    window = _td(days=event[1] if event else 7)
+                    g["event_key"] = event_key
+                    g["lower"] = (anchor - window).isoformat()
+                    g["upper"] = (anchor + window).isoformat()
+                    g["seen"] = sorted(set(seen_event_case_ids))[:50]
+            if g.get("thread_id") or g.get("event_key"):
+                guard = {"conc01_guard": g}
         response = (
             client.table("intelligent_cases")
             .insert(
@@ -1092,7 +1141,8 @@ def process_message(
                             else {}
                         ),
                     },
-                }
+                },
+                **guard,
             )
             .execute()
         )
@@ -1151,15 +1201,19 @@ def process_message(
             reminder_count=reminder_count,
         )
 
+        # R2-C1: con la RPC atómica, source_count/reminder_count se incrementan en SQL y
+        # risk_score sube con GREATEST; sin ella (rutas directas) se conserva el cálculo previo.
         updates: dict[str, Any] = {
-            "source_count": int(
+            "source_count": Increment(1) if atomic else int(
                 case.get("source_count") or 0
             ) + 1,
         }
         if not no_escalation:
             updates.update({
-                "reminder_count": reminder_count,
-                "risk_score": max(
+                "reminder_count": (
+                    Increment(1 if is_reminder else 0) if atomic else reminder_count
+                ),
+                "risk_score": Greatest(risk) if atomic else max(
                     int(case.get("risk_score") or 0),
                     risk,
                 ),
@@ -1181,6 +1235,17 @@ def process_message(
         elif direction == "inbound":
             updates["waiting_on"] = "internal"
 
+        new_activity = monotonic_activity(
+            case.get("last_activity_at"),
+            message.get("received_at"),
+            counts=not evidence_only,
+        )
+        if atomic and new_activity is not None:
+            # R2-C3: GREATEST en SQL; el compare-and-set sobre el valor leído perdía el avance
+            # cuando otro trabajador confirmaba antes con una actividad más antigua.
+            updates["last_activity_at"] = Greatest(new_activity)
+            new_activity = None
+
         (
             client.table("intelligent_cases")
             .update(updates)
@@ -1192,11 +1257,6 @@ def process_message(
         # nunca retrocede. Actualización condicionada (compare-and-set) sobre
         # el valor leído: si otro trabajador la cambió entre la lectura y la
         # escritura, esta no se aplica (0 filas) y el valor nunca baja.
-        new_activity = monotonic_activity(
-            case.get("last_activity_at"),
-            message.get("received_at"),
-            counts=not evidence_only,
-        )
         if new_activity is not None:
             activity_update = (
                 client.table("intelligent_cases")
@@ -1394,7 +1454,8 @@ def process_pending_messages(
         .select(
             "id,thread_id,account_id,external_message_id,sender,"
             "recipients,cc,bcc,subject,body_text,snippet,"
-            "received_at,labels,is_unread,direction,case_processed"
+            "received_at,labels,is_unread,direction,case_processed,"
+            "triage_category,triage_reason,triaged_at"
         )
         .eq("account_id", account_id)
         .eq("case_processed", False)
@@ -1408,16 +1469,55 @@ def process_pending_messages(
     created_cases = 0
     linked_to_existing = 0
     errors = 0
+    rejected = 0
+    skipped_claimed = 0
+    lost_claims = 0
     error_details: list[dict[str, str]] = []
 
+    # Ronda 2D (OBS-RUTAS-DIRECTAS): esta ruta (api/cases, api/gmail,
+    # gmail_sync_job_service) ya no escribe directo. Igual que el clasificador
+    # seguro: reclama el mensaje, acumula TODAS las escrituras en BufferedClient y
+    # las confirma en UNA transacción (RPC conc01_commit_message) con las guardas
+    # C1–C4. Un 40001/23505 revierte todo y el mensaje queda pendiente para la
+    # siguiente pasada (reintento controlado, sin segundo caso).
+    from app.services.conc01_fenced_writes import (
+        BufferedClient,
+        ClaimLost,
+        commit_fenced,
+        release_claim_payload,
+    )
+    from app.services.safe_case_classifier import _claim_message_token
+
     for message in messages:
+        message_id = str(message.get("id") or "")
+        if str(message.get("account_id") or "") != str(account_id):
+            # Revisión adversarial 2D: nunca reclamar (ni tocar) un mensaje de otra cuenta.
+            errors += 1
+            rejected += 1
+            continue
+        claim_token = _claim_message_token(client, message_id)
+        if claim_token is None:
+            skipped_claimed += 1
+            continue
+        wclient = BufferedClient(client)
         try:
             _, result = process_message(
-                client=client,
+                client=wclient,
                 workspace_id=workspace_id,
                 account_id=account_id,
                 message=message,
             )
+            if result == "rejected":
+                raise RuntimeError("process_message rechazó el mensaje por alcance")
+            # La reclamación no deja rastro: triage_* vuelve a su valor previo.
+            (
+                wclient.table("communication_messages")
+                .update(release_claim_payload(message))
+                .eq("id", message_id)
+                .execute()
+            )
+            commit_fenced(client, message_id, claim_token, wclient.ops,
+                          workspace_id=workspace_id, account_id=account_id)
 
             processed += 1
 
@@ -1426,15 +1526,33 @@ def process_pending_messages(
             else:
                 linked_to_existing += 1
 
+        except ClaimLost:
+            lost_claims += 1
+            continue
         except Exception as error:
+            if "rechazó el mensaje por alcance" in str(error):
+                rejected += 1
             errors += 1
+            # Nada se escribió. Se libera la reclamación (solo si sigue siendo
+            # nuestra) para que el mensaje quede pendiente como antes.
+            release = BufferedClient(client)
+            (
+                release.table("communication_messages")
+                .update(release_claim_payload(message))
+                .eq("id", message_id)
+                .execute()
+            )
+            try:
+                commit_fenced(client, message_id, claim_token, release.ops,
+                              workspace_id=workspace_id, account_id=account_id)
+            except Exception:
+                # Falla cerrado: el mensaje se recupera al vencer el lease.
+                logger.warning("conc01: no se pudo liberar la reclamación de %s", message_id)
 
             if len(error_details) < 20:
                 error_details.append(
                     {
-                        "message_id": str(
-                            message.get("id") or ""
-                        ),
+                        "message_id": message_id,
                         "error": str(error),
                     }
                 )
@@ -1448,5 +1566,8 @@ def process_pending_messages(
         "created_cases": created_cases,
         "linked_to_existing": linked_to_existing,
         "errors": errors,
+        "rejected": rejected,
+        "skipped_claimed": skipped_claimed,
+        "lost_claims": lost_claims,
         "error_details": error_details,
     }

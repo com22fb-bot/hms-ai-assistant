@@ -25,6 +25,27 @@ _PREGEN_ID = {"intelligent_cases", "case_events", "case_notifications", "case_pa
               "organizational_patterns", "case_messages"}
 
 
+class Increment:
+    """Ronda 2B (R2-C1): incremento atómico en SQL (col = col + n); sin leer y reescribir."""
+
+    __slots__ = ("n",)
+
+    def __init__(self, n: int):
+        self.n = int(n)
+
+
+class Greatest:
+    """Ronda 2B (R2-C3): valor monotónico en SQL (col = GREATEST(col, v)); nunca retrocede."""
+
+    __slots__ = ("value",)
+
+    def __init__(self, value: Any):
+        self.value = value
+
+
+_ATOMIC_COLUMNS = {Increment: {"source_count", "reminder_count"}, Greatest: {"risk_score", "last_activity_at"}}
+
+
 class ClaimLost(RuntimeError):
     """El trabajador perdió la reclamación: no se escribió nada."""
 
@@ -40,8 +61,10 @@ def _jsonable(value: Any) -> Any:
 
 
 class _BufferedWrite:
-    def __init__(self, buf: "BufferedClient", table: str, kind: str, payload: dict[str, Any]):
+    def __init__(self, buf: "BufferedClient", table: str, kind: str, payload: dict[str, Any],
+                 guard: dict[str, Any] | None = None):
         self.buf, self.table, self.kind, self.payload = buf, table, kind, payload
+        self.guard = guard
         self.where: dict[str, Any] = {}
 
     def eq(self, column: str, value: Any) -> "_BufferedWrite":
@@ -60,12 +83,33 @@ class _BufferedWrite:
             if self.table in _PREGEN_ID and not row.get("id"):
                 row["id"] = str(uuid.uuid4())
             op: dict[str, Any] = {"table": self.table, "kind": "insert", "row": _jsonable(row)}
+            if self.guard is not None:
+                # R2-C2/R2-C4: alta serializada por event_key y/o hilo dentro de la RPC.
+                if self.table != "intelligent_cases":
+                    raise NotImplementedError("conc01: guarda solo en intelligent_cases")
+                op["kind"] = "insert_guarded"
+                op["guard"] = _jsonable(self.guard)
             if self.table == "case_events":
                 op["on_conflict"] = "nothing"  # dedupe_key: equivalente a ignorar 23505
             self.buf.ops.append(op)
             return _Resp([row])
         if not self.where:
             raise NotImplementedError("conc01: update sin filtro")
+        plain = {k: v for k, v in self.payload.items() if not isinstance(v, (Increment, Greatest))}
+        inc = {k: v.n for k, v in self.payload.items() if isinstance(v, Increment)}
+        gt = {k: v.value for k, v in self.payload.items() if isinstance(v, Greatest)}
+        if inc or gt:
+            # R2-C1/R2-C3: solo intelligent_cases, solo por id y solo columnas permitidas.
+            if self.table != "intelligent_cases" or set(self.where) != {"id"}:
+                raise NotImplementedError("conc01: update atómico solo en intelligent_cases por id")
+            if not set(inc) <= _ATOMIC_COLUMNS[Increment] or not set(gt) <= _ATOMIC_COLUMNS[Greatest]:
+                raise NotImplementedError("conc01: columna no permitida en update atómico")
+            if any(n < 0 for n in inc.values()):
+                raise NotImplementedError("conc01: incremento negativo")
+            self.buf.ops.append({"table": self.table, "kind": "update_atomic", "set": _jsonable(plain),
+                                 "increment": _jsonable(inc), "greatest": _jsonable(gt),
+                                 "where": _jsonable(self.where)})
+            return _Resp([])
         self.buf.ops.append({"table": self.table, "kind": "update",
                              "set": _jsonable(self.payload), "where": _jsonable(self.where)})
         return _Resp([])
@@ -83,11 +127,12 @@ class _BufferedTable:
         if callable(hook):
             hook(self.name, op, payload)
 
-    def insert(self, payload: dict[str, Any], **_: Any) -> _BufferedWrite:
+    def insert(self, payload: dict[str, Any], *, conc01_guard: dict[str, Any] | None = None,
+               **_: Any) -> _BufferedWrite:
         if not isinstance(payload, dict):
             raise NotImplementedError("conc01: insert múltiple")
         self._before("insert", payload)
-        return _BufferedWrite(self.buf, self.name, "insert", payload)
+        return _BufferedWrite(self.buf, self.name, "insert", payload, guard=conc01_guard)
 
     def update(self, payload: dict[str, Any], **_: Any) -> _BufferedWrite:
         self._before("update", payload)
@@ -98,6 +143,9 @@ class _BufferedTable:
 
 
 class BufferedClient:
+    # Ronda 2B: el motor solo emite Increment/Greatest/guarda con este cliente (RPC 20261130_001).
+    supports_atomic_ops = True
+
     def __init__(self, inner: Any):
         self.inner = inner
         self.ops: list[dict[str, Any]] = []
@@ -113,9 +161,30 @@ def ordered_ops(ops: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Orden estable: fase por tabla, inserts antes que updates, updates por id."""
     return sorted(
         ops,
-        key=lambda op: (_PHASE[op["table"]], op["kind"] == "update",
+        key=lambda op: (_PHASE[op["table"]], op["kind"] in ("update", "update_atomic"),
                         str((op.get("where") or {}).get("id") or "") if op["table"] != "communication_messages" else ""),
     )
+
+
+_CLAIM_PREFIX = "classifying"
+
+
+def release_claim_payload(message: dict[str, Any]) -> dict[str, Any]:
+    """Ronda 2D: devuelve triage_* al estado previo a la reclamación.
+
+    Las rutas que antes escribían directo (process_pending_messages, reglas) no
+    clasifican: al confirmar (o al liberar tras un error) no deben dejar el
+    testigo ni la categoría "classifying" en el mensaje. Un testigo previo
+    (reclamación muerta) nunca se restaura: así no puede revalidarse.
+    """
+    category = message.get("triage_category")
+    reason = message.get("triage_reason")
+    if not category or category == _CLAIM_PREFIX:
+        category = "unreviewed"  # valor por omisión de la columna (NOT NULL)
+    if isinstance(reason, str) and reason.startswith(_CLAIM_PREFIX + ":"):
+        reason = None
+    return {"triage_category": category, "triage_reason": reason,
+            "triaged_at": message.get("triaged_at")}
 
 
 def commit_fenced(client: Any, message_id: str, token: str, ops: list[dict[str, Any]], *,

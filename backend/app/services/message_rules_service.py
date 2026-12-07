@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 
 import unicodedata
 from datetime import datetime, timezone
@@ -10,11 +11,16 @@ from fastapi import HTTPException
 
 from app.security.identity import require_google_account
 from app.services.case_engine import normalize_subject, process_message
+from app.services.conc01_fenced_writes import BufferedClient, ClaimLost, commit_fenced
+from app.services.safe_case_classifier import _claim_message_token
 from app.services.oauth_storage import OAuthStorage
 from app.services.push_service import create_notification
 from app.services.sender_identity import parse_sender
 
 logger = logging.getLogger(__name__)
+# Ronda 2D: reintentos acotados si otro trabajador tiene el mensaje reclamado.
+_RULE_CLAIM_ATTEMPTS = 3
+_RULE_CLAIM_WAIT_S = 0.2
 
 
 RULE_TYPES = {
@@ -290,36 +296,79 @@ def _apply_rule_to_message(
     message_id = str(message["id"])
     now = datetime.now(timezone.utc).isoformat()
     result = {"updated": 0, "cases_created": 0, "cases_removed": 0}
+    if str(message.get("account_id") or "") != str(account_id):
+        # Revisión adversarial 2D: un mensaje de otra cuenta no se toca (ni se reclama).
+        logger.warning("regla %s: mensaje %s fuera de la cuenta; se omite", rule.get("id"), message_id)
+        return result
 
     if category == "action_required":
-        client.table("communication_messages").update(
-            {
-                "classification_rule_id": str(rule["id"]),
-                "triage_category": category,
-                "actionability_score": 100,
-                "triage_reason": f"Clasificado por la regla: {rule.get('name')}",
-                "triaged_at": now,
-                "case_processed": False,
-                "processed_at": None,
-            }
-        ).eq("id", message_id).execute()
-        _, case_status = process_message(
-            client=client,
-            workspace_id=workspace_id,
-            account_id=account_id,
-            message=message,
-        )
-        client.table("communication_messages").update(
-            {
-                "classification_rule_id": str(rule["id"]),
-                "triage_category": category,
-                "actionability_score": 100,
-                "triage_reason": f"Clasificado por la regla: {rule.get('name')}",
-                "triaged_at": now,
-                "case_processed": True,
-                "processed_at": now,
-            }
-        ).eq("id", message_id).execute()
+        rule_mark = {
+            "classification_rule_id": str(rule["id"]),
+            "triage_category": category,
+            "actionability_score": 100,
+            "triage_reason": f"Clasificado por la regla: {rule.get('name')}",
+            "triaged_at": now,
+        }
+        # Ronda 2D (OBS-RUTAS-DIRECTAS): el alta/vinculación del caso ya no escribe
+        # directo. Se reclama el mensaje y TODAS las escrituras (caso, evento,
+        # vínculo, participantes, marca de la regla) se confirman en UNA transacción
+        # (RPC conc01_commit_message) con las guardas C1–C4.
+        # Revisión Bugbot 2D: (1) nada se escribe sobre un mensaje pendiente antes de
+        # reclamarlo (una escritura previa borraba el testigo de otro trabajador);
+        # (2) la reapertura NO depende del valor leído en memoria: un mensaje que otro
+        # trabajador terminó entre la lectura y este punto también se reabre. El UPDATE
+        # está condicionado a case_processed=true: esa fila no puede estar reclamada
+        # (la reclamación exige false), así que nunca pisa una reclamación viva.
+        claim_token = None
+        for attempt in range(_RULE_CLAIM_ATTEMPTS):
+            client.table("communication_messages").update(
+                {**rule_mark, "case_processed": False, "processed_at": None}
+            ).eq("id", message_id).eq("case_processed", True).execute()
+            claim_token = _claim_message_token(client, message_id)
+            if claim_token is not None:
+                break
+            if attempt + 1 < _RULE_CLAIM_ATTEMPTS:
+                time.sleep(_RULE_CLAIM_WAIT_S)  # otro trabajador lo tiene: espera acotada
+        if claim_token is None:
+            # Sigue reclamado por otro trabajador: no se escribe nada (se cuenta aparte).
+            result["skipped_claimed"] = 1
+            return result
+        wclient = BufferedClient(client)
+        rule_reason = rule_mark["triage_reason"]
+        try:
+            _, case_status = process_message(
+                client=wclient,
+                workspace_id=workspace_id,
+                account_id=account_id,
+                message=message,
+            )
+            wclient.table("communication_messages").update(
+                {
+                    "classification_rule_id": str(rule["id"]),
+                    "triage_category": category,
+                    "actionability_score": 100,
+                    "triage_reason": rule_reason,
+                    "triaged_at": now,
+                    "case_processed": True,
+                    "processed_at": now,
+                }
+            ).eq("id", message_id).execute()
+            commit_fenced(client, message_id, claim_token, wclient.ops,
+                          workspace_id=workspace_id, account_id=account_id)
+        except ClaimLost:
+            result["skipped_claimed"] = 1
+            return result
+        except Exception:
+            # Nada se escribió: se libera la reclamación dejando la marca de la regla
+            # (pendiente, como antes de esta ronda) y se propaga el error.
+            release = BufferedClient(client)
+            release.table("communication_messages").update(dict(rule_mark)).eq("id", message_id).execute()
+            try:
+                commit_fenced(client, message_id, claim_token, release.ops,
+                              workspace_id=workspace_id, account_id=account_id)
+            except Exception:
+                logger.warning("conc01: no se pudo liberar la reclamación de %s", message_id)
+            raise
         result["cases_created"] = int(case_status == "created")
     else:
         result["cases_removed"] = _unlink_message_cases(client, message_id)
@@ -377,7 +426,7 @@ def apply_rule_to_existing(*, rule: dict[str, Any]) -> dict[str, int]:
     client = OAuthStorage().client
     account_id = str(rule["account_id"])
     workspace_id = str(rule["workspace_id"])
-    totals = {"matched": 0, "updated": 0, "cases_created": 0, "cases_removed": 0}
+    totals = {"matched": 0, "updated": 0, "cases_created": 0, "cases_removed": 0, "skipped_claimed": 0}
     for message in _messages_for_account(client, account_id, only_unprocessed=False):
         if not _rule_matches(rule, message):
             continue
@@ -389,7 +438,7 @@ def apply_rule_to_existing(*, rule: dict[str, Any]) -> dict[str, int]:
             workspace_id=workspace_id,
             account_id=account_id,
         )
-        for key in ("updated", "cases_created", "cases_removed"):
+        for key in ("updated", "cases_created", "cases_removed", "skipped_claimed"):
             totals[key] += int(applied.get(key) or 0)
     return totals
 
@@ -431,7 +480,7 @@ def apply_active_rules_to_unprocessed_messages(
             .limit(min(max(limit, 1), 1000))
             .execute()
         )
-    totals = {"rules": len(rules), "matched": 0, "updated": 0, "cases_created": 0, "cases_removed": 0}
+    totals = {"rules": len(rules), "matched": 0, "updated": 0, "cases_created": 0, "cases_removed": 0, "skipped_claimed": 0}
     for message in messages:
         rule = next((item for item in rules if _rule_matches(item, message)), None)
         if not rule:
@@ -444,6 +493,6 @@ def apply_active_rules_to_unprocessed_messages(
             workspace_id=workspace_id,
             account_id=account_id,
         )
-        for key in ("updated", "cases_created", "cases_removed"):
+        for key in ("updated", "cases_created", "cases_removed", "skipped_claimed"):
             totals[key] += int(applied.get(key) or 0)
     return totals
