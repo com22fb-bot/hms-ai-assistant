@@ -11,7 +11,7 @@ Fecha: 7 de diciembre de 2026, hora CDMX · Estado: **LISTO PARA REVISIÓN**. Si
 | Rama | `fix/motor-legacy-ronda2b-concurrencia` |
 | HEAD inicial | `d6a9039f51164f3787d60f18f2505f0af88bd5e2` (traspaso Grok→Cursor del 3-dic, solo docs; hijo directo de `c96db790`, cierre de 2C). No hubo commits concurrentes; se avanzó por fast-forward, sin force-push. |
 | CI al inicio (d6a9039) | test SUCCESS · Bugbot NEUTRAL · Approval SUCCESS · Security SUCCESS |
-| Commits | `2a2f9c43e60e5eb243e8d8fb73a9707e5cd3486e` (corrección) · `f02ea7f95bccd57360c5f9f46165b84e775dd8ee` (informe v1) · `f538c84bdf7905771aabeff17ef4ed390be2e82b` (hallazgo 1 de Bugbot) · commit final: hallazgo 2 de Bugbot e informe (su SHA va en la entrega) |
+| Commits | `2a2f9c43e60e5eb243e8d8fb73a9707e5cd3486e` (corrección) · `f02ea7f95bccd57360c5f9f46165b84e775dd8ee` (informe v1) · `f538c84bdf7905771aabeff17ef4ed390be2e82b` (hallazgo 1 de Bugbot) · `7ce294b08b1c78d63fc0c0c145f9780475c97c5b` (hallazgo 2 de Bugbot; **último commit de código**) · commit final: solo este informe (su SHA va en la entrega) |
 
 Archivos modificados en la ronda (`d6a9039..HEAD`):
 
@@ -133,7 +133,7 @@ Las 2 pruebas del primer hallazgo de Bugbot también fallan sobre `2a2f9c4`, y l
   - Warnings: 3 `PytestUnknownMarkWarning` (`unit`) y 1 deprecación de anyio, ya existentes.
   - Para las 2 pruebas de `test_microsoft_oauth` se definió `FRONTEND_ORIGINS=https://app.donexto.com`, como en CI. No tienen relación con esta ronda.
 - `eval_brain --flag both --check`: **Aceptación OK**, con el corpus intacto (sha256 `42481f9a…a364a`, 167 correos). Métricas OFF: precisión **0.958**, recall **0.390**, wrong_merges **0**, protected_lost **8**, triage **0.599**. El JSON completo es **idéntico** al de `d6a9039` salvo `elapsed_s`, así que la métrica de seguridad/códigos sigue en **10/11**. No se cambió corpus, criterio ni umbral.
-- CI (GitHub Actions, job `test`): sobre `2a2f9c4`, **SUCCESS** (run 47923010306: 1191 passed, 104 skipped, 7 xfailed). Sobre `f02ea7f`, **SUCCESS** (run 47923505864). Sobre `f538c84`, **SUCCESS** (run 47926097165); Security SUCCESS, Approval SUCCESS, Bugbot NEUTRAL con el segundo hallazgo, ya corregido. El CI del commit final se informa en la entrega, porque este archivo no puede contener el resultado de su propio commit.
+- CI (GitHub Actions, job `test`): sobre `2a2f9c4`, **SUCCESS** (run 47923010306: 1191 passed, 104 skipped, 7 xfailed). Sobre `f02ea7f`, **SUCCESS** (run 47923505864). Sobre `f538c84`, **SUCCESS** (run 47926097165); Security SUCCESS, Approval SUCCESS, Bugbot NEUTRAL con el segundo hallazgo, ya corregido. Sobre `7ce294b` (último commit de código), **SUCCESS** (run 47928568574: 1191 passed, 107 skipped, 7 xfailed); Security SUCCESS, Approval SUCCESS, Bugbot NEUTRAL con un tercer hallazgo que **queda abierto** (ver sección E, OBS-R2D-BUGBOT-3). El commit final solo cambia este informe; su CI se informa en la entrega.
 
 ## E. Seguridad y límites
 
@@ -150,6 +150,10 @@ Las 2 pruebas del primer hallazgo de Bugbot también fallan sobre `2a2f9c4`, y l
   - OBS-R2D-CONTADORES-AUX (MENOR): `case_participants.message_count` y `organizational_patterns.occurrences` siguen siendo leer+1 dentro de la transacción. Pueden perder un conteo de estadística, pero no afectan a C1–C4. Requeriría ampliar la RPC.
   - OBS-R2D-UNLINK (MENOR): la desvinculación y el borrado por regla no reclaman el mensaje. Una carrera con una vinculación concurrente termina en un rechazo de la RPC y un reintento. No viola C1–C4.
   - Heredados de 2C: OBS-23505 (ráfagas que se resuelven con N−1 reintentos), `priority`/`waiting_on` con última escritura, tope de 50 en `seen`/`seen_thread` y 20261031_001 en producción sin reconfirmar.
+  - **OBS-R2D-BUGBOT-3** (MENOR, **abierto**, no afecta a C1–C4): tercer hallazgo de Bugbot sobre `7ce294b`, «Lost claim leaves message reopened» (Medium). La regla puede reabrir un mensaje ya procesado (`case_processed=false` con la marca de la regla) y luego no obtener la reclamación o recibir `ClaimLost`. En ese caso devuelve `skipped_claimed`, aunque sí escribió la reapertura.
+    - Efecto: el mensaje queda **pendiente**, no perdido. La siguiente pasada de R1 o R2 lo procesa por la vía protegida, con la marca de la regla en la lectura. No hay casos duplicados, contadores perdidos ni retroceso de actividad.
+    - Lo que falla es el reporte: el conteo dice "nada escrito" cuando sí hubo escritura.
+    - Propuesta para la siguiente iteración: contar la reapertura (`reopened_pending`) o restaurarla. Se deja sin corregir en esta entrega para no abrir otra iteración de código sin el dictamen de GPT-6.
   - Siguen abiertos en el PR dos comentarios de Bugbot del 3-dic sobre 002: «Missing statuses skips duplicate guard» y «Older RPC ignores thread guard». Ya se trataron en el traspaso del 3-dic y quedan fuera del objetivo de esta ronda.
   - Efecto funcional menor: si otro trabajador mantiene reclamado el mensaje durante los 3 intentos (unos 0.4 s), la regla no se aplica en esa pasada y se cuenta como `skipped_claimed`. Volver a aplicar la regla lo resuelve.
 
