@@ -489,3 +489,26 @@ def test_2d_regla_no_pisa_la_reclamacion_viva_de_otro_trabajador(env2d, ruta):
     commit_fenced(other, a, token, buf.ops, workspace_id=WS, account_id=ACC)
     assert len(_cases_of(admin, [a])) == 1
     _assert_clean(admin)
+
+
+def test_2d_regla_con_lectura_vieja_reabre_el_mensaje_ya_terminado(env2d):
+    """Bugbot 2D («Stale flag skips rule reopen»): la regla leyó el mensaje como pendiente, otro
+    trabajador lo terminó antes; la regla igual se aplica (sin depender del valor en memoria)."""
+    import app.services.message_rules_service as mrs
+    import app.services.oauth_storage as oauth_storage
+    admin = env2d["admin"]
+    a = _msg(admin, thread_i=830, sender=SENDER, subject="Pedido 130", body=COT.format(n=130), minutes_ago=10, ext="2d:st:a")
+    stale = dict(_one(admin, "select * from communication_messages where id=%s", a))
+    assert stale["case_processed"] is False
+    _legacy()  # otro trabajador lo termina
+    assert _one(admin, "select case_processed p from communication_messages where id=%s", a)["p"] is True
+    rule = _rule()
+    r = mrs._apply_rule_to_message(client=oauth_storage.OAuthStorage().client, rule=rule, message=stale,
+                                   workspace_id=WS, account_id=ACC)
+    assert r.get("skipped_claimed") is None and r["updated"] == 1, r
+    row = _one(admin, "select case_processed, triage_category, classification_rule_id from communication_messages"
+                      " where id=%s", a)
+    assert row["case_processed"] is True and row["triage_category"] == "action_required"
+    assert str(row["classification_rule_id"]) == rule["id"]
+    assert len(_cases_of(admin, [a])) == 1
+    _assert_clean(admin)

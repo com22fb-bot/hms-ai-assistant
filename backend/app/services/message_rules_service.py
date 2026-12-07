@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 
 import unicodedata
 from datetime import datetime, timezone
@@ -17,6 +18,9 @@ from app.services.push_service import create_notification
 from app.services.sender_identity import parse_sender
 
 logger = logging.getLogger(__name__)
+# Ronda 2D: reintentos acotados si otro trabajador tiene el mensaje reclamado.
+_RULE_CLAIM_ATTEMPTS = 3
+_RULE_CLAIM_WAIT_S = 0.2
 
 
 RULE_TYPES = {
@@ -305,23 +309,28 @@ def _apply_rule_to_message(
             "triage_reason": f"Clasificado por la regla: {rule.get('name')}",
             "triaged_at": now,
         }
-        if message.get("case_processed") is True:
-            # Reabrir un mensaje YA procesado (nadie puede tenerlo reclamado: la
-            # reclamación exige case_processed=false). Condicionado a que siga
-            # procesado, para no pisar nunca una reclamación viva de otro trabajador.
+        # Ronda 2D (OBS-RUTAS-DIRECTAS): el alta/vinculación del caso ya no escribe
+        # directo. Se reclama el mensaje y TODAS las escrituras (caso, evento,
+        # vínculo, participantes, marca de la regla) se confirman en UNA transacción
+        # (RPC conc01_commit_message) con las guardas C1–C4.
+        # Revisión Bugbot 2D: (1) nada se escribe sobre un mensaje pendiente antes de
+        # reclamarlo (una escritura previa borraba el testigo de otro trabajador);
+        # (2) la reapertura NO depende del valor leído en memoria: un mensaje que otro
+        # trabajador terminó entre la lectura y este punto también se reabre. El UPDATE
+        # está condicionado a case_processed=true: esa fila no puede estar reclamada
+        # (la reclamación exige false), así que nunca pisa una reclamación viva.
+        claim_token = None
+        for attempt in range(_RULE_CLAIM_ATTEMPTS):
             client.table("communication_messages").update(
                 {**rule_mark, "case_processed": False, "processed_at": None}
             ).eq("id", message_id).eq("case_processed", True).execute()
-        # Pendiente: NO se escribe nada antes de reclamar (revisión Bugbot 2D: una
-        # escritura previa borraba el testigo de otro trabajador y su restauración
-        # descartaba la clasificación de la regla). La marca va dentro de la RPC.
-        # Ronda 2D (OBS-RUTAS-DIRECTAS): el alta/vinculación del caso ya no escribe
-        # directo. Se reclama el mensaje y TODAS las escrituras (caso, evento,
-        # vínculo, participantes, marca final) se confirman en UNA transacción
-        # (RPC conc01_commit_message) con las guardas C1–C4.
-        claim_token = _claim_message_token(client, message_id)
+            claim_token = _claim_message_token(client, message_id)
+            if claim_token is not None:
+                break
+            if attempt + 1 < _RULE_CLAIM_ATTEMPTS:
+                time.sleep(_RULE_CLAIM_WAIT_S)  # otro trabajador lo tiene: espera acotada
         if claim_token is None:
-            # Otro trabajador lo tiene: no se escribe nada aquí (se cuenta aparte).
+            # Sigue reclamado por otro trabajador: no se escribe nada (se cuenta aparte).
             result["skipped_claimed"] = 1
             return result
         wclient = BufferedClient(client)

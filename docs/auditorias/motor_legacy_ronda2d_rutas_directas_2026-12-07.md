@@ -11,14 +11,14 @@ Fecha: 7 de diciembre de 2026, hora CDMX · Estado: **LISTO PARA REVISIÓN**. Si
 | Rama | `fix/motor-legacy-ronda2b-concurrencia` |
 | HEAD inicial | `d6a9039f51164f3787d60f18f2505f0af88bd5e2` (traspaso Grok→Cursor del 3-dic, solo docs; hijo directo de `c96db790`, cierre de 2C). No hubo commits concurrentes; se avanzó por fast-forward, sin force-push. |
 | CI al inicio (d6a9039) | test SUCCESS · Bugbot NEUTRAL · Approval SUCCESS · Security SUCCESS |
-| Commits | `2a2f9c43e60e5eb243e8d8fb73a9707e5cd3486e` (corrección) · `f02ea7f95bccd57360c5f9f46165b84e775dd8ee` (informe v1) · commit final de esta versión: corrección del hallazgo de Bugbot y actualización del informe (su SHA va en la entrega) |
+| Commits | `2a2f9c43e60e5eb243e8d8fb73a9707e5cd3486e` (corrección) · `f02ea7f95bccd57360c5f9f46165b84e775dd8ee` (informe v1) · `f538c84bdf7905771aabeff17ef4ed390be2e82b` (hallazgo 1 de Bugbot) · commit final: hallazgo 2 de Bugbot e informe (su SHA va en la entrega) |
 
 Archivos modificados en la ronda (`d6a9039..HEAD`):
 
 - `backend/app/services/case_engine.py`: candado en `process_message` y `process_pending_messages` protegida.
 - `backend/app/services/message_rules_service.py`: la aplicación de reglas pasa por la vía protegida.
 - `backend/app/services/conc01_fenced_writes.py`: `release_claim_payload`.
-- `backend/tests/conc01/test_conc01_ronda2d_pg.py` (nuevo, 25 pruebas PG17).
+- `backend/tests/conc01/test_conc01_ronda2d_pg.py` (nuevo, 26 pruebas PG17).
 - `backend/tests/test_conc01_ronda2d_rutas.py` (nuevo, 7 candados sin BD que también corren en CI).
 - `backend/tests/conc01/pgclient.py`: `.range()` como en postgrest-py, solo para pruebas.
 - `backend/tests/fake_supabase.py` y `backend/tests/test_p0_write_paths_isolation.py`: los falsos en memoria declaran `conc01_direct_writes_ok = True` como atributo de clase.
@@ -60,16 +60,19 @@ Recorrido hasta la persistencia, en R2 y R3 corregidas: punto de entrada → `_c
    - La respuesta suma `rejected`, `skipped_claimed` y `lost_claims`. Un mensaje rechazado por alcance ya no se cuenta como "vinculado".
 2. **R3: `message_rules_service._apply_rule_to_message`**.
    - Defecto: igual que R2.
-   - Solución: igual que R2 (`:322`, `:347`). La marca de la regla (`classification_rule_id` y `triage_*`) viaja **dentro** de la misma RPC. Si otro trabajador tiene el mensaje, no se escribe nada y se cuenta como `skipped_claimed`. Ante un error se libera la reclamación (`:358`) dejando la marca de la regla, y el error se propaga como antes.
+   - Solución: igual que R2 (`:327`, `:356`). La marca de la regla (`classification_rule_id` y `triage_*`) viaja **dentro** de la misma RPC. Si otro trabajador tiene el mensaje, no se escribe nada y se cuenta como `skipped_claimed`. Ante un error se libera la reclamación (`:367`) dejando la marca de la regla, y el error se propaga como antes.
    - **Hallazgo de Bugbot sobre `2a2f9c4`** («Rule write escapes the claim fence», High), confirmado: la regla escribía directo en el mensaje **antes** de reclamarlo. Así borraba el testigo de otro trabajador, y la restauración de ese trabajador descartaba la clasificación de la regla.
-   - Corrección: un mensaje pendiente ya no se escribe antes de reclamarlo. Un mensaje **ya procesado** se reabre con un UPDATE condicionado a `case_processed=true` (`:308`); ese mensaje no puede estar reclamado, porque la reclamación exige `false`.
+   - Corrección: un mensaje pendiente ya no se escribe antes de reclamarlo. La reapertura de un mensaje **ya procesado** es un UPDATE condicionado a `case_processed=true` (`:323`); esa fila no puede estar reclamada, porque la reclamación exige `false`.
+   - **Segundo hallazgo de Bugbot sobre `f538c84`** («Stale flag skips rule reopen», Medium), confirmado: la reapertura dependía del valor leído en memoria. Si otro trabajador terminaba el mensaje entre la lectura y la regla, esta nunca se aplicaba.
+   - Corrección: la reapertura condicionada se intenta siempre, sin depender de ese valor, con hasta 3 intentos de reapertura y reclamación separados por 0.2 s, por si otro trabajador tiene el mensaje en ese momento.
+   - Prueba: `test_2d_regla_con_lectura_vieja_reabre_el_mensaje_ya_terminado` falla en `f538c84` (`skipped_claimed`) y pasa ahora.
    - Prueba: `test_2d_regla_no_pisa_la_reclamacion_viva_de_otro_trabajador[2 entradas]` falla en `2a2f9c4` (la regla creó el caso y pisó el testigo) y pasa ahora.
    - Efecto funcional: una regla aplicada mientras otro trabajador tiene el mensaje reclamado no lo toca en esa pasada (`skipped_claimed`).
 3. **Candado contra regresiones: `process_message`** (`case_engine.py:955–960`).
    - Defecto: cualquier llamada futura con un cliente crudo volvía a escribir directo en silencio.
    - Solución: si el **tipo** del cliente no es BufferedClient (`supports_atomic_ops`) ni un falso en memoria que declare `conc01_direct_writes_ok`, lanza `RuntimeError` **antes** de cualquier lectura o escritura. Una marca puesta en la instancia no basta.
 4. **Revisión adversarial**. Defectos encontrados y probados:
-   - (a) Mensaje de otra cuenta en un dict forjado: antes la ruta de reglas lo actualizaba y lo reclamaba. Ahora se omite sin tocarlo (`message_rules_service.py:296`, `case_engine.py:1494`).
+   - (a) Mensaje de otra cuenta en un dict forjado: antes la ruta de reglas lo actualizaba y lo reclamaba. Ahora se omite sin tocarlo (`message_rules_service.py:300`, `case_engine.py:1494`).
    - (b) Restaurar un testigo muerto (`classifying:` de una reclamación vencida) lo revalidaría. Ahora nunca se restaura y vuelve a `unreviewed` (`conc01_fenced_writes.py:172`).
    - (c) Una marca forjada en la instancia del cliente no habilita la vía directa.
    - (d) Si falla una búsqueda, todo falla cerrado: una reclamación no confirmada se omite, una RPC ausente o una migración 002 faltante no producen altas, y la liberación fallida espera al lease.
@@ -92,20 +95,20 @@ Entorno: **PostgreSQL 17.12** (Debian 17.12-0+deb13u1) local y desechable en 127
 | 9 Caso cerrado y evento nuevo | `test_2d_caso_cerrado_y_evento_nuevo_crea_otro_caso` | R2 |
 | 10 40001 y 23505 | `test_2d_conflictos_40001_y_23505_revierten_y_reintentan` | R2 |
 | 11 Fallo intermedio | `test_2d_fallo_intermedio_rollback_completo[legacy, reglas_activas]` (Python), `test_2d_fallo_sql_en_la_transaccion_no_deja_parciales` (disparador dentro de la RPC) | R2, R3 |
-| Bugbot 2D: la regla no pisa una reclamación viva | `test_2d_regla_no_pisa_la_reclamacion_viva_de_otro_trabajador[reglas_existentes, reglas_activas]` | R3 frente a R2 |
+| Bugbot 2D: la regla no pisa una reclamación viva / lectura vieja | `test_2d_regla_no_pisa_la_reclamacion_viva_de_otro_trabajador[reglas_existentes, reglas_activas]`, `test_2d_regla_con_lectura_vieja_reabre_el_mensaje_ya_terminado` | R3 frente a R2 |
 | 12 Entradas forjadas | `test_2d_workspace_ajeno_se_rechaza_sin_escrituras`, `test_2d_mensaje_de_otra_cuenta_no_se_reclama_ni_se_toca`, `test_2d_process_message_sin_cliente_protegido_falla_cerrado`, `test_2d_testigo_vencido_no_se_restaura` | R2, R3 y candado |
 | 13 Todas las rutas activas | las anteriores, más la mezcla R1+R2+R3 | R1–R3 |
 | Migración faltante o fallida | `test_2d_rutas_directas_sin_002_o_sin_rpc_fallan_cerrado` (rollback a 001, función ausente, reinstalación) | R2, R3 |
 
-**Cinco corridas** de `tests/conc01` completo (C1–C4 de 2B/2C más 2D, 105 pruebas):
+**Cinco corridas** de `tests/conc01` completo (C1–C4 de 2B/2C más 2D, 106 pruebas):
 
 | Corrida | Resultado |
 |---|---|
-| 1 | 105 passed (15.94 s) |
-| 2 | 105 passed (15.99 s) |
-| 3 | 105 passed (16.32 s) |
-| 4 | 105 passed (16.24 s) |
-| 5 | 105 passed (16.60 s) |
+| 1 | 106 passed (21.13 s) |
+| 2 | 106 passed (21.70 s) |
+| 3 | 106 passed (21.75 s) |
+| 4 | 106 passed (21.32 s) |
+| 5 | 106 passed (21.85 s) |
 
 Las 80 pruebas previas de C1–C4 siguen verdes en las 5 corridas, así que la corrección no rompe las protecciones de 2B y 2C.
 
@@ -113,24 +116,24 @@ Las 80 pruebas previas de C1–C4 siguen verdes en las 5 corridas, así que la c
 
 | Corrida | Resultado |
 |---|---|
-| 1 | 22 failed, 3 passed |
-| 2 | 22 failed, 3 passed |
-| 3 | 22 failed, 3 passed |
-| 4 | 22 failed, 3 passed |
-| 5 | 22 failed, 3 passed |
+| 1 | 22 failed, 4 passed |
+| 2 | 22 failed, 4 passed |
+| 3 | 22 failed, 4 passed |
+| 4 | 22 failed, 4 passed |
+| 5 | 22 failed, 4 passed |
 
 Fallos observados: 2 casos donde debía haber 1 (C4 y C2, en las tres entradas), casos huérfanos, `source_count` de 10 contra 5 vínculos (mismo mensaje procesado dos veces), 4 contra 5 (incremento perdido), `source_count` distinto del número de vínculos tras un conflicto, escrituras parciales tras un fallo, mensaje de otra cuenta modificado, testigo muerto restaurado y escritura directa sin candado.
 
-Las 2 pruebas de Bugbot también fallan sobre `2a2f9c4`. Las 3 que pasan también en la base son las de cuentas y workspaces distintos y la de workspace ajeno (eso ya estaba protegido por `_scope_guard` y la validación de cuenta), además de `c1_c3[reglas_activas]`. En la ruta de reglas, la carrera de la base termina en un 23505 sobre `case_messages`, que aborta el lote antes de que se pierda el incremento. El defecto C1 de esa ruta se ve en el control negativo de R2 y en las pruebas C4/C2 de R3.
+Las 2 pruebas del primer hallazgo de Bugbot también fallan sobre `2a2f9c4`, y la del segundo falla sobre `f538c84`. Esa última pasa en `d6a9039`, porque allí la reapertura era incondicional. Las otras 3 que pasan también en la base son las de cuentas y workspaces distintos y la de workspace ajeno (eso ya estaba protegido por `_scope_guard` y la validación de cuenta), además de `c1_c3[reglas_activas]`. En la ruta de reglas, la carrera de la base termina en un 23505 sobre `case_messages`, que aborta el lote antes de que se pierda el incremento. El defecto C1 de esa ruta se ve en el control negativo de R2 y en las pruebas C4/C2 de R3.
 
 **Suite y evaluación:**
 
-- Suite completa del backend: sin PG, **1205 passed**, 149 skipped, 7 xfailed (eran 1198 + 7 candados nuevos; los skipped suben de 124 a 149 por las 25 de PG). Con PG17, **1310 passed**, 44 skipped, 7 xfailed (eran 1278 + 32).
+- Suite completa del backend: sin PG, **1205 passed**, 150 skipped, 7 xfailed (eran 1198 + 7 candados nuevos; los skipped suben de 124 a 150 por las 26 de PG). Con PG17, **1311 passed**, 44 skipped, 7 xfailed (eran 1278 + 33).
   - Los 44 omitidos con PG son los que exigen PostgREST real (`CONC01_PGRST_URL`), igual que en 2C.
   - Warnings: 3 `PytestUnknownMarkWarning` (`unit`) y 1 deprecación de anyio, ya existentes.
   - Para las 2 pruebas de `test_microsoft_oauth` se definió `FRONTEND_ORIGINS=https://app.donexto.com`, como en CI. No tienen relación con esta ronda.
 - `eval_brain --flag both --check`: **Aceptación OK**, con el corpus intacto (sha256 `42481f9a…a364a`, 167 correos). Métricas OFF: precisión **0.958**, recall **0.390**, wrong_merges **0**, protected_lost **8**, triage **0.599**. El JSON completo es **idéntico** al de `d6a9039` salvo `elapsed_s`, así que la métrica de seguridad/códigos sigue en **10/11**. No se cambió corpus, criterio ni umbral.
-- CI (GitHub Actions, job `test`): sobre `2a2f9c4`, **SUCCESS** (run 47923010306: 1191 passed, 104 skipped, 7 xfailed). Sobre `f02ea7f`, **SUCCESS** (run 47923505864); Security SUCCESS, Approval SUCCESS, Bugbot NEUTRAL con el hallazgo ya corregido. El CI del commit final se informa en la entrega, porque este archivo no puede contener el resultado de su propio commit.
+- CI (GitHub Actions, job `test`): sobre `2a2f9c4`, **SUCCESS** (run 47923010306: 1191 passed, 104 skipped, 7 xfailed). Sobre `f02ea7f`, **SUCCESS** (run 47923505864). Sobre `f538c84`, **SUCCESS** (run 47926097165); Security SUCCESS, Approval SUCCESS, Bugbot NEUTRAL con el segundo hallazgo, ya corregido. El CI del commit final se informa en la entrega, porque este archivo no puede contener el resultado de su propio commit.
 
 ## E. Seguridad y límites
 
@@ -148,7 +151,7 @@ Las 2 pruebas de Bugbot también fallan sobre `2a2f9c4`. Las 3 que pasan tambié
   - OBS-R2D-UNLINK (MENOR): la desvinculación y el borrado por regla no reclaman el mensaje. Una carrera con una vinculación concurrente termina en un rechazo de la RPC y un reintento. No viola C1–C4.
   - Heredados de 2C: OBS-23505 (ráfagas que se resuelven con N−1 reintentos), `priority`/`waiting_on` con última escritura, tope de 50 en `seen`/`seen_thread` y 20261031_001 en producción sin reconfirmar.
   - Siguen abiertos en el PR dos comentarios de Bugbot del 3-dic sobre 002: «Missing statuses skips duplicate guard» y «Older RPC ignores thread guard». Ya se trataron en el traspaso del 3-dic y quedan fuera del objetivo de esta ronda.
-  - Efecto funcional menor: si una regla coincide con un mensaje reclamado en ese momento, no se aplica en esa pasada (`skipped_claimed`).
+  - Efecto funcional menor: si otro trabajador mantiene reclamado el mensaje durante los 3 intentos (unos 0.4 s), la regla no se aplica en esa pasada y se cuenta como `skipped_claimed`. Volver a aplicar la regla lo resuelve.
 
 ## F. Dictamen técnico de quien ejecutó la ronda
 
