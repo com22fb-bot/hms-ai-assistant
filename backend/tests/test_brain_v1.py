@@ -165,10 +165,14 @@ class C10HeadersFirstTests(unittest.TestCase):
                  "2": b"From: no-reply@tiktok.com\r\nSubject: Codigo de verificacion de TikTok\r\n\r\n"}
 
         class Imap:
-            def uid(self, _cmd, uid, spec):
-                specs.append((uid, spec))
-                raw = heads[uid] + (b"cuerpo" if spec != yi.HEADER_ONLY_SPEC else b"")
-                return "OK", [(b"1 (FLAGS (\\\\Seen))", raw)]
+            # P1: las cabeceras se piden por lote y cada literal trae su UID (RFC 3501).
+            def uid(self, _cmd, uid_set, spec):
+                out = []
+                for uid in str(uid_set).split(","):
+                    specs.append((uid, spec))
+                    raw = heads[uid] + (b"cuerpo" if spec != yi.HEADER_ONLY_SPEC else b"")
+                    out.append((f"{uid} (UID {uid} FLAGS (\\\\Seen)".encode(), raw))
+                return "OK", out
 
             def select(self, *_a, **_k):
                 return "OK", [b"1"]

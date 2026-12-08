@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.services.brain_v1 import brain_v1_enabled
+from app.services import exclusion_gate as gate
 from app.services.import_categories import skip_message
 import email
 import logging
@@ -447,17 +447,32 @@ def _fetch_uid_batch(
 HEADER_ONLY_SPEC = "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE LIST-ID LIST-UNSUBSCRIBE)])"
 
 
-def _fetch_uid_headers(client: Any, uid: str) -> tuple[str, str]:
-    """Solo cabeceras, sin marcar como leído (PEEK). Devuelve (From, Subject)."""
-    status, fetched = client.uid("FETCH", uid, HEADER_ONLY_SPEC)
-    raw = b""
-    for part in fetched or []:
-        if isinstance(part, tuple) and len(part) >= 2 and isinstance(part[1], bytes):
-            raw = part[1]
-    if status != "OK" or not raw:
-        return "", ""
-    parsed = email.message_from_bytes(raw)
-    return _raw_from_header(parsed), _decode_header_value(parsed.get("Subject"))
+def _imap_gate_decisions(
+    client: Any,
+    uids: list[str],
+    exclude: list[str] | None,
+) -> dict[str, gate.GateDecision]:
+    """Compuerta P1 (IMAP): cabeceras por lote (PEEK) y decisión por UID.
+
+    Usa los mismos extractores de cabeceras que la verificación posterior a la
+    descarga. Cualquier UID sin cabeceras atribuibles queda en ERROR_METADATOS.
+    """
+    decisions: dict[str, gate.GateDecision] = {}
+    for start in range(0, len(uids), YAHOO_FETCH_CHUNK):
+        chunk = uids[start : start + YAHOO_FETCH_CHUNK]
+        for uid, item in gate.imap_header_batch(client, chunk, HEADER_ONLY_SPEC).items():
+            if isinstance(item, gate.GateDecision):
+                decisions[uid] = item
+                continue
+            parsed = email.message_from_bytes(item)
+            sender_raw = _raw_from_header(parsed)
+            decisions[uid] = gate.decide(
+                exclude,
+                sender_raw=sender_raw,
+                sender=_format_sender(sender_raw),
+                subject=_decode_header_value(parsed.get("Subject")) or "(Sin asunto)",
+            )
+    return decisions
 
 
 def _raw_from_header(parsed: email.message.Message) -> str:
@@ -567,33 +582,57 @@ def sync_yahoo_page(
     prefetched: dict[tuple[str, str], tuple[email.message.Message, str]] = {}
     pending_rows: list[tuple[str, dict[str, Any]]] = []
     thread_cache: dict[str, dict[str, Any]] = {}
+    use_gate = gate.gate_active(exclude)
+    gate_errors = 0
+    decisions: dict[tuple[str, str], gate.GateDecision] = {}
     try:
-        batch_mode = not (exclude and brain_v1_enabled())
         by_folder: dict[str, list[str]] = {}
         for ref in page_refs:
             folder, uid = decode_yahoo_ref(ref)
             if f"{mailbox_provider}:{folder}:{uid}" not in existing_ids:
                 by_folder.setdefault(folder, []).append(uid)
+        if use_gate:
+            # Compuerta P1 (igual con BRAIN_V1 encendido o apagado): cabeceras
+            # primero; solo los UIDs permitidos entran al lote de descarga completa.
+            t0 = time.monotonic()
+            for folder, uids in by_folder.items():
+                try:
+                    _select_folder(imap_client, folder, mailbox_provider)
+                    selected_folder = folder
+                    folder_decisions = _imap_gate_decisions(imap_client, uids, exclude)
+                except Exception:
+                    selected_folder = None
+                    folder_decisions = {}
+                for uid in uids:
+                    decisions[(folder, uid)] = folder_decisions.get(uid) or gate.metadata_error(
+                        gate.REASON_REQUEST_FAILED
+                    )
+            timing["imap_s"] += time.monotonic() - t0
+            by_folder = {
+                folder: [uid for uid in uids if decisions[(folder, uid)].allowed]
+                for folder, uids in by_folder.items()
+            }
         for ref in page_refs:
             folder, uid = decode_yahoo_ref(ref)
             external_message_id = f"{mailbox_provider}:{folder}:{uid}"
             if external_message_id in existing_ids:
                 continue
+            if use_gate:
+                decision = decisions.get((folder, uid)) or gate.metadata_error(gate.REASON_UNAVAILABLE)
+                if decision.excluded:
+                    skipped_excluded += 1
+                    continue
+                if not decision.allowed:
+                    errors += 1
+                    gate_errors += 1
+                    if len(error_details) < 20:
+                        error_details.append(gate.error_detail(external_message_id, decision))
+                    continue
             try:
                 if selected_folder != folder:
                     _select_folder(imap_client, folder, mailbox_provider)
                     selected_folder = folder
-                if exclude and brain_v1_enabled():
-                    # C10: cabeceras primero (BODY.PEEK[HEADER.FIELDS]); el cuerpo solo si no está excluido.
-                    head_from, head_subject = _fetch_uid_headers(imap_client, uid)
-                    if skip_message(
-                        exclude,
-                        _format_sender(head_from),
-                        head_subject or "(Sin asunto)",
-                    ):
-                        skipped_excluded += 1
-                        continue
-                if batch_mode and (folder, uid) not in prefetched:
+                if (folder, uid) not in prefetched:
                     # Lote perezoso de hasta 20 UIDs (acota memoria con adjuntos grandes).
                     pending = by_folder.get(folder, [])
                     position = pending.index(uid) if uid in pending else -1
@@ -733,6 +772,7 @@ def sync_yahoo_page(
             imap_client.logout()
         except Exception:
             pass
+    gate.log_gate_errors(mailbox_provider, gate_errors)
 
     # Escritura por lote: un INSERT para la página; si falla, fila por fila.
     if pending_rows:
