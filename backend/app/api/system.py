@@ -25,6 +25,19 @@ def _env_is_set(name: str) -> bool:
     return bool(os.getenv(name, "").strip())
 
 
+def deployed_commit() -> str | None:
+    """P6: SHA corto del despliegue (Railway inyecta RAILWAY_GIT_COMMIT_SHA).
+
+    Permite comprobar con evidencia qué commit de main está en producción sin
+    acceso al panel. Solo 7 caracteres hexadecimales; cualquier otro valor se
+    omite (nunca se refleja texto arbitrario de una variable)."""
+    raw = os.getenv("RAILWAY_GIT_COMMIT_SHA", "").strip().lower()
+    short = raw[:7]
+    if len(short) == 7 and all(ch in "0123456789abcdef" for ch in short):
+        return short
+    return None
+
+
 @router.get("/health")
 def health() -> dict[str, Any]:
     """Confirma disponibilidad y estado de contención."""
@@ -32,6 +45,7 @@ def health() -> dict[str, Any]:
         "status": "ok",
         "service": "backend",
         "version": settings.app_version,
+        "commit": deployed_commit(),
         "data_mutations_enabled": settings.data_mutations_enabled,
         "data_mode": (
             "read_write"
