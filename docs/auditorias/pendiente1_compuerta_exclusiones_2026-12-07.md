@@ -1,7 +1,7 @@
 # Pendiente 1 — Compuerta única de exclusiones y adjuntos sin bytes
 
 **Para:** LSCA Héctor M. Salcido Roacho
-**Fecha:** 7 de diciembre de 2026, 18:41 (hora CDMX)
+**Fecha:** 7 de diciembre de 2026, 18:41 (hora CDMX); actualizado a las 18:57 (hora CDMX) con los hallazgos de Bugbot
 **Estado:** LISTO PARA REVISIÓN (no fusionar ni desplegar sin dictamen de GPT-6 y autorización expresa de Héctor)
 
 ## 1. Alcance
@@ -13,7 +13,7 @@
 
 **Datos de trabajo:**
 - **Rama:** `fix/p1-compuerta-exclusiones`, creada desde `main` en `a9de952`.
-- **Base de diagnóstico:** `docs` del box, `pendiente1_aclaracion_final_2026-12-07.md`.
+- **Base de diagnóstico:** informe de aclaración del Pendiente 1 del 7 de diciembre de 2026 (auditoría previa de solo lectura).
 
 ## 2. Commits
 
@@ -28,7 +28,10 @@
 | `c7f405a` | Autorrevisión adversarial: un `exclude` malformado en la guiada. |
 | `0e2c312` | Pruebas de adjuntos, de importación y de descarga. Fallan antes del cambio. |
 | `515a693` | Adjuntos: importación sin bytes, metadatos y descarga bajo demanda. |
-| (este documento) | Informe. |
+| `d6aa423` | Este informe (primera versión). |
+| `722c911` | Pruebas de los 7 hallazgos de Bugbot. Las 8 fallan en `d6aa423`. |
+| `6a8c3eb` | Corrección de los 7 hallazgos de Bugbot. |
+| (este commit) | Informe actualizado. |
 
 ## 3. Módulos nuevos y archivos cambiados
 
@@ -43,7 +46,7 @@
 - `gmail_full_sync.py`, `gmail_sync.py`, `yahoo_import.py`, `microsoft_import.py`, `guided_import_job_service.py` y `main.py` (registro del router).
 
 **Pruebas:**
-- **Nuevas:** `test_p1_compuerta_exclusiones.py`, `test_p1_modulos_compuerta.py`, `test_p1_adjuntos_importacion.py`, `test_p1_adjuntos_descarga.py` y `tests/imap_fake.py` (servidor IMAP falso de solo lectura).
+- **Nuevas:** `test_p1_compuerta_exclusiones.py`, `test_p1_modulos_compuerta.py`, `test_p1_adjuntos_importacion.py`, `test_p1_adjuntos_descarga.py`, `test_p1_hallazgos_bugbot.py` y `tests/imap_fake.py` (servidor IMAP falso de solo lectura).
 - **Fakes ajustados:** `test_brain_v1.py` (C10), `test_h01_sender_identity.py` y `test_guided_import_cancel_speed.py`. Responden por lote y con `BODYSTRUCTURE` en lugar de `BODY.PEEK[]`.
 
 ## 4. Antes y después
@@ -71,7 +74,7 @@
 **Tabla `attachments`:** su esquema (`supabase/migrations/20260728_001_sprint1_core.sql`) tiene `id, message_id, filename, mime_type, size, storage_path, created_at`.
 - Le faltan `is_inline` y una columna para la referencia de la parte en el proveedor (`provider_part_ref` o `attachmentId`). No se escribió ninguna migración.
 - Las partes en línea no se guardan.
-- La descarga vuelve a localizar la parte por nombre, tipo, tamaño y orden de sus hermanas.
+- Los nombres se guardan únicos por mensaje en el orden del proveedor (`factura.pdf`, `factura (2).pdf`). La descarga recalcula esos nombres sobre la estructura del proveedor y exige coincidencia exacta de nombre y tipo; si no hay una sola coincidencia, responde 404.
 - `storage_path` queda vacío.
 
 ## 5. Pruebas
@@ -80,10 +83,11 @@
 - En `a9de952`, con las pruebas de `aa1e9dd`: **114 fallan y 18 pasan** de 132. Las que pasan son el flujo sin exclusiones y el camino feliz de IMAP y Graph con BRAIN_V1 encendido, lo que coincide con el diagnóstico.
 - Defecto de la autorrevisión, con `exclude` como texto: falla 1 de 138 en `dd769bd`.
 - Adjuntos, en `c7f405a`: **36 fallan, hay 22 errores** (el módulo de descarga no existe) y **6 pasan** (los excluidos, que ya no pedían nada).
+- Hallazgos de Bugbot, en `d6aa423` con las pruebas de `722c911`: **8 de 8 fallan**.
 
-**Pruebas nuevas:** 226 en 5 de 5 corridas sobre `515a693`, todas pasan.
+**Pruebas nuevas:** 234 en 5 de 5 corridas sobre `6a8c3eb`, todas pasan (226 previas más 8 de Bugbot).
 
-**Suite completa del backend:** 1407 pasan, 93 se omiten, 7 xfailed y 154 subtests pasan. Antes del cambio eran 1181.
+**Suite completa del backend (sobre `6a8c3eb`):** 1415 pasan, 93 se omiten, 7 xfailed y 154 subtests pasan. Antes del cambio eran 1181.
 
 **Evaluación del cerebro** (`eval_brain.py --flag both --check`): Aceptación OK.
 
@@ -111,11 +115,21 @@
 3. **Una preferencia ilegible o con respuesta no-lista fallaba abierto.** Ahora da `ExclusionPolicyError` y un 503, sin ninguna llamada al proveedor.
 4. **Respuestas IMAP dudosas.** Un UID ajeno, repetido, sin UID o con un bloque sin cerrar nunca se atribuyen a un mensaje.
 5. **Una parte «de texto» enorme**, que podría ser un adjunto disfrazado, ya no se descarga. El tope es de 2 MB.
-6. **Nombres hostiles.** Se sanean al guardarlos y al servirlos. El id de Graph se valida antes de armar la URL.
+6. **Nombres hostiles.** Se sanean al guardarlos y al servirlos. Los ids de Graph se codifican como un solo segmento de URL.
+
+### 6.1 Hallazgos de Cursor Bugbot sobre `d6aa423` (7), corregidos en `6a8c3eb`
+
+1. **(Alta) Texto con nombre y sin disposición perdía el cuerpo.** Ahora un `text/plain` o `text/html` con nombre y sin disposición es cuerpo si aún no hay cuerpo de ese tipo; si ya lo hay, es adjunto. Misma regla en IMAP y Gmail. Pruebas: `test_texto_con_nombre_sin_disposicion_es_cuerpo_imap` y `_gmail`.
+2. **(Alta) Adjuntos repetidos podían descargar el archivo equivocado.** Nombres únicos por mensaje y coincidencia exacta al descargar, sin depender de `created_at` ni del id. Prueba: `test_adjuntos_repetidos_descargan_el_correcto`.
+3. **(Alta) Gmail con partes en línea (`body.data` sin `attachmentId`).** La descarga usa esos datos sin llamar a `attachments.get`. Prueba: `test_gmail_descarga_parte_en_linea_sin_attachments_get`.
+4. **(Media) Fallo silencioso al listar adjuntos en Graph.** Se registra (solo el tipo de error) y se cuenta en `attachment_metadata_errors`; el mensaje conserva `hasAttachments`. Prueba: `test_graph_fallo_al_listar_adjuntos_se_cuenta`.
+5. **(Media) Ids de Graph con «/», «+» o «=».** Se codifican con `quote(safe="")`. Prueba: `test_graph_ids_con_barra_se_codifican`.
+6. **(Media) Continuaciones RFC 2231 sin unir.** `filename*0*`, `filename*1`… se unen en orden y se decodifican con su charset. Prueba: `test_rfc2231_continuaciones_se_unen`.
+7. **(Media) La inicial podía salir de la ventana de 50 por históricas no guiadas.** Primero se busca con el filtro `metadata->>guided_mode = initial` (todas las iniciales guiadas lo llevan desde el 7 de agosto de 2026) y, si no hay, se usa la ventana. Prueba: `test_inicial_guiada_visible_tras_muchas_historicas_no_guiadas`.
 
 ## 7. CI
 
-Se registra en el PR. Este documento se actualiza con el resultado por verificación sobre el SHA final.
+Sobre `d6aa423`: `test` pasó, Cursor Security Agent pasó, Cursor Approval Agent pasó (comentó que requiere revisión humana) y Cursor Bugbot dejó 7 hallazgos (sección 6.1). El resultado por verificación sobre el SHA final se registra en la descripción del PR.
 
 ## 8. Riesgos de regresión
 
@@ -123,7 +137,8 @@ Se registra en el PR. Este documento se actualiza con el resultado por verificac
 - **IMAP:** un FETCH de estructura por lote y uno de texto por mensaje en lugar de un FETCH completo por lote. Hay más viajes, pero menos bytes.
 - **IMAP:** un servidor real que no cierre el bloque `HEADER.FIELDS` con una línea vacía haría que todo diera error controlado, sin descargar nada. Probado solo con fakes conformes a RFC 3501.
 - **Correo sin remitente:** con exclusiones activas queda en error controlado y no se importa.
-- **`has_attachments` cambia en algunos casos:** en Gmail, las imágenes en línea dejan de contar; en IMAP, las partes con nombre pero sin disposición pasan a contar.
+- **`has_attachments` cambia en algunos casos:** en Gmail, las imágenes en línea dejan de contar; en IMAP, las partes con nombre pero sin disposición pasan a contar, salvo un texto que ocupa el hueco del cuerpo.
+- **Nombres de adjuntos:** un nombre repetido en el mismo mensaje se guarda con sufijo «(2)», «(3)».
 - **Mensajes `message/rfc822` adjuntos:** ya no se recorre su interior para buscar el texto del cuerpo.
 - **Nueva superficie:** las rutas de descarga están bajo `/messages`, que exige sesión. No tienen limitación de frecuencia propia.
 
@@ -137,7 +152,7 @@ Las filas que se hayan escrito en `attachments` son solo metadatos y no estorban
 
 - No se leyeron los valores reales de las banderas en producción (`BRAIN_V1_ENABLED`, `HMS_DATA_MUTATIONS_ENABLED`, `HMS_AUTO_SYNC_ENABLED`) ni la versión desplegada en Railway.
 - No se probó contra servidores IMAP ni Graph reales, ni contra cuentas reales de Gmail. Todo se hizo con fakes.
-- **Gmail `format=full`:** según la documentación, los adjuntos llegan con `attachmentId` y sin bytes. No se puede garantizar que algunos adjuntos muy pequeños no vengan en línea. Nunca se guardan.
+- **Gmail `format=full`:** algunos adjuntos muy pequeños llegan en línea dentro de la respuesta. Se usan solo en memoria: nunca se guardan sus bytes, y la descarga los toma de esa misma respuesta.
 - **Faltan columnas en `attachments`:** `is_inline` y la referencia de la parte en el proveedor. Hacen falta para guardar las partes en línea y para localizar el adjunto de forma directa. Requieren una migración aparte, con su autorización.
 - **Graph:** no se pagina la lista de adjuntos, porque la respuesta por defecto alcanza para casos comunes.
 - **Pendientes:** el botón en el frontend y una limitación de frecuencia específica para la descarga.
