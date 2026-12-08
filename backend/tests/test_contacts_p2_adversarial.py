@@ -49,8 +49,15 @@ def msg(mid, account, *, sender, to=(), direction="inbound"):
 def db():
     return ContactsFakeSupabase({
         "communication_accounts": [dict(ACC_G), dict(ACC_OTHER)],
-        "workspace_members": [{"workspace_id": WS, "profile_id": MEMBER},
-                              {"workspace_id": WS2, "profile_id": OUTSIDER}],
+        "workspace_members": [
+            {"workspace_id": WS, "profile_id": MEMBER, "status": "active", "deleted_at": None},
+            {"workspace_id": WS2, "profile_id": OUTSIDER, "status": "active", "deleted_at": None},
+            {"workspace_id": WS, "profile_id": "perfil-invitado", "status": "invited", "deleted_at": None},
+            {"workspace_id": WS, "profile_id": "perfil-suspendido", "status": "suspended", "deleted_at": None},
+            {"workspace_id": WS, "profile_id": "perfil-removido", "status": "removed", "deleted_at": None},
+            {"workspace_id": WS, "profile_id": "perfil-borrado", "status": "active",
+             "deleted_at": "2026-11-30T00:00:00+00:00"},
+        ],
     })
 
 
@@ -158,6 +165,14 @@ def test_d4_decided_by_de_otro_workspace_se_rechaza(db):
         s.decide_alias(WS, "yo@alias-propio.test", "confirmed", OUTSIDER)
     with pytest.raises(ContactRegistryError):
         s.decide_alias(WS, "yo@alias-propio.test", "confirmed", "perfil-inexistente")
+    assert new_table_writes(db) == []
+
+
+@pytest.mark.parametrize("profile", ["perfil-invitado", "perfil-suspendido", "perfil-removido", "perfil-borrado"])
+def test_d4_miembro_no_activo_no_puede_decidir(db, profile):
+    """Bugbot #228: solo un miembro activo y no borrado decide un alias."""
+    with pytest.raises(ContactRegistryError):
+        svc.ContactRegistryService(db).decide_alias(WS, "yo@alias-propio.test", "confirmed", profile)
     assert new_table_writes(db) == []
 
 

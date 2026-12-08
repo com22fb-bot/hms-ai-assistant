@@ -117,10 +117,14 @@ class ContactRegistryRepository:
         return [r for r in rows if str(r.get("workspace_id")) == str(workspace_id)]
 
     def is_workspace_member(self, workspace_id: str, profile_id: str) -> bool:
-        rows = (self.client.table("workspace_members").select("profile_id,workspace_id")
-                .eq("workspace_id", workspace_id).eq("profile_id", profile_id).limit(1).execute().data or [])
+        """Miembro ACTIVO (status='active' y sin deleted_at), igual que el resto del backend.
+        invited/suspended/removed o borrados no pueden decidir (Bugbot #228)."""
+        rows = (self.client.table("workspace_members").select("profile_id,workspace_id,status,deleted_at")
+                .eq("workspace_id", workspace_id).eq("profile_id", profile_id)
+                .eq("status", "active").is_("deleted_at", "null").limit(1).execute().data or [])
         return any(str(r.get("workspace_id")) == str(workspace_id)
-                   and str(r.get("profile_id")) == str(profile_id) for r in rows)
+                   and str(r.get("profile_id")) == str(profile_id)
+                   and r.get("status") == "active" and r.get("deleted_at") is None for r in rows)
 
     # ----------------------------------------------------------- participantes
     def list_message_participants(self, workspace_id: str, message_id: str) -> list[dict[str, Any]]:
