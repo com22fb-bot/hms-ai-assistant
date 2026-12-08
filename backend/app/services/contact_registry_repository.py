@@ -11,7 +11,8 @@ Reglas:
   original). Las estadísticas son DERIVADAS y las calcula el constructor de F3;
   este módulo no ofrece ninguna vía para escribirlas.
 - Un alias ``detected`` nunca rebaja ni pisa una decisión ``confirmed``/``rejected``.
-- No toca ninguna tabla existente salvo para LEER ``communication_accounts``.
+- No toca ninguna tabla existente salvo para LEER ``communication_accounts`` y
+  ``workspace_members`` (P2: cuenta y autor de la decisión verificados en la BD).
 """
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
-from app.services.contact_identity import identity_from_structured
+from app.services.contact_identity import ROLES, SOURCES, identity_from_structured
 
 MP_TABLE = "message_participants"
 CA_TABLE = "contact_addresses"
@@ -30,6 +31,16 @@ ALIAS_STATUSES = frozenset({ALIAS_DETECTED, ALIAS_CONFIRMED, ALIAS_REJECTED})
 
 # Espejo del CHECK de la migración (address_norm).
 _NORM_RE = re.compile(r'^[^@\s<>,;"\\]+@[a-z0-9-]+(\.[a-z0-9-]+)+$')
+
+# Límites espejo de los CHECK de message_participants: se validan ANTES de escribir
+# para que un mensaje fuera de rango no deje el registro a medias (borrado sin inserción).
+_MAX_POSITION = 999
+_MAX_ORIGINAL = 998
+_MAX_DISPLAY = 300
+_MAX_REASON = 64
+_MAX_PROVIDER = 32
+_MAX_FLAGS = 8
+_DIRECTIONS = frozenset({"inbound", "outbound", "draft", "system"})
 
 # Columnas que F1 compara para decidir si un participante cambió.
 _PARTICIPANT_FIELDS = (
@@ -99,6 +110,22 @@ class ContactRegistryRepository:
                 .eq("workspace_id", workspace_id).execute().data or [])
         return [str(r.get("email") or "") for r in rows if r.get("email")]
 
+    def list_accounts(self, workspace_id: str) -> list[dict[str, Any]]:
+        """Buzones del workspace leídos de la BD (fuente de verdad, no el dict del llamador)."""
+        rows = (self.client.table("communication_accounts").select("id,email,provider,workspace_id")
+                .eq("workspace_id", workspace_id).execute().data or [])
+        return [r for r in rows if str(r.get("workspace_id")) == str(workspace_id)]
+
+    def is_workspace_member(self, workspace_id: str, profile_id: str) -> bool:
+        """Miembro ACTIVO (status='active' y sin deleted_at), igual que el resto del backend.
+        invited/suspended/removed o borrados no pueden decidir (Bugbot #228)."""
+        rows = (self.client.table("workspace_members").select("profile_id,workspace_id,status,deleted_at")
+                .eq("workspace_id", workspace_id).eq("profile_id", profile_id)
+                .eq("status", "active").is_("deleted_at", "null").limit(1).execute().data or [])
+        return any(str(r.get("workspace_id")) == str(workspace_id)
+                   and str(r.get("profile_id")) == str(profile_id)
+                   and r.get("status") == "active" and r.get("deleted_at") is None for r in rows)
+
     # ----------------------------------------------------------- participantes
     def list_message_participants(self, workspace_id: str, message_id: str) -> list[dict[str, Any]]:
         rows = (self.client.table(MP_TABLE).select("*").eq("workspace_id", workspace_id)
@@ -118,6 +145,31 @@ class ContactRegistryRepository:
     def _validate_participant(workspace_id: str, message_id: str, row: dict[str, Any]) -> None:
         if str(row.get("workspace_id")) != str(workspace_id) or str(row.get("message_id")) != str(message_id):
             raise ContactRegistryError("participante de otro mensaje o workspace")
+        if not row.get("account_id"):
+            raise ContactRegistryError("participante sin cuenta")
+        if row.get("role") not in ROLES:
+            raise ContactRegistryError("rol desconocido")
+        position = row.get("position")
+        if isinstance(position, bool) or not isinstance(position, int) or not 0 <= position <= _MAX_POSITION:
+            raise ContactRegistryError("posición fuera de rango")
+        if row.get("source") not in SOURCES:
+            raise ContactRegistryError("fuente desconocida")
+        if row.get("direction") not in _DIRECTIONS:
+            raise ContactRegistryError("dirección de mensaje desconocida")
+        original = row.get("address_original")
+        if not isinstance(original, str) or len(original) > _MAX_ORIGINAL:
+            raise ContactRegistryError("address_original fuera de rango")
+        if len(str(row.get("display_name") or "")) > _MAX_DISPLAY:
+            raise ContactRegistryError("display_name fuera de rango")
+        if not str(row.get("parse_reason") or "") or len(str(row.get("parse_reason"))) > _MAX_REASON:
+            raise ContactRegistryError("parse_reason fuera de rango")
+        if len(str(row.get("provider") or "")) > _MAX_PROVIDER:
+            raise ContactRegistryError("provider fuera de rango")
+        flags = row.get("flags")
+        if not isinstance(flags, (list, tuple)) or len(flags) > _MAX_FLAGS:
+            raise ContactRegistryError("flags fuera de rango")
+        if not row.get("occurred_at"):
+            raise ContactRegistryError("participante sin fecha")
         status, norm = row.get("parse_status"), row.get("address_norm")
         if status == "ok":
             if not is_valid_norm(norm):
@@ -139,6 +191,9 @@ class ContactRegistryRepository:
         """
         wanted = list(rows)
         keys: set[tuple[str, int]] = set()
+        accounts = {str(row.get("account_id")) for row in wanted}
+        if len(accounts) > 1:
+            raise ContactRegistryError("participantes de varias cuentas en un mismo mensaje")
         for row in wanted:
             self._validate_participant(workspace_id, message_id, row)
             key = (str(row["role"]), int(row["position"]))
@@ -255,4 +310,11 @@ class ContactRegistryRepository:
                     raise
         data = (self.client.table(ALIAS_TABLE).update(decision).eq("workspace_id", workspace_id)
                 .eq("address_norm", address_norm).execute().data or [])
-        return data[0] if data else {**existing, **decision}
+        if data:
+            return data[0]
+        # Sin filas devueltas: no se presume éxito. Se relee y solo se acepta si la
+        # decisión quedó realmente guardada (fail-closed ante carrera o borrado).
+        stored = self.get_alias(workspace_id, address_norm)
+        if stored is None or stored.get("status") != status:
+            raise ContactRegistryError("la decisión del alias no quedó guardada")
+        return stored

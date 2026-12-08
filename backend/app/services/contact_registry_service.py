@@ -190,13 +190,30 @@ class ContactRegistryService:
         return OwnAddressBook.build(self.repo.list_account_emails(workspace_id),
                                     self.repo.list_aliases(workspace_id))
 
+    def _verified_account(self, workspace_id: str, account: dict[str, Any]) -> dict[str, Any]:
+        """La cuenta se relee de la BD acotada al workspace; el dict del llamador no se cree.
+
+        Fail-closed: si la cuenta no está en el workspace o su dirección no es confiable,
+        no se puede saber qué es propio y no se escribe nada (si no, la dirección propia
+        acabaría registrada como contacto externo)."""
+        if str(account.get("workspace_id")) != str(workspace_id):
+            raise ContactRegistryError("la cuenta no pertenece al workspace")
+        stored = next((r for r in self.repo.list_accounts(workspace_id)
+                       if str(r.get("id")) == str(account.get("id"))), None)
+        if stored is None:
+            raise ContactRegistryError("la cuenta no pertenece al workspace")
+        if not normalize_account_email(stored.get("email")):
+            raise ContactRegistryError("buzón sin dirección confiable: no se puede decidir qué es propio")
+        return {**stored, "workspace_id": str(workspace_id)}
+
     def record_message(self, workspace_id: str, message: dict[str, Any],
                        account: dict[str, Any]) -> dict[str, Any]:
         """Participantes + identidades de un mensaje ya guardado. Idempotente. Sin estadísticas."""
         _require_enabled()
-        if str(account.get("workspace_id")) != str(workspace_id):
-            raise ContactRegistryError("la cuenta no pertenece al workspace")
+        account = self._verified_account(workspace_id, account)
         book = self.own_address_book(workspace_id)
+        if normalize_account_email(account.get("email")) not in book.connected:
+            raise ContactRegistryError("la libreta propia no incluye el buzón del mensaje")
         rows = participant_rows_for_message(message, account, book)
         result = self.repo.replace_message_participants(workspace_id, str(message["id"]), rows)
         aliases = [self.repo.record_detected_alias(workspace_id, c["address_norm"], c["evidence"])[1]
@@ -223,6 +240,8 @@ class ContactRegistryService:
             raise ContactRegistryError("dirección no confiable")
         if address_norm in self.own_address_book(workspace_id).connected:
             raise ContactRegistryError("es un buzón conectado, no un alias")
+        if decided_by is not None and not self.repo.is_workspace_member(workspace_id, str(decided_by)):
+            raise ContactRegistryError("quien decide no es miembro del workspace")
         return self.repo.decide_alias(workspace_id, address_norm, status, decided_by)
 
     def get_contact(self, workspace_id: str, address: str):
