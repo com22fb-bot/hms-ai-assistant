@@ -173,3 +173,28 @@ def test_inicial_guiada_visible_tras_muchas_historicas_no_guiadas():
                "created_at": "2026-10-01T00:00:00+00:00",
                "metadata": {"guided_import": True, "guided_mode": "initial", "exclude": ["social"]}}
     assert inherited_exclusions(FakeSupabase({"gmail_sync_jobs": newer + [initial]}), "a") == ["social"]
+
+
+# Segunda ronda de Bugbot sobre 13da0ea.
+# 8. Un sufijo generado no puede chocar con el nombre real de otra parte.
+def test_nombres_unicos_no_chocan_con_nombres_reales():
+    from app.services.attachment_meta import AttachmentMeta, pick_attachment, unique_names
+    metas = [AttachmentMeta(filename=n, mime_type="application/pdf", size=1, part_ref=str(i))
+             for i, n in enumerate(["a.pdf", "a.pdf", "a (2).pdf"])]
+    names = unique_names(metas)
+    assert len({n.lower() for n in names}) == 3 and names[2] == "a (2).pdf"
+    for meta, name in zip(metas, names):
+        assert pick_attachment(metas, {"filename": name, "mime_type": "application/pdf"}) is meta
+
+
+# 9. Un texto con nombre cuyos bytes no se leerán como cuerpo queda como adjunto.
+def test_texto_con_nombre_que_no_se_lee_queda_como_adjunto():
+    payload = {"mimeType": "multipart/mixed", "parts": [
+        {"mimeType": "text/plain", "filename": "grande.txt", "headers": [], "body": {"attachmentId": "A", "size": 9}},
+    ]}
+    assert [m.part_ref for m in gmail_attachment_metas(payload)] == ["A"]
+    from app.services.imap_structure import TEXT_PART_MAX_BYTES, plan
+    big = ["TEXT", "PLAIN", ["CHARSET", "utf-8", "NAME", "grande.txt"], None, None, "7BIT",
+           str(TEXT_PART_MAX_BYTES + 1), "10", None, None, None, None]
+    plain, _html, metas = plan([big, ["TEXT", "PLAIN", ["CHARSET", "utf-8"], None, None, "7BIT", "4", "1", None, None, None, None], "MIXED"])
+    assert [m.filename for m in metas] == ["grande.txt"] and plain is not None and plain.section == "2"
