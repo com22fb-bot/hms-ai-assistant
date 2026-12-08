@@ -23,7 +23,7 @@
 ## 3. Pruebas
 
 `backend/tests/test_p3_correlacion_enviados.py` (13 pruebas, sintéticas, FakeSupabase, sin red):
-- En `b4a7270` (código de app de main, pruebas nuevas): **8 fallan** (C02×2, C04×3, C05×3); con el cambio: **13 pasan**.
+- En `b4a7270` (código de app de main, pruebas nuevas): **11 fallan** (C02×2, C04×3, C05×6); con el cambio: **13 pasan**.
 - Suite completa local: 1446 pasan; 2 fallas preexistentes de `test_microsoft_oauth.py` que también fallan en main en este entorno (dependencia local). CI de GitHub es la referencia.
 
 ## 4. Autorrevisión adversarial
