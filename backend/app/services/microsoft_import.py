@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.services.brain_v1 import brain_v1_enabled
+from app.services import exclusion_gate as gate
 from app.services.import_categories import skip_message
 import re
 from datetime import datetime, timedelta, timezone
@@ -354,6 +354,32 @@ def _body_parts(payload: dict[str, Any]) -> tuple[str, str]:
     return text, ""
 
 
+def _graph_gate_decision(
+    account: dict[str, Any],
+    message_id: str,
+    exclude: list[str] | None,
+) -> gate.GateDecision:
+    try:
+        head = _graph_get_with_refresh(
+            account,
+            f"{MICROSOFT_GRAPH_BASE}/me/messages/{message_id}",
+            params={"$select": MICROSOFT_HEADER_SELECT},
+        )
+    except Exception:
+        return gate.metadata_error(gate.REASON_REQUEST_FAILED)
+    fields = gate.graph_fields(message_id, head)
+    if isinstance(fields, gate.GateDecision):
+        return fields
+    sender_obj, subject = fields
+    sender_raw = graph_address(sender_obj)
+    return gate.decide(
+        exclude,
+        sender_raw=sender_raw,
+        sender=_format_sender(sender_raw),
+        subject=subject or "(Sin asunto)",
+    )
+
+
 def sync_microsoft_page(
     *,
     account: dict[str, Any],
@@ -409,26 +435,27 @@ def sync_microsoft_page(
         external_ids=external_ids,
     )
     duplicates = len(existing_ids)
+    use_gate = gate.gate_active(exclude)
+    gate_errors = 0
 
     for ref in page_refs:
         folder, message_id = decode_microsoft_ref(ref)
         external_message_id = f"microsoft:{folder}:{message_id}"
         if external_message_id in existing_ids:
             continue
+        if use_gate:
+            # Compuerta P1 (igual con BRAIN_V1 encendido o apagado): id, asunto y
+            # remitente primero; el cuerpo solo si el mensaje está permitido.
+            decision = _graph_gate_decision(account, message_id, exclude)
+            if decision.excluded:
+                skipped_excluded += 1
+                continue
+            if not decision.allowed:
+                errors += 1
+                gate_errors += 1
+                error_details.append(gate.error_detail(ref, decision, key="ref"))
+                continue
         try:
-            if exclude and brain_v1_enabled():
-                # C10: cabeceras primero; el cuerpo solo si el mensaje no está excluido.
-                head = _graph_get_with_refresh(
-                    account,
-                    f"{MICROSOFT_GRAPH_BASE}/me/messages/{message_id}",
-                    params={"$select": MICROSOFT_HEADER_SELECT},
-                )
-                head_sender = _format_sender(
-                    graph_address(head.get("from") if isinstance(head.get("from"), dict) else {})
-                )
-                if skip_message(exclude, head_sender, str(head.get("subject") or "(Sin asunto)")):
-                    skipped_excluded += 1
-                    continue
             payload = _graph_get_with_refresh(
                 account,
                 f"{MICROSOFT_GRAPH_BASE}/me/messages/{message_id}",
@@ -542,6 +569,7 @@ def sync_microsoft_page(
                 }
             )
 
+    gate.log_gate_errors("microsoft", gate_errors)
     completed_at = _utc_now()
     return {
         "status": "ok",
