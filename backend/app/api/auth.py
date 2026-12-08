@@ -14,7 +14,6 @@ from pydantic import BaseModel
 from app.core.config import settings
 from app.schemas.gmail import GoogleConnectionStatus
 from app.security.identity import require_google_account, require_request_context
-from app.security.mutation_guard import require_data_mutations_enabled
 from app.security.redirect import sanitize_return_to
 from app.services.gmail import create_credentials
 from app.services.oauth_storage import (
@@ -1042,9 +1041,29 @@ def google_status() -> GoogleConnectionStatus:
 
 @router.post("/disconnect", response_model=GoogleConnectionStatus)
 def google_disconnect() -> GoogleConnectionStatus:
-    require_data_mutations_enabled("google_disconnect")
+    """Desconecta el buzón Google (OAuth) del usuario autenticado.
+
+    Exento de ``require_data_mutations_enabled`` (decisión de Héctor,
+    7-dic-2026): es una escritura acotada por usuario, como las acciones
+    "Hecho / posponer" de casos. Solo borra las credenciales OAuth guardadas
+    de SU buzón Google activo y lo marca "disconnected"; no borra correos,
+    casos ni el buzón. Si el buzón activo es de otro proveedor (Yahoo,
+    iCloud, Gmail por contraseña de app, Microsoft) no lo toca: esos tienen
+    sus propios endpoints de desconexión.
+    """
     context = require_request_context()
     account = context.google_account
+
+    if account and str(account.get("provider") or GOOGLE_PROVIDER) != GOOGLE_PROVIDER:
+        return GoogleConnectionStatus(
+            connected=True,
+            email=account.get("email") or None,
+            provider=str(account.get("provider") or ""),
+            message=(
+                "El buzón activo no es de Google; no se desconectó. "
+                "Usa la opción de desconectar de ese proveedor."
+            ),
+        )
 
     if account:
         try:
