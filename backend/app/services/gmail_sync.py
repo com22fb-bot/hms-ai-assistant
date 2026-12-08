@@ -28,6 +28,14 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
 from app.security.identity import require_google_account
+from app.services import exclusion_gate as gate
+from app.services.attachment_meta import (
+    gmail_attachment_metas,
+    has_attachments as unified_has_attachments,
+    persist_attachment_metadata,
+)
+from app.services.import_categories import skip_message
+from app.services.import_exclusion_policy import ExclusionPolicyError, resolve_exclusions
 from app.services.oauth_storage import OAuthStorage
 from app.services.sender_identity import canonical_sender
 from app.utils.mail_clean import import_body
@@ -433,9 +441,14 @@ def sync_gmail_messages(
     limit: int = 100,
     query: str | None = None,
     account_id: str | None = None,
+    exclude: list[str] | None = None,
 ) -> dict[str, Any]:
     """
     Sincroniza mensajes desde Gmail hacia Supabase.
+
+    Ruta heredada /gmail/sync: con ``exclude=None`` hereda las exclusiones de la
+    importación inicial guiada (decisión 2026-12-07) y aplica la compuerta P1:
+    metadatos primero, lo excluido no se descarga.
 
     Los mensajes existentes se omiten usando la restricción:
 
@@ -464,6 +477,13 @@ def sync_gmail_messages(
 
     account_id = str(account["id"])
     client = storage.client
+    try:
+        effective_exclude = resolve_exclusions(client, account_id, exclude)
+    except ExclusionPolicyError as error:
+        raise HTTPException(status_code=503, detail=gate.policy_unavailable_detail()) from error
+    use_gate = gate.gate_active(effective_exclude)
+    gate_errors = 0
+    skipped_excluded = 0
 
     effective_query = _build_incremental_query(
         last_sync_at=account.get("last_sync_at"),
@@ -519,6 +539,20 @@ def sync_gmail_messages(
                 if existing:
                     duplicates += 1
                     continue
+
+                if use_gate:
+                    decision = gate.gmail_decision(
+                        gmail_service, external_message_id, effective_exclude, _format_sender
+                    )
+                    if decision.excluded:
+                        skipped_excluded += 1
+                        continue
+                    if not decision.allowed:
+                        errors += 1
+                        gate_errors += 1
+                        if len(error_details) < 20:
+                            error_details.append(gate.error_detail(external_message_id, decision))
+                        continue
 
                 raw_message = (
                     gmail_service.users()
@@ -578,9 +612,12 @@ def sync_gmail_messages(
                     received_at
                 )
 
-                body_text, body_html, has_attachments = (
+                body_text, body_html, _legacy_has_attachments = (
                     _extract_bodies(payload)
                 )
+                # Solo metadatos (nunca attachments.get): regla única de adjunto.
+                attachment_metas = gmail_attachment_metas(payload)
+                has_attachments = unified_has_attachments(attachment_metas)
 
                 snippet = str(
                     raw_message.get("snippet") or ""
@@ -606,6 +643,9 @@ def sync_gmail_messages(
                 bcc = _parse_addresses(bcc_raw)
 
                 sender = _format_sender(sender_raw)
+                if skip_message(effective_exclude, sender, subject, labels):
+                    skipped_excluded += 1
+                    continue
 
                 participant_values: list[str] = []
 
@@ -675,6 +715,9 @@ def sync_gmail_messages(
                     )
 
                 inserted += 1
+                persist_attachment_metadata(
+                    client, str(created_message["id"]), attachment_metas
+                )
 
             except Exception as error:
                 # Una colisión por sincronizaciones concurrentes
@@ -699,6 +742,7 @@ def sync_gmail_messages(
                         }
                     )
 
+        gate.log_gate_errors("google", gate_errors)
         completed_at = _utc_now()
 
         (
@@ -728,6 +772,7 @@ def sync_gmail_messages(
             "found": len(references),
             "inserted": inserted,
             "duplicates": duplicates,
+            "skipped_excluded": skipped_excluded,
             "errors": errors,
             "error_details": error_details,
             "started_at": _to_iso(started_at),

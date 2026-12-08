@@ -36,6 +36,7 @@ from app.services.microsoft_import import graph_address
 from app.services.safe_case_classifier import classify_message
 from app.services.sender_identity import canonical_sender, format_sender, parse_sender
 from tests.fake_supabase import FakeSupabase
+from tests.imap_fake import FakeImapServer
 
 BANK = "banamex.com.mx"
 INJECTED_NAME = f"aviso@{BANK}, Soporte"
@@ -202,10 +203,8 @@ def run_imap(raw_from_headers: list[bytes], provider: str = "yahoo") -> list[str
         b"Content-Type: text/plain; charset=utf-8\r\n\r\n" + BODY.encode()
         for i, header in enumerate(raw_from_headers)
     }
-    client = _ImapClient(raws)
-
-    def fetch_batch(_client, uids):
-        return {uid: (email.message_from_bytes(raws[uid]), "") for uid in uids}
+    # P1: servidor IMAP falso común (BODYSTRUCTURE + partes de texto, sin BODY.PEEK[]).
+    client = FakeImapServer(raws)
 
     refs = [yahoo_import.encode_yahoo_ref("INBOX", uid) for uid in raws]
     with ExitStack() as stack:
@@ -213,7 +212,6 @@ def run_imap(raw_from_headers: list[bytes], provider: str = "yahoo") -> list[str
         stack.enter_context(mock.patch.object(yahoo_import, "_prepare_imap_secret", lambda a, p, **k: (a, p)))
         stack.enter_context(mock.patch.object(yahoo_import, "_open_mailbox_client", lambda *a, **k: client))
         stack.enter_context(mock.patch.object(yahoo_import, "_select_folder", lambda *a, **k: None))
-        stack.enter_context(mock.patch.object(yahoo_import, "_fetch_uid_batch", fetch_batch))
         result = yahoo_import.sync_yahoo_page(
             account=account, app_password="synthetic-not-a-secret", refs=refs, offset=0,
             mailbox_provider=provider,

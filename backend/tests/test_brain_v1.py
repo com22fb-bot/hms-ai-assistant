@@ -164,30 +164,28 @@ class C10HeadersFirstTests(unittest.TestCase):
         heads = {"1": b"From: noreply@youtube.com\r\nSubject: Nuevo video\r\n\r\n",
                  "2": b"From: no-reply@tiktok.com\r\nSubject: Codigo de verificacion de TikTok\r\n\r\n"}
 
-        class Imap:
-            def uid(self, _cmd, uid, spec):
-                specs.append((uid, spec))
-                raw = heads[uid] + (b"cuerpo" if spec != yi.HEADER_ONLY_SPEC else b"")
-                return "OK", [(b"1 (FLAGS (\\\\Seen))", raw)]
+        from tests.imap_fake import FakeImapServer
 
-            def select(self, *_a, **_k):
-                return "OK", [b"1"]
-
-            def logout(self):
-                return "BYE", []
+        class Imap(FakeImapServer):
+            # P1: servidor falso común (cabeceras por lote, BODYSTRUCTURE y partes de texto).
+            def uid(self, command, uid_set, *items):
+                for uid in str(uid_set).split(","):
+                    specs.append((uid, items[-1]))
+                return super().uid(command, uid_set, *items)
 
         db = FakeSupabase({})
         with _Flag(True), mock.patch.object(yi, "OAuthStorage", lambda: SimpleNamespace(client=db)), \
                 mock.patch.object(yi, "_existing_message_ids", lambda **_: set()), \
                 mock.patch.object(yi, "_prepare_imap_secret", lambda a, p, **_: (a, p)), \
-                mock.patch.object(yi, "_open_mailbox_client", lambda *a, **k: Imap()), \
+                mock.patch.object(yi, "_open_mailbox_client", lambda *a, **k: Imap({u: h + b"cuerpo" for u, h in heads.items()})), \
                 mock.patch.object(yi, "_select_folder", lambda *a, **k: None):
             refs = [yi.encode_yahoo_ref("INBOX", "1"), yi.encode_yahoo_ref("INBOX", "2")]
             result = yi.sync_yahoo_page(account={"id": "a1", "email": "u@yahoo.com"}, app_password="x", refs=refs,
                                         offset=0, exclude=["social"])
         self.assertEqual(result["skipped_excluded"], 1)
-        full = [uid for uid, spec in specs if spec != yi.HEADER_ONLY_SPEC]
-        self.assertEqual(full, ["2"])
+        full = {uid for uid, spec in specs if spec != yi.HEADER_ONLY_SPEC}
+        self.assertEqual(full, {"2"})
+        self.assertFalse([spec for _uid, spec in specs if "BODY.PEEK[]" in spec])
 
 
 if __name__ == "__main__":

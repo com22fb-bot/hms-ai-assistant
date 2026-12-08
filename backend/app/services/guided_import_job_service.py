@@ -11,6 +11,7 @@ from typing import Any
 from google.oauth2.credentials import Credentials
 
 from app.services.import_categories import clean_exclude, gmail_query_exclusions
+from app.services.import_exclusion_policy import completed_initial_job, exclusions_from_job
 from app.services.import_failure import (
     failure_message,
     failure_reason,
@@ -198,15 +199,9 @@ def _active_guided_job(account_id: str) -> dict[str, Any] | None:
 def _completed_initial_job(
     account_id: str,
 ) -> dict[str, Any] | None:
-    return next(
-        (
-            row
-            for row in _guided_jobs(account_id)
-            if row.get("mode") == "historical"
-            and row.get("status") == "completed"
-        ),
-        None,
-    )
+    # P1: consulta filtrada (no la ventana de los últimos 30 trabajos), para que
+    # la inicial no se pierda entre los incrementales de la sincronización automática.
+    return completed_initial_job(_storage().client, account_id)
 
 
 def _incremental_query(account: dict[str, Any]) -> str:
@@ -397,7 +392,7 @@ def _run_job(job_id: str) -> None:
                     batch_size=int(job.get("batch_size") or YAHOO_PAGE_SIZE),
                     oauth=False,
                     mailbox_provider=_app_password_provider(account),
-                    exclude=list((job.get("metadata") or {}).get("exclude") or []),
+                    exclude=exclusions_from_job(job),
                 )
             elif is_yahoo_provider(account):
                 metadata = dict(job.get("metadata") or {})
@@ -415,7 +410,7 @@ def _run_job(job_id: str) -> None:
                     offset=offset,
                     batch_size=int(job.get("batch_size") or YAHOO_PAGE_SIZE),
                     oauth=oauth,
-                    exclude=list((job.get("metadata") or {}).get("exclude") or []),
+                    exclude=exclusions_from_job(job),
                 )
             elif is_microsoft_provider(account):
                 metadata = dict(job.get("metadata") or {})
@@ -430,7 +425,7 @@ def _run_job(job_id: str) -> None:
                     refs=refs,
                     offset=offset,
                     batch_size=int(job.get("batch_size") or MICROSOFT_PAGE_SIZE),
-                    exclude=list((job.get("metadata") or {}).get("exclude") or []),
+                    exclude=exclusions_from_job(job),
                 )
             else:
                 credentials = get_google_credentials_for_account(
@@ -443,7 +438,7 @@ def _run_job(job_id: str) -> None:
                     page_token=job.get("next_page_token"),
                     query=job.get("query"),
                     account_id=account_id,
-                    exclude=list((job.get("metadata") or {}).get("exclude") or []),
+                    exclude=exclusions_from_job(job),
                 )
 
             def _page_values(current: dict[str, Any]) -> dict[str, Any]:
@@ -984,9 +979,7 @@ def start_guided_import(
     if mode == "initial":
         chosen = clean_exclude(exclude)
     else:
-        chosen = clean_exclude(
-            ((completed_initial or {}).get("metadata") or {}).get("exclude")
-        )
+        chosen = exclusions_from_job(completed_initial)
     if chosen:
         metadata["exclude"] = chosen
         if (

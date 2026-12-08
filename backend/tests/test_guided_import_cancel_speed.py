@@ -128,26 +128,17 @@ def test_download_does_not_wait_for_identification(monkeypatch):
     assert time.monotonic() - t0 < 0.05 * 10 + 0.4
 
 
-class FakeImap:
-    def __init__(self):
-        self.commands = []
-
-    def uid(self, cmd, ids, spec):
-        self.commands.append((cmd, ids, spec))
-        out = []
-        for uid in ids.split(","):
-            raw = f"Subject: s{uid}\r\nFrom: a@b.c\r\n\r\nbody".encode()
-            out.append((f"1 (UID {uid} FLAGS (\\Seen) BODY[] {{{len(raw)}}}".encode(), raw))
-            out.append(b")")
-        return "OK", out
-
-
 def test_uid_fetch_batch_is_one_command_and_peek_only():
-    imap = FakeImap()
+    # P1: un solo FETCH de BODYSTRUCTURE + cabeceras para el lote; luego solo partes de texto.
+    from tests.imap_fake import FakeImapServer
+
+    raws = {u: f"Subject: s{u}\r\nFrom: a@b.c\r\n\r\nbody".encode() for u in ("11", "12", "13")}
+    imap = FakeImapServer(raws, flags={u: "\\Seen" for u in raws})
     got = y._fetch_uid_batch(imap, ["11", "12", "13"])
     assert sorted(got) == ["11", "12", "13"]
-    assert len(imap.commands) == 1
-    cmd, ids, spec = imap.commands[0]
-    assert cmd == "FETCH" and ids == "11,12,13"
-    assert "BODY.PEEK[]" in spec and "STORE" not in spec.upper()
-    assert "\\Seen" in got["12"][1]
+    fetches = imap.fetched_items()
+    assert fetches[0][0] == "11,12,13" and "BODYSTRUCTURE" in fetches[0][1]
+    assert all("BODY.PEEK[]" not in spec and "STORE" not in spec.upper() for _ids, spec in fetches)
+    assert all("PEEK" in spec for _ids, spec in fetches)
+    assert "\\Seen" in got["12"].flags
+    assert got["12"].body_text.strip() == "body"

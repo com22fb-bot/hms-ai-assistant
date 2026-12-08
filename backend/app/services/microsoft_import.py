@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
-from app.services.brain_v1 import brain_v1_enabled
+from app.services import exclusion_gate as gate
+from app.services.attachment_meta import (
+    GRAPH_ATTACHMENT_SELECT,
+    graph_attachment_metas,
+    has_attachments as unified_has_attachments,
+    persist_attachment_metadata,
+)
 from app.services.import_categories import skip_message
+import logging
 import re
+from urllib.parse import quote
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -32,6 +40,8 @@ from app.services.oauth_storage import OAuthStorage
 from app.services.sender_identity import format_sender
 from app.utils.html_text import html_to_text, strip_css_noise
 
+
+logger = logging.getLogger(__name__)
 
 MICROSOFT_GRAPH_BASE = "https://graph.microsoft.com/v1.0"
 MICROSOFT_PAGE_SIZE = 25
@@ -354,6 +364,50 @@ def _body_parts(payload: dict[str, Any]) -> tuple[str, str]:
     return text, ""
 
 
+def _graph_attachment_list(account: dict[str, Any], message_id: str) -> list[Any] | None:
+    """Lista de adjuntos solo con metadatos ($select sin contentBytes); nunca su contenido.
+
+    ``None`` si Graph no respondió: el mensaje se guarda con su ``hasAttachments``
+    y el fallo se cuenta en ``attachment_metadata_errors`` (sin datos personales).
+    """
+    try:
+        response = _graph_get_with_refresh(
+            account,
+            f"{MICROSOFT_GRAPH_BASE}/me/messages/{quote(message_id, safe='')}/attachments",
+            params={"$select": GRAPH_ATTACHMENT_SELECT},
+        )
+    except Exception as error:
+        logger.warning("graph attachment_list_failed error=%s", type(error).__name__)
+        return None
+    return graph_attachment_metas(response)
+
+
+def _graph_gate_decision(
+    account: dict[str, Any],
+    message_id: str,
+    exclude: list[str] | None,
+) -> gate.GateDecision:
+    try:
+        head = _graph_get_with_refresh(
+            account,
+            f"{MICROSOFT_GRAPH_BASE}/me/messages/{message_id}",
+            params={"$select": MICROSOFT_HEADER_SELECT},
+        )
+    except Exception:
+        return gate.metadata_error(gate.REASON_REQUEST_FAILED)
+    fields = gate.graph_fields(message_id, head)
+    if isinstance(fields, gate.GateDecision):
+        return fields
+    sender_obj, subject = fields
+    sender_raw = graph_address(sender_obj)
+    return gate.decide(
+        exclude,
+        sender_raw=sender_raw,
+        sender=_format_sender(sender_raw),
+        subject=subject or "(Sin asunto)",
+    )
+
+
 def sync_microsoft_page(
     *,
     account: dict[str, Any],
@@ -409,26 +463,28 @@ def sync_microsoft_page(
         external_ids=external_ids,
     )
     duplicates = len(existing_ids)
+    use_gate = gate.gate_active(exclude)
+    gate_errors = 0
+    attachment_metadata_errors = 0
 
     for ref in page_refs:
         folder, message_id = decode_microsoft_ref(ref)
         external_message_id = f"microsoft:{folder}:{message_id}"
         if external_message_id in existing_ids:
             continue
+        if use_gate:
+            # Compuerta P1 (igual con BRAIN_V1 encendido o apagado): id, asunto y
+            # remitente primero; el cuerpo solo si el mensaje está permitido.
+            decision = _graph_gate_decision(account, message_id, exclude)
+            if decision.excluded:
+                skipped_excluded += 1
+                continue
+            if not decision.allowed:
+                errors += 1
+                gate_errors += 1
+                error_details.append(gate.error_detail(ref, decision, key="ref"))
+                continue
         try:
-            if exclude and brain_v1_enabled():
-                # C10: cabeceras primero; el cuerpo solo si el mensaje no está excluido.
-                head = _graph_get_with_refresh(
-                    account,
-                    f"{MICROSOFT_GRAPH_BASE}/me/messages/{message_id}",
-                    params={"$select": MICROSOFT_HEADER_SELECT},
-                )
-                head_sender = _format_sender(
-                    graph_address(head.get("from") if isinstance(head.get("from"), dict) else {})
-                )
-                if skip_message(exclude, head_sender, str(head.get("subject") or "(Sin asunto)")):
-                    skipped_excluded += 1
-                    continue
             payload = _graph_get_with_refresh(
                 account,
                 f"{MICROSOFT_GRAPH_BASE}/me/messages/{message_id}",
@@ -476,6 +532,15 @@ def sync_microsoft_page(
             ).strip()
             if not body_text:
                 body_text = snippet
+            listed = _graph_attachment_list(account, message_id) if payload.get("hasAttachments") else []
+            if listed is None:
+                attachment_metadata_errors += 1
+            attachment_metas = listed or []
+            has_attachments = (
+                unified_has_attachments(attachment_metas)
+                if listed is not None and payload.get("hasAttachments")
+                else bool(payload.get("hasAttachments"))
+            )
             labels = ["MICROSOFT", folder.upper()]
             direction = "outbound" if folder == "sent" else "inbound"
             conversation = str(payload.get("conversationId") or external_message_id)
@@ -504,7 +569,7 @@ def sync_microsoft_page(
                         "body_text": body_text,
                         "body_html": body_html,
                         "received_at": received_at_iso,
-                        "has_attachments": bool(payload.get("hasAttachments")),
+                        "has_attachments": has_attachments,
                         "labels": labels,
                         "is_unread": not bool(payload.get("isRead")),
                         "snippet": snippet,
@@ -533,6 +598,7 @@ def sync_microsoft_page(
                 )
             inserted += 1
             inserted_message_ids.append(str(created_row["id"]))
+            persist_attachment_metadata(client_db, str(created_row["id"]), attachment_metas)
         except Exception as error:
             errors += 1
             error_details.append(
@@ -542,6 +608,7 @@ def sync_microsoft_page(
                 }
             )
 
+    gate.log_gate_errors("microsoft", gate_errors)
     completed_at = _utc_now()
     return {
         "status": "ok",
@@ -554,6 +621,7 @@ def sync_microsoft_page(
         "inserted_message_ids": inserted_message_ids,
         "duplicates": duplicates,
         "skipped_excluded": skipped_excluded,
+        "attachment_metadata_errors": attachment_metadata_errors,
         "errors": errors,
         "error_details": error_details,
         "next_page_token": str(next_offset) if has_more else None,
