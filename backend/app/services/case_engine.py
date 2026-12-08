@@ -92,7 +92,7 @@ _CODE_DIGITS = _re.compile(r"(?<![\d-])\d{4,8}(?![\d-])")
 _GENERIC_LABELS = {"mail", "email", "accounts", "account", "noreply", "no-reply", "info",
                    "notifications", "notification", "alerts", "news", "em", "e", "m", "mg", "www"}
 _SECOND_LEVEL = {"com", "co", "net", "org", "gob", "gov", "edu", "ac"}
-EVENT_WINDOW_DAYS = {"security_alert": 7, "verification_code": 1}
+EVENT_WINDOW_DAYS = {"security_alert": 7, "verification_code": 1, "payment_failed": 14}
 
 
 def brand_of_email(email: str | None) -> str:
@@ -141,6 +141,11 @@ def event_topic(text: str) -> str | None:
         return "verification_code"
     if _SECURITY_RE.search(text or ""):
         return "security_alert"
+    # P4: reintentos del mismo cobro fallido se agrupan en un solo caso.
+    from app.services.payment_signals import payment_failed
+
+    if payment_failed(text):
+        return "payment_failed"
     return None
 
 
@@ -150,6 +155,13 @@ def event_key_for(sender_email: str | None, text: str) -> tuple[str, int] | None
     domain = event_domain(sender_email)
     if not topic or not domain:
         return None
+    if topic == "payment_failed":
+        # P4: el dominio solo no basta (stripe.com cobra a nombre de muchos
+        # comercios); se agrega la firma del asunto (primera línea del texto).
+        from app.services.payment_signals import payment_failed_signature
+
+        signature = payment_failed_signature(str(text or "").split("\n", 1)[0])
+        return f"{domain}:{topic}:{signature}", EVENT_WINDOW_DAYS[topic]
     return f"{domain}:{topic}", EVENT_WINDOW_DAYS[topic]
 
 
@@ -159,7 +171,8 @@ def legacy_event_key_for(sender_email: str | None, text: str) -> str | None:
     dominio de evento (así x.ai no se une a un caso legado de x.com)."""
     topic = event_topic(text)
     brand = brand_of_email(sender_email)
-    if not topic or not brand:
+    if not topic or not brand or topic == "payment_failed":
+        # payment_failed es nuevo (P4): no hay casos con el formato anterior.
         return None
     return f"{brand}:{topic}"
 
@@ -1026,6 +1039,8 @@ def process_message(
 
     event = event_key_for(sender_email, text)
     event_key = event[0] if event else None
+    if event_key and ":payment_failed:" in event_key:
+        case_type = "payment"  # P4: un cobro fallido es un caso de pago
     legacy_event_key = legacy_event_key_for(sender_email, text) if event_key else None
     is_code = bool(event_key and event_key.endswith(":verification_code"))
     if is_code:
@@ -1072,6 +1087,15 @@ def process_message(
         orphan = False
 
     created = existing_case is None or orphan
+    # P4: un reintento del MISMO cobro fallido unido por clave de evento es
+    # evidencia del caso abierto: no cuenta como recordatorio, no escala ni
+    # genera otra notificación (81 rechazos no deben dar 81 avisos).
+    repeat_charge = (
+        not created
+        and link_mechanism == "event_key"
+        and bool(event_key)
+        and ":payment_failed:" in str(event_key)
+    )
 
     if existing_case is None:
         risk, priority, level = _risk_and_priority(
@@ -1187,7 +1211,7 @@ def process_message(
         # Un recibo/cancelación/acuse informativo vinculado tampoco escala
         # prioridad, riesgo ni recordatorios (sí cuenta como actividad).
         # Una nota propia vinculada (D4, escalate=False) tampoco escala.
-        no_escalation = evidence_only or triage_category == "informational" or not escalate
+        no_escalation = evidence_only or triage_category == "informational" or not escalate or repeat_charge
         if no_escalation:
             is_reminder = False
         reminder_count = int(
@@ -1278,6 +1302,14 @@ def process_message(
             event_description = (
                 "Acuse automático dentro del hilo del caso. No es una respuesta "
                 "humana y no cambia el estado, la prioridad ni la actividad."
+            )
+            event_level = 1
+        elif repeat_charge:
+            event_type = "external_reply"
+            event_title = "Nuevo intento de cobro fallido"
+            event_description = (
+                "Otro aviso del mismo cobro rechazado. Se agrega como evidencia "
+                "sin nueva notificación ni cambio de prioridad."
             )
             event_level = 1
         elif not escalate:
