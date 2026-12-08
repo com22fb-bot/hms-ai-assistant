@@ -127,7 +127,7 @@ export function PushNotificationsPanel({ onClose }: { onClose: () => void }) {
         throw new Error("El dispositivo no autorizó las notificaciones.");
       }
 
-      const registration = await navigator.serviceWorker.register("/hms-sw.js", {
+      const registration = await navigator.serviceWorker.register("/sw.js", {
         scope: "/",
       });
       await navigator.serviceWorker.ready;

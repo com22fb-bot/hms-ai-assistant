@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Fraunces, Outfit } from "next/font/google";
 
+import { PwaRegister } from "@/components/pwa/PwaRegister";
 import { LanguageProvider } from "@/lib/i18n/LanguageProvider";
 
 import "./globals.css";
@@ -33,10 +34,11 @@ export const metadata: Metadata = {
     "Do Next To…: atención sobre el correo personal, antes del caos de la bandeja. donexto.com",
   icons: {
     icon: [
-      { url: "/brand/donexto-3d-2026.png", type: "image/png", sizes: "1024x1024" },
+      { url: "/icons/icon-192.png", type: "image/png", sizes: "192x192" },
+      { url: "/icons/icon-512.png", type: "image/png", sizes: "512x512" },
       { url: "/favicon.ico" },
     ],
-      apple: "/brand/donexto-3d-2026.png",
+    apple: [{ url: "/icons/apple-touch-icon-180.png", sizes: "180x180", type: "image/png" }],
   },
   appleWebApp: {
     capable: true,
@@ -68,6 +70,7 @@ export default function RootLayout({
         {/* LoginScreen calls useLanguage. Home nests another provider with the
             signed-in user id; this one covers /admin and any other route. */}
         <LanguageProvider>{children}</LanguageProvider>
+        <PwaRegister />
       </body>
     </html>
   );

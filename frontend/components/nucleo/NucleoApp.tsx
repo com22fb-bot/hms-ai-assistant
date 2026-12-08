@@ -77,6 +77,7 @@ import { supabase } from "@/lib/supabase";
 
 import { CommandCenter, areaLabel } from "@/components/nucleo/CommandCenter";
 import { Nexto } from "@/components/nucleo/Nexto";
+import { InstallBanner } from "@/components/pwa/InstallBanner";
 import { NextoDock } from "@/components/nucleo/NextoDock";
 import { nextoVisible, readNextoHidden, writeNextoHidden } from "@/lib/nucleo/nextoVisibility";
 import { TopTen } from "@/components/nucleo/TopTen";
@@ -1252,6 +1253,13 @@ export function NucleoApp(props: NucleoAppProps) {
           <span aria-hidden="true" style={{ display: "contents" }}><Nexto pose="idle" label="Nexto" /></span>
         </button>
       ) : null}
+      <InstallBanner
+        title={t("installTitle")}
+        text={t("installBannerText")}
+        installLabel={t("installTitle")}
+        iosSteps={t("installIosSteps")}
+        dismissLabel={t("installLater")}
+      />
       {props.mailSync && props.mailSync.phase !== "idle" ? (
         <MailSyncToast t={t} state={props.mailSync} onClose={props.onMailSyncDismiss} onReconnect={props.onConnect} />
       ) : null}

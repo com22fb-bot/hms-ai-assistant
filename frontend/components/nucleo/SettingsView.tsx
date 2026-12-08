@@ -27,6 +27,7 @@ import type { NucleoPrefs, NucleoTheme, AlertRuleKind } from "@/lib/nucleo/prefs
 import { NUCLEO_THEMES } from "@/lib/nucleo/prefs";
 import type { PushDevice } from "@/lib/nucleo/pushClient";
 
+import { InstallSettingsRow } from "@/components/pwa/InstallSettingsRow";
 import { Nexto } from "@/components/nucleo/Nexto";
 
 type T = (key: NxKey, vars?: Record<string, string | number>) => string;
@@ -442,6 +443,14 @@ function Appearance({
             <p className="set-sync-note" role="status" style={{ padding: "0 20px 14px", marginTop: 0 }}>{t("guideHiddenLocal")}</p>
           ) : null}
         </section>
+        <InstallSettingsRow
+          title={t("installTitle")}
+          help={t("installHelp")}
+          installLabel={t("installTitle")}
+          iosSteps={t("installIosSteps")}
+          manualHelp={t("installManual")}
+          installedText={t("installDone")}
+        />
       </div>
       <button type="button" className="btn sm" onClick={onReset}><RotateCcw className="i" />{t("reset")}</button>
     </>
