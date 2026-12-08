@@ -76,7 +76,7 @@ export async function enableWebPush(input: {
   if (permission !== "granted") {
     throw new Error(permission === "denied" ? "denied" : "dismissed");
   }
-  const registration = await navigator.serviceWorker.register("/hms-sw.js", {
+  const registration = await navigator.serviceWorker.register("/sw.js", {
     scope: "/",
   });
   await navigator.serviceWorker.ready;

@@ -844,3 +844,20 @@
 @media (max-width: 960px){
   .nx .nexto-restore{right:10px;bottom:calc(92px + env(safe-area-inset-bottom, 0px));width:36px;height:40px}
 }
+
+/* Aviso discreto "Instalar Donexto" (PWA). Descartable, por dispositivo. */
+.nx .pwa-banner{position:fixed;left:calc(176px + 56px*var(--fs) + 18px);bottom:18px;z-index:18;display:flex;align-items:center;gap:12px;max-width:min(400px,calc(100vw - 36px));
+  padding:10px 10px 10px 12px;border-radius:14px;background:var(--card-solid);border:1px solid var(--border);color:var(--text);
+  box-shadow:0 14px 34px -16px rgba(0,0,0,.5);font-size:calc(13px*var(--fs))}
+.nx .pwa-banner-ic{width:32px;height:32px;border-radius:10px;display:grid;place-items:center;flex:none;background:var(--surface-2);color:var(--text-2);border:1px solid var(--border)}
+.nx .pwa-banner-tx{display:flex;flex-direction:column;gap:2px;min-width:0;line-height:1.35}
+.nx .pwa-banner-tx strong{font-weight:600}
+.nx .pwa-banner-tx span{color:var(--text-2);font-size:calc(12.5px*var(--fs))}
+.nx .pwa-banner .x{width:26px;height:26px;display:grid;place-items:center;border-radius:7px;color:var(--text-3);background:transparent;border:0;cursor:pointer;flex:none}
+.nx .pwa-banner .x:hover,.nx .pwa-banner .x:focus-visible{color:var(--text)}
+.nx[data-sync-toast="on"] .pwa-banner,.nx[data-case-toast="on"] .pwa-banner{display:none}
+@media (max-width: 960px){
+  .nx .pwa-banner{left:10px;right:86px;max-width:none;flex-wrap:wrap;bottom:calc(76px + env(safe-area-inset-bottom, 0px))}
+  .nx .pwa-banner-tx{flex:1 1 120px}
+  .nx .pwa-banner .btn{order:3;flex:1 1 100%}
+}
