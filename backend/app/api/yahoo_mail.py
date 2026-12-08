@@ -639,21 +639,21 @@ def yahoo_imap_connect(
 
 @router.post("/disconnect", response_model=GoogleConnectionStatus)
 def yahoo_disconnect() -> GoogleConnectionStatus:
-    context = require_request_context()
-    account = context.google_account
-    if not account or str(account.get("provider") or "") not in (
-        "yahoo",
-        "imap",
-    ):
-        return GoogleConnectionStatus(
-            connected=False,
-            provider="yahoo",
-            message="No había buzón Yahoo que desconectar.",
-        )
+    """Desconexión suelta de buzón: retirada de forma permanente.
 
-    oauth_storage.disconnect_account(str(account["id"]), delete_credentials=True)
-    return GoogleConnectionStatus(
-        connected=False,
-        provider="yahoo",
-        message="Buzón Yahoo desconectado.",
+    Decisión de Héctor (7-dic-2026, 9:39 p. m.): las conexiones de correo
+    nunca se desconectan desde la app. Responde 410 y no toca
+    ``communication_accounts`` ni ``oauth_credentials``.
+    """
+    raise HTTPException(
+        status_code=410,
+        detail={
+            "status": "mailbox_disconnect_removed",
+            "operation": "yahoo_disconnect",
+            "message": (
+                "Donexto ya no desconecta buzones. El buzón mostrado "
+                "corresponde a la sesión iniciada."
+            ),
+        },
     )
+

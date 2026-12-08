@@ -47,7 +47,7 @@ const es: Record<IcloudCopyKey, string> = {
   submitting: "Conectando iCloud…",
   back: "Cambiar correo",
   privacy:
-    "Donexto solo lee este correo. No lo marca como leído, no lo mueve ni lo borra. Puedes revocar la contraseña de app en Apple cuando quieras y desconectar el buzón aquí.",
+    "Donexto solo lee este correo. No lo marca como leído, no lo mueve ni lo borra. Si algún día quieres quitarle el acceso a Donexto, puedes revocar la contraseña de app en Apple.",
   showPassword: "Mostrar",
   hidePassword: "Ocultar",
   wrong_password:
@@ -86,7 +86,7 @@ const en: Record<IcloudCopyKey, string> = {
   submitting: "Connecting iCloud…",
   back: "Change email",
   privacy:
-    "Donexto only reads this mailbox. It does not mark mail as read, move it, or delete it. You can revoke the app-specific password at Apple anytime and disconnect the mailbox here.",
+    "Donexto only reads this mailbox. It does not mark mail as read, move it, or delete it. If you ever want to remove Donexto’s access, you can revoke the app-specific password at Apple.",
   showPassword: "Show",
   hidePassword: "Hide",
   wrong_password:
@@ -126,7 +126,7 @@ const fr: Record<IcloudCopyKey, string> = {
   submitting: "Connexion à iCloud…",
   back: "Changer d’adresse",
   privacy:
-    "Donexto lit seulement cette boîte. Il ne marque pas les messages comme lus, ne les déplace pas et ne les supprime pas. Vous pouvez révoquer le mot de passe pour application chez Apple à tout moment et déconnecter la boîte ici.",
+    "Donexto lit seulement cette boîte. Il ne marque pas les messages comme lus, ne les déplace pas et ne les supprime pas. Si vous souhaitez un jour retirer l’accès de Donexto, vous pouvez révoquer le mot de passe pour application chez Apple.",
   showPassword: "Afficher",
   hidePassword: "Masquer",
   wrong_password:
@@ -167,7 +167,7 @@ const it: Record<IcloudCopyKey, string> = {
   submitting: "Collegamento a iCloud…",
   back: "Cambia email",
   privacy:
-    "Donexto legge solo questa casella. Non segna i messaggi come letti, non li sposta e non li elimina. Puoi revocare la password dell’app su Apple in qualsiasi momento e scollegare la casella qui.",
+    "Donexto legge solo questa casella. Non segna i messaggi come letti, non li sposta e non li elimina. Se un giorno vuoi togliere l’accesso a Donexto, puoi revocare la password dell’app su Apple.",
   showPassword: "Mostra",
   hidePassword: "Nascondi",
   wrong_password:
@@ -207,7 +207,7 @@ const pt: Record<IcloudCopyKey, string> = {
   submitting: "Conectando o iCloud…",
   back: "Mudar e-mail",
   privacy:
-    "O Donexto só lê esta caixa. Não marca as mensagens como lidas, não as move nem as apaga. Você pode revogar a senha de app na Apple quando quiser e desconectar a caixa aqui.",
+    "O Donexto só lê esta caixa. Não marca as mensagens como lidas, não as move nem as apaga. Se um dia quiser tirar o acesso da Donexto, você pode revogar a senha de app na Apple.",
   showPassword: "Mostrar",
   hidePassword: "Ocultar",
   wrong_password:

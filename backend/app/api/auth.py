@@ -1041,48 +1041,22 @@ def google_status() -> GoogleConnectionStatus:
 
 @router.post("/disconnect", response_model=GoogleConnectionStatus)
 def google_disconnect() -> GoogleConnectionStatus:
-    """Desconecta el buzón Google (OAuth) del usuario autenticado.
+    """Desconexión suelta de buzón: retirada de forma permanente.
 
-    Exento de ``require_data_mutations_enabled`` (decisión de Héctor,
-    7-dic-2026): es una escritura acotada por usuario, como las acciones
-    "Hecho / posponer" de casos. Solo borra las credenciales OAuth guardadas
-    de SU buzón Google activo y lo marca "disconnected"; no borra correos,
-    casos ni el buzón. Si el buzón activo es de otro proveedor (Yahoo,
-    iCloud, Gmail por contraseña de app, Microsoft) no lo toca: esos tienen
-    sus propios endpoints de desconexión.
+    Decisión de Héctor (7-dic-2026, 9:39 p. m.): las conexiones de correo
+    nunca se desconectan desde la app. Este endpoint ya no desconecta nada,
+    sin importar ``HMS_DATA_MUTATIONS_ENABLED``: responde 410 y no toca
+    ``communication_accounts`` ni ``oauth_credentials``. El buzón mostrado
+    sigue a la sesión iniciada.
     """
-    context = require_request_context()
-    account = context.google_account
-
-    if account and str(account.get("provider") or GOOGLE_PROVIDER) != GOOGLE_PROVIDER:
-        return GoogleConnectionStatus(
-            connected=True,
-            email=account.get("email") or None,
-            provider=str(account.get("provider") or ""),
-            message=(
-                "El buzón activo no es de Google; no se desconectó. "
-                "Usa la opción de desconectar de ese proveedor."
+    raise HTTPException(
+        status_code=410,
+        detail={
+            "status": "mailbox_disconnect_removed",
+            "operation": "google_disconnect",
+            "message": (
+                "Donexto ya no desconecta buzones. El buzón mostrado "
+                "corresponde a la sesión iniciada."
             ),
-        )
-
-    if account:
-        try:
-            oauth_storage.disconnect_account(
-                account_id=account["id"],
-                delete_credentials=True,
-            )
-        except OAuthStorageError as error:
-            raise HTTPException(
-                status_code=500,
-                detail={
-                    "status": "error",
-                    "message": "No fue posible desconectar la cuenta de Google.",
-                    "technical_detail": str(error),
-                },
-            ) from error
-
-    return GoogleConnectionStatus(
-        connected=False,
-        message="Cuenta de Google desconectada de este workspace.",
-        login_url="/auth/google/start",
+        },
     )
