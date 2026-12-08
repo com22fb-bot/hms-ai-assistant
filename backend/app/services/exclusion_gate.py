@@ -216,3 +216,30 @@ def graph_fields(message_id: str, response: Any) -> tuple[dict[str, Any], str] |
     if not str(address or "").strip():
         return metadata_error(REASON_INCOMPLETE)
     return sender, str(response.get("subject") or "")
+
+
+def gmail_decision(service: Any, message_id: str, exclude: Iterable[str] | None, format_sender: Any) -> GateDecision:
+    """Metadatos de Gmail (format=metadata) y decisión; nunca pide el cuerpo."""
+    try:
+        response = gmail_metadata(service, message_id)
+    except Exception:
+        return metadata_error(REASON_REQUEST_FAILED)
+    fields = gmail_fields(message_id, response)
+    if isinstance(fields, GateDecision):
+        return fields
+    sender_raw, subject, labels = fields
+    return decide(
+        exclude,
+        sender_raw=sender_raw,
+        sender=format_sender(sender_raw),
+        subject=subject or "(Sin asunto)",
+        labels=labels,
+    )
+
+
+def policy_unavailable_detail() -> dict[str, str]:
+    return {
+        "status": "error",
+        "code": "exclusion_policy_unavailable",
+        "message": "No fue posible leer tus exclusiones; no se descargó ningún correo.",
+    }
