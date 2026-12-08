@@ -193,7 +193,7 @@ def test_gmail_metadatos_insuficientes_no_autorizan_descarga(brain, mode):
     assert fake.full_ids() == []                       # CA-4 / CA-5
     assert result["errors"] == 1 and result["inserted"] == 0
     assert result["error_details"][0]["code"] in REASONS
-    assert "communication_messages" not in db.tables
+    assert not db.tables.get("communication_messages")  # ninguna fila guardada
     assert _counters_ok(result)
 
 
