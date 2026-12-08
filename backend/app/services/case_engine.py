@@ -520,6 +520,7 @@ def _find_case_for_message(
     evidence_text: str | None = None,
     recipient_emails: list[str] | None = None,
     legacy_event_key: str | None = None,
+    own_reply: bool = False,
 ) -> dict[str, Any] | None:
     """Busca el caso abierto del mismo evento.
 
@@ -556,6 +557,7 @@ def _find_case_for_message(
             account_id=account_id,
             reply_ids=reply_ids,
             workspace_id=workspace_id,
+            cross_account=own_reply,
         )
         if found:
             return _tag(found, "reply_headers")
@@ -626,12 +628,39 @@ def _has_corroborating_evidence(
     return bool(case_ids & _identifiers(evidence_text))
 
 
+def reply_id_variants(reply_ids: list[str]) -> list[str]:
+    """Variantes con y sin <> de cada Message-ID referenciado."""
+    wanted = [str(item).strip() for item in reply_ids if str(item or "").strip()]
+    return sorted({v for item in wanted for v in (item, item.strip("<>"), f"<{item.strip('<>')}>")})
+
+
+def _workspace_account_ids(client: Any, workspace_id: str | None, account_id: str) -> set[str]:
+    """Cuentas del workspace (P3 · C05). Falla cerrado: ante error, solo la actual."""
+    accounts = {str(account_id)}
+    if not workspace_id:
+        return accounts
+    try:
+        rows = _rows(
+            client.table("communication_accounts")
+            .select("id,workspace_id")
+            .eq("workspace_id", workspace_id)
+            .execute()
+        )
+    except Exception:
+        return accounts
+    for row in rows:
+        if row.get("id") and str(row.get("workspace_id") or "") == str(workspace_id):
+            accounts.add(str(row["id"]))
+    return accounts
+
+
 def _find_case_by_reply_ids(
     *,
     client: Any,
     account_id: str,
     reply_ids: list[str],
     workspace_id: str | None = None,
+    cross_account: bool = False,
 ) -> dict[str, Any] | None:
     """Caso abierto referenciado por In-Reply-To/References.
 
@@ -646,15 +675,29 @@ def _find_case_by_reply_ids(
     wanted = [str(item).strip() for item in reply_ids if str(item or "").strip()]
     if not wanted:
         return None
-    variants = sorted({v for item in wanted for v in (item, item.strip("<>"), f"<{item.strip('<>')}>")})
+    variants = reply_id_variants(wanted)
+    # P3 · C05/H19: una respuesta ENVIADA por el usuario (cross_account=True) puede
+    # citar un mensaje de OTRO buzón conectado del mismo workspace. Solo enviados:
+    # las cabeceras de un tercero siguen limitadas al mismo buzón (L2), porque un
+    # remitente externo puede falsificar In-Reply-To. Las cuentas se leen del
+    # workspace y se recomprueban por fila; ante error, solo la cuenta actual.
+    scope_accounts = (
+        _workspace_account_ids(client, workspace_id, account_id)
+        if cross_account and workspace_id
+        else {str(account_id)}
+    )
     parents = _rows(
         client.table("communication_messages")
-        .select("id")
-        .eq("account_id", account_id)
+        .select("id,account_id")
+        .in_("account_id", sorted(scope_accounts))
         .in_("internet_message_id", variants)
         .execute()
     )
-    parent_ids = [str(row["id"]) for row in parents if row.get("id")]
+    parent_ids = [
+        str(row["id"])
+        for row in parents
+        if row.get("id") and str(row.get("account_id") or "") in scope_accounts
+    ]
     if not parent_ids:
         return None
     links = _rows(
@@ -998,6 +1041,7 @@ def process_message(
         evidence_text=text,
         recipient_emails=_event_recipient_list(message),
         legacy_event_key=legacy_event_key,
+        own_reply=direction == "outbound",
     )
     link_mechanism = (existing_case or {}).get(LINK_MECHANISM_KEY)
 
