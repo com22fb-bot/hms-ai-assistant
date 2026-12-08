@@ -429,6 +429,7 @@ def _imap_gate_decisions(
     client: Any,
     uids: list[str],
     exclude: list[str] | None,
+    labels: list[str] | None = None,
 ) -> dict[str, gate.GateDecision]:
     """Compuerta P1 (IMAP): cabeceras por lote (PEEK) y decisión por UID.
 
@@ -449,6 +450,7 @@ def _imap_gate_decisions(
                 sender_raw=sender_raw,
                 sender=_format_sender(sender_raw),
                 subject=_decode_header_value(parsed.get("Subject")) or "(Sin asunto)",
+                labels=labels or (),
             )
     return decisions
 
@@ -557,6 +559,23 @@ def sync_yahoo_page(
     )
     selected_folder: str | None = None
     folder_flags: dict[str, str] | None = None
+    role_cache: dict[str, str] = {}
+
+    def _role_for(folder: str) -> str:
+        nonlocal folder_flags
+        if folder in role_cache:
+            return role_cache[folder]
+        role = classify_yahoo_folder(folder)
+        if role == "other":
+            if folder_flags is None:
+                try:
+                    folder_flags = dict(_list_folders(imap_client))
+                except Exception:
+                    folder_flags = {}
+            role = classify_yahoo_folder(folder, folder_flags.get(folder, ""))
+        role_cache[folder] = role
+        return role
+
     timing = {"imap_s": 0.0, "db_s": 0.0}
     prefetched: dict[tuple[str, str], ImapMessage] = {}
     pending_rows: list[tuple[str, dict[str, Any]]] = []
@@ -579,7 +598,12 @@ def sync_yahoo_page(
                 try:
                     _select_folder(imap_client, folder, mailbox_provider)
                     selected_folder = folder
-                    folder_decisions = _imap_gate_decisions(imap_client, uids, exclude)
+                    # P5: la etiqueta de rol (SENT) llega a la compuerta; un enviado
+                    # nunca se descarta por exclusiones pensadas para recibidos.
+                    folder_decisions = _imap_gate_decisions(
+                        imap_client, uids, exclude,
+                        labels=[mailbox_provider.upper(), _role_for(folder).upper()],
+                    )
                 except Exception:
                     selected_folder = None
                     folder_decisions = {}
@@ -660,7 +684,7 @@ def sync_yahoo_page(
                         received_at = None
                 received_at_iso = _to_iso(received_at or _utc_now())
                 sender = _format_sender(_raw_from_header(parsed))
-                if skip_message(exclude, sender, subject):
+                if skip_message(exclude, sender, subject, [mailbox_provider.upper(), _role_for(folder).upper()]):
                     skipped_excluded += 1
                     continue
                 recipients = _parse_addresses(to_raw)
@@ -677,14 +701,7 @@ def sync_yahoo_page(
                 # P3 · H05/C02: al guardar también se usan las banderas SPECIAL-USE
                 # (\\Sent) de la carpeta, como al listar. Solo se pide LIST si el
                 # nombre no basta; si LIST falla se conserva el rol por nombre.
-                folder_role = classify_yahoo_folder(folder)
-                if folder_role == "other":
-                    if folder_flags is None:
-                        try:
-                            folder_flags = dict(_list_folders(imap_client))
-                        except Exception:
-                            folder_flags = {}
-                    folder_role = classify_yahoo_folder(folder, folder_flags.get(folder, ""))
+                folder_role = _role_for(folder)
                 labels = [mailbox_provider.upper(), folder_role.upper()]
                 is_unread = "\\Seen" not in flags_text
                 direction = "outbound" if folder_role == "sent" else "inbound"

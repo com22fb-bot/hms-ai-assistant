@@ -386,6 +386,7 @@ def _graph_gate_decision(
     account: dict[str, Any],
     message_id: str,
     exclude: list[str] | None,
+    labels: list[str] | None = None,
 ) -> gate.GateDecision:
     try:
         head = _graph_get_with_refresh(
@@ -405,6 +406,7 @@ def _graph_gate_decision(
         sender_raw=sender_raw,
         sender=_format_sender(sender_raw),
         subject=subject or "(Sin asunto)",
+        labels=labels or (),
     )
 
 
@@ -475,7 +477,8 @@ def sync_microsoft_page(
         if use_gate:
             # Compuerta P1 (igual con BRAIN_V1 encendido o apagado): id, asunto y
             # remitente primero; el cuerpo solo si el mensaje está permitido.
-            decision = _graph_gate_decision(account, message_id, exclude)
+            # P5: el rol de carpeta (SENT) llega a la compuerta; un enviado nunca se descarta.
+            decision = _graph_gate_decision(account, message_id, exclude, ["MICROSOFT", folder.upper()])
             if decision.excluded:
                 skipped_excluded += 1
                 continue
@@ -510,7 +513,7 @@ def sync_microsoft_page(
             else:
                 received_at_iso = _to_iso(_utc_now())
             sender = _format_sender(from_raw)
-            if skip_message(exclude, sender, subject):
+            if skip_message(exclude, sender, subject, ["MICROSOFT", folder.upper()]):
                 skipped_excluded += 1
                 continue
             recipients = _parse_addresses(to_raw)

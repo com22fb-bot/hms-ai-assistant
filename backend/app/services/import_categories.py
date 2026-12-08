@@ -161,6 +161,12 @@ def skip_message(exclude: Iterable[str] | None, sender: str | None, subject: str
     excluded = set(exclude or ())
     if not excluded:
         return False
+    labels = list(labels or ())
+    # P5 (C09): las exclusiones son para lo RECIBIDO. Un mensaje enviado por el
+    # usuario (etiqueta/rol SENT en Gmail, IMAP o Graph) es evidencia de atención
+    # y nunca se descarta por categoría, aunque su asunto parezca promoción.
+    if any(str(label).upper() == "SENT" for label in labels):
+        return False
     from app.services.brain_v1 import brain_v1_enabled
 
     if brain_v1_enabled():

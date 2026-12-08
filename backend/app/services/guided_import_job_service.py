@@ -448,6 +448,13 @@ def _run_job(job_id: str) -> None:
                 }
                 if not _is_cancelled(current):
                     values["status"] = "running"
+                # P5: registro de lo excluido (solo el conteo, sin datos personales),
+                # acumulado en metadata sin pisar los totales de clasificación.
+                skipped = int(sync_page.get("skipped_excluded") or 0)
+                if skipped:
+                    metadata = dict(current.get("metadata") or {})
+                    metadata["skipped_excluded"] = int(metadata.get("skipped_excluded") or 0) + skipped
+                    values["metadata"] = metadata
                 return values
 
             _bump(

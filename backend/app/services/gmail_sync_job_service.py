@@ -390,6 +390,12 @@ def _run_sync_job(job_id: str) -> None:
                     "last_error": None,
                     "worker_id": worker_id,
                 }
+                # P5: registro de lo excluido (solo el conteo) en metadata.
+                skipped = int(sync_page.get("skipped_excluded") or 0)
+                if skipped:
+                    metadata = dict(job.get("metadata") or {})
+                    metadata["skipped_excluded"] = int(metadata.get("skipped_excluded") or 0) + skipped
+                    page_update["metadata"] = metadata
                 _update_job(job_id, page_update)
 
                 if (
