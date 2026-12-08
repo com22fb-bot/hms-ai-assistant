@@ -91,17 +91,25 @@ def unique_names(metas: list["AttachmentMeta"]) -> list[str]:
     Se usa al guardar y al descargar, así el nombre identifica la parte sin
     depender del orden de inserción ni de columnas que la tabla no tiene.
     """
-    seen: dict[str, int] = {}
+    bases = [sanitize_filename(meta.filename) for meta in metas]
+    used = {base.lower() for base in bases}  # nunca reutilizar un nombre de otra parte
+    seen: set[str] = set()
     out: list[str] = []
-    for meta in metas:
-        base = sanitize_filename(meta.filename)
-        key = base.lower()
-        seen[key] = seen.get(key, 0) + 1
-        if seen[key] == 1:
+    for base in bases:
+        if base.lower() not in seen:
+            seen.add(base.lower())
             out.append(base)
             continue
         stem, dot, ext = base.rpartition(".")
-        out.append(f"{stem} ({seen[key]}).{ext}" if dot and stem else f"{base} ({seen[key]})")
+        number = 2
+        while True:
+            candidate = f"{stem} ({number}).{ext}" if dot and stem else f"{base} ({number})"
+            if candidate.lower() not in used:
+                break
+            number += 1
+        used.add(candidate.lower())
+        seen.add(candidate.lower())
+        out.append(candidate)
     return out
 
 
@@ -207,7 +215,8 @@ def gmail_attachment_metas(payload: Any) -> list[AttachmentMeta]:
         filename = str(part.get("filename") or "").strip()
         attachment, inline = is_attachment(
             disposition=header(part, "content-disposition"), filename=filename, mime_type=mime,
-            body_slot_free=mime not in filled,
+            # Solo es cuerpo si sus bytes vienen en la respuesta; con attachmentId es adjunto.
+            body_slot_free=mime not in filled and not (part.get("body") or {}).get("attachmentId"),
         )
         if not attachment and not inline and mime in BODY_TYPES:
             filled.add(mime)

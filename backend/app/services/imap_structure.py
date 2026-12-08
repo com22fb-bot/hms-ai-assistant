@@ -253,7 +253,9 @@ def plan(structure: Any) -> tuple[Leaf | None, Leaf | None, list[AttachmentMeta]
     parts = leaves(structure)
     single = len(parts) == 1 and not (isinstance(structure, list) and structure and isinstance(structure[0], list))
     for leaf in parts:
-        slot_free = (leaf.mime_type == "text/plain" and plain is None) or (leaf.mime_type == "text/html" and html is None)
+        slot_free = (
+            (leaf.mime_type == "text/plain" and plain is None) or (leaf.mime_type == "text/html" and html is None)
+        ) and (leaf.size is None or leaf.size <= TEXT_PART_MAX_BYTES)  # un texto que no se leerá queda como adjunto
         attachment, inline = is_attachment(
             disposition=leaf.disposition, filename=leaf.filename, mime_type=leaf.mime_type,
             body_slot_free=slot_free,
