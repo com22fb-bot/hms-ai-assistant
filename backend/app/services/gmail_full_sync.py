@@ -8,6 +8,11 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
 from app.services import exclusion_gate as gate
+from app.services.attachment_meta import (
+    gmail_attachment_metas,
+    has_attachments as unified_has_attachments,
+    persist_attachment_metadata,
+)
 from app.services.import_categories import skip_message
 from app.services.import_exclusion_policy import ExclusionPolicyError, resolve_exclusions
 from app.services.mail_direction import direction_from_labels
@@ -243,9 +248,12 @@ def sync_gmail_page(
                 )
                 received_at_iso = _to_iso(received_at)
 
-                body_text, body_html, has_attachments = (
+                body_text, body_html, _legacy_has_attachments = (
                     _extract_bodies(payload)
                 )
+                # Solo metadatos (nunca attachments.get): regla única de adjunto.
+                attachment_metas = gmail_attachment_metas(payload)
+                has_attachments = unified_has_attachments(attachment_metas)
 
                 snippet = str(
                     raw_message.get("snippet") or ""
@@ -357,6 +365,9 @@ def sync_gmail_page(
 
                 inserted += 1
                 inserted_message_ids.append(str(created_message["id"]))
+                persist_attachment_metadata(
+                    client, str(created_message["id"]), attachment_metas
+                )
 
             except Exception as error:
                 error_text = str(error).lower()

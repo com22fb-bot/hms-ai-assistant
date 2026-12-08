@@ -30,6 +30,7 @@ from fastapi import HTTPException
 
 from app.services import gmail_full_sync, gmail_sync, microsoft_import, yahoo_import
 from tests.fake_supabase import FakeSupabase
+from tests.imap_fake import FakeImapServer
 
 pytestmark = pytest.mark.unit
 
@@ -347,34 +348,22 @@ def _imap_full(uid: str) -> bytes:
             f"Content-Type: text/plain\r\n\r\ncuerpo {uid}\r\n").encode()
 
 
-class FakeImap:
-    """Espía IMAP: registra SELECT (y su modo) y los ítems exactos de cada UID FETCH."""
+class FakeImap(FakeImapServer):
+    """Espía IMAP: registra SELECT (y su modo) y los ítems exactos de cada UID FETCH.
+
+    Las cabeceras de la compuerta (HEADER.FIELDS) admiten respuestas dudosas;
+    el resto lo responde el servidor falso común (BODYSTRUCTURE y partes)."""
 
     def __init__(self, header_mode: str = "ok", target: str = "2"):
+        super().__init__({uid: _imap_full(uid) for uid in IMAP_MESSAGES}, flags={u: "\\Seen" for u in IMAP_MESSAGES})
         self.header_mode, self.target = header_mode, target
-        self.ops: list[tuple] = []
-
-    def select(self, mailbox, readonly=False):
-        self.ops.append(("SELECT", mailbox, readonly))
-        return "OK", [b"3"]
-
-    def logout(self):
-        self.ops.append(("LOGOUT",))
-        return "BYE", []
 
     def uid(self, command, uid_set, *items):
         spec = items[-1] if items else ""
-        self.ops.append(("UID", command, uid_set, spec))
-        if command != "FETCH":
-            return "OK", [b""]
-        uids = [u for u in str(uid_set).split(",") if u]
-        if HEADER_MARK.decode() in spec:
-            return self._headers(uids)
-        out = []
-        for u in uids:
-            out.append((f"{u} (UID {u} FLAGS (\\Seen) BODY[] {{1}}".encode(), _imap_full(u)))
-            out.append(b")")
-        return "OK", out
+        if command == "FETCH" and HEADER_MARK.decode() in spec:
+            self.ops.append(("UID", command, uid_set, spec))
+            return self._headers([u for u in str(uid_set).split(",") if u])
+        return super().uid(command, uid_set, *items)
 
     def _headers(self, uids):
         mode = self.header_mode
@@ -413,19 +402,13 @@ class FakeImap:
             return "OK", []
         return "OK", out
 
-    def __getattr__(self, name):  # store, expunge, copy, move, append...
-        def record(*args, **kwargs):
-            self.ops.append((name.upper(), args, kwargs))
-            return "OK", []
-        return record
-
     def fetch_items(self, kind):
         found = []
         for op in self.ops:
             if op[0] == "UID" and op[1] == "FETCH":
                 is_header = HEADER_MARK.decode() in op[3]
                 if (kind == "header") == is_header:
-                    found.extend(str(op[2]).split(","))
+                    found.extend(u for u in str(op[2]).split(",") if u not in found or kind == "header")
         return found
 
 
@@ -488,6 +471,7 @@ def test_imap_originales_intactos_y_reejecucion(brain, provider):
         assert kinds <= {"SELECT", "UID", "LOGOUT"}     # CA-10: sin STORE/EXPUNGE/MOVE/COPY
         assert all(op[2] is True for op in fake.ops if op[0] == "SELECT")
         assert all("PEEK" in op[3] for op in fake.ops if op[0] == "UID" and op[1] == "FETCH")
+        assert not [op for op in fake.ops if op[0] == "UID" and "BODY.PEEK[]" in op[3]]  # nunca el mensaje completo
     assert first["inserted"] == 2 and second["inserted"] == 0
     assert (second["duplicates"], second["skipped_excluded"]) == (2, 1)
     assert fake2.fetch_items("full") == []

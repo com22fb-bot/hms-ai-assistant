@@ -3,6 +3,12 @@
 from __future__ import annotations
 
 from app.services import exclusion_gate as gate
+from app.services.attachment_meta import (
+    GRAPH_ATTACHMENT_SELECT,
+    graph_attachment_metas,
+    has_attachments as unified_has_attachments,
+    persist_attachment_metadata,
+)
 from app.services.import_categories import skip_message
 import re
 from datetime import datetime, timedelta, timezone
@@ -354,6 +360,19 @@ def _body_parts(payload: dict[str, Any]) -> tuple[str, str]:
     return text, ""
 
 
+def _graph_attachment_list(account: dict[str, Any], message_id: str) -> list[Any]:
+    """Lista de adjuntos solo con metadatos ($select sin contentBytes); nunca su contenido."""
+    try:
+        response = _graph_get_with_refresh(
+            account,
+            f"{MICROSOFT_GRAPH_BASE}/me/messages/{message_id}/attachments",
+            params={"$select": GRAPH_ATTACHMENT_SELECT},
+        )
+    except Exception:
+        return []
+    return graph_attachment_metas(response)
+
+
 def _graph_gate_decision(
     account: dict[str, Any],
     message_id: str,
@@ -503,6 +522,12 @@ def sync_microsoft_page(
             ).strip()
             if not body_text:
                 body_text = snippet
+            attachment_metas = _graph_attachment_list(account, message_id) if payload.get("hasAttachments") else []
+            has_attachments = (
+                unified_has_attachments(attachment_metas)
+                if attachment_metas
+                else bool(payload.get("hasAttachments"))
+            )
             labels = ["MICROSOFT", folder.upper()]
             direction = "outbound" if folder == "sent" else "inbound"
             conversation = str(payload.get("conversationId") or external_message_id)
@@ -531,7 +556,7 @@ def sync_microsoft_page(
                         "body_text": body_text,
                         "body_html": body_html,
                         "received_at": received_at_iso,
-                        "has_attachments": bool(payload.get("hasAttachments")),
+                        "has_attachments": has_attachments,
                         "labels": labels,
                         "is_unread": not bool(payload.get("isRead")),
                         "snippet": snippet,
@@ -560,6 +585,7 @@ def sync_microsoft_page(
                 )
             inserted += 1
             inserted_message_ids.append(str(created_row["id"]))
+            persist_attachment_metadata(client_db, str(created_row["id"]), attachment_metas)
         except Exception as error:
             errors += 1
             error_details.append(

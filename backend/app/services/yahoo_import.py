@@ -29,7 +29,14 @@ from app.services.gmail_sync import (
 )
 from app.services.oauth_storage import OAuthStorage
 from app.utils.mail_clean import import_body
-from app.services.imap_provider import PEEK_FULL_SPEC
+from app.services.attachment_meta import has_attachments as _has_attachments
+from app.services.attachment_meta import persist_attachment_metadata
+from app.services.imap_structure import (
+    ImapMessage,
+    ImapStructureError,
+    build_message,
+    fetch_structures,
+)
 from app.services.yahoo_imap import (
     YahooImapError,
     _decode_header_value,
@@ -37,7 +44,6 @@ from app.services.yahoo_imap import (
     classify_yahoo_folder,
     decode_yahoo_ref,
     encode_yahoo_ref,
-    extract_rfc822_bodies,
     imap_search_date,
     normalize_yahoo_address,
     normalize_yahoo_app_password,
@@ -380,67 +386,39 @@ def _fetch_uid_message(
     client: Any,
     uid: str,
     mailbox_provider: str = "yahoo",
-) -> tuple[email.message.Message, str]:
-    status, fetched = client.uid("FETCH", uid, PEEK_FULL_SPEC)
+) -> ImapMessage:
+    """Un mensaje sin bytes de adjuntos: BODYSTRUCTURE, cabeceras y solo sus partes de texto."""
     label = _provider_label(mailbox_provider)
-    if status != "OK" or not fetched:
+    try:
+        response = fetch_structures(client, [uid]).get(uid)
+        if response is None:
+            raise ImapStructureError("sin respuesta")
+        return build_message(client, uid, response)
+    except ImapStructureError as error:
         raise _provider_read_error(
             mailbox_provider,
             f"{label} no devolvió el mensaje {uid}.",
-        )
-
-    raw_bytes = b""
-    flags_text = ""
-    for part in fetched:
-        if isinstance(part, tuple) and len(part) >= 2:
-            flags_text += _flags_from_fetch(part[0])
-            payload = part[1]
-            if isinstance(payload, bytes) and payload:
-                raw_bytes = payload
-        elif isinstance(part, bytes):
-            flags_text += _flags_from_fetch(part)
-
-    if not raw_bytes:
-        raise _provider_read_error(
-            mailbox_provider,
-            f"{label} devolvió un mensaje vacío ({uid}).",
-        )
-    return email.message_from_bytes(raw_bytes), flags_text
-
-
-_UID_RE = re.compile(rb"UID (\d+)")
+        ) from error
 
 
 def _fetch_uid_batch(
     client: Any,
     uids: list[str],
-) -> dict[str, tuple[email.message.Message, str]]:
-    """Un solo UID FETCH para varios UIDs (BODY.PEEK: no marca leído, sin STORE).
+) -> dict[str, ImapMessage]:
+    """Un UID FETCH de BODYSTRUCTURE + cabeceras para varios UIDs y luego, por
+    mensaje, solo las partes text/plain y text/html (BODY.PEEK: no marca leído,
+    sin STORE). Nunca pide BODY.PEEK[] ni las partes de adjuntos.
 
-    Devuelve uid -> (mensaje, flags). Los UIDs ausentes se recuperan uno a uno
-    por quien llama.
+    Los UIDs ausentes o dudosos se recuperan uno a uno por quien llama.
     """
-    out: dict[str, tuple[email.message.Message, str]] = {}
+    out: dict[str, ImapMessage] = {}
     if not uids:
         return out
-    status, fetched = client.uid("FETCH", ",".join(uids), PEEK_FULL_SPEC)
-    if status != "OK" or not fetched:
-        return out
-    last_uid: str | None = None
-    for part in fetched:
-        if isinstance(part, tuple) and len(part) >= 2:
-            meta = part[0] if isinstance(part[0], bytes) else str(part[0]).encode()
-            match = _UID_RE.search(meta)
-            payload = part[1]
-            if match and isinstance(payload, bytes) and payload:
-                last_uid = match.group(1).decode()
-                out[last_uid] = (email.message_from_bytes(payload), _flags_from_fetch(meta))
-            else:
-                last_uid = None
-        elif isinstance(part, bytes) and last_uid and last_uid in out:
-            # Algunos servidores mandan FLAGS después del literal.
-            parsed, flags = out[last_uid]
-            out[last_uid] = (parsed, flags + _flags_from_fetch(part))
+    for uid, response in fetch_structures(client, uids).items():
+        try:
+            out[uid] = build_message(client, uid, response)
+        except ImapStructureError:
+            continue
     return out
 
 
@@ -579,8 +557,9 @@ def sync_yahoo_page(
     )
     selected_folder: str | None = None
     timing = {"imap_s": 0.0, "db_s": 0.0}
-    prefetched: dict[tuple[str, str], tuple[email.message.Message, str]] = {}
+    prefetched: dict[tuple[str, str], ImapMessage] = {}
     pending_rows: list[tuple[str, dict[str, Any]]] = []
+    pending_attachments: dict[str, list[Any]] = {}
     thread_cache: dict[str, dict[str, Any]] = {}
     use_gate = gate.gate_active(exclude)
     gate_errors = 0
@@ -649,22 +628,21 @@ def sync_yahoo_page(
                             logger.warning("batch fetch failed; per-message fallback", exc_info=True)
                         timing["imap_s"] += time.monotonic() - t0
                 cached = prefetched.pop((folder, uid), None)
-                if cached is not None:
-                    parsed, flags_text = cached
-                else:
+                if cached is None:
                     t0 = time.monotonic()
                     if selected_folder != folder:
                         _select_folder(imap_client, folder, mailbox_provider)
                         selected_folder = folder
-                    parsed, flags_text = _fetch_uid_message(
+                    cached = _fetch_uid_message(
                         imap_client,
                         uid,
                         mailbox_provider,
                     )
                     timing["imap_s"] += time.monotonic() - t0
-                body_text, body_html, has_attachments = extract_rfc822_bodies(
-                    parsed
-                )
+                parsed, flags_text = cached.headers, cached.flags
+                body_text, body_html = cached.body_text, cached.body_html
+                attachment_metas = cached.attachments
+                has_attachments = _has_attachments(attachment_metas)
                 subject = _decode_header_value(parsed.get("Subject")) or "(Sin asunto)"
                 to_raw = _decode_header_value(parsed.get("To"))
                 cc_raw = _decode_header_value(parsed.get("Cc"))
@@ -713,6 +691,7 @@ def sync_yahoo_page(
                     provider=mailbox_provider,
                 )
                 thread_cache[thread_key] = thread
+                pending_attachments[external_message_id] = attachment_metas
                 pending_rows.append((external_message_id, {
                             "thread_id": str(thread["id"]),
                             "account_id": account_id,
@@ -784,6 +763,12 @@ def sync_yahoo_page(
                 raise RuntimeError("Supabase no confirmó el lote de mensajes Yahoo.")
             inserted += len(created)
             inserted_message_ids.extend(str(item["id"]) for item in created)
+            for (external_message_id, _row), item in zip(pending_rows, created):
+                # Solo metadatos de adjuntos (nombre, tipo, tamaño); nunca bytes.
+                created_external = str(item.get("external_message_id") or external_message_id)
+                persist_attachment_metadata(
+                    client_db, str(item["id"]), pending_attachments.get(created_external) or []
+                )
         except Exception:
             for external_message_id, row in pending_rows:
                 try:
@@ -796,6 +781,9 @@ def sync_yahoo_page(
                         raise RuntimeError("Supabase no confirmó la creación del mensaje Yahoo.")
                     inserted += 1
                     inserted_message_ids.append(str(created_row["id"]))
+                    persist_attachment_metadata(
+                        client_db, str(created_row["id"]), pending_attachments.get(external_message_id) or []
+                    )
                 except Exception as error:
                     error_text = str(error).lower()
                     if "duplicate key" in error_text or "unique constraint" in error_text or "23505" in error_text:

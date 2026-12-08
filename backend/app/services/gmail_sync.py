@@ -29,6 +29,11 @@ from googleapiclient.errors import HttpError
 
 from app.security.identity import require_google_account
 from app.services import exclusion_gate as gate
+from app.services.attachment_meta import (
+    gmail_attachment_metas,
+    has_attachments as unified_has_attachments,
+    persist_attachment_metadata,
+)
 from app.services.import_categories import skip_message
 from app.services.import_exclusion_policy import ExclusionPolicyError, resolve_exclusions
 from app.services.oauth_storage import OAuthStorage
@@ -607,9 +612,12 @@ def sync_gmail_messages(
                     received_at
                 )
 
-                body_text, body_html, has_attachments = (
+                body_text, body_html, _legacy_has_attachments = (
                     _extract_bodies(payload)
                 )
+                # Solo metadatos (nunca attachments.get): regla única de adjunto.
+                attachment_metas = gmail_attachment_metas(payload)
+                has_attachments = unified_has_attachments(attachment_metas)
 
                 snippet = str(
                     raw_message.get("snippet") or ""
@@ -707,6 +715,9 @@ def sync_gmail_messages(
                     )
 
                 inserted += 1
+                persist_attachment_metadata(
+                    client, str(created_message["id"]), attachment_metas
+                )
 
             except Exception as error:
                 # Una colisión por sincronizaciones concurrentes
