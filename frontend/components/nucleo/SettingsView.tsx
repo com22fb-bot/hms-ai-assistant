@@ -88,6 +88,9 @@ export function SettingsView(props: {
   onDeleteRule: (id: string) => void;
   onPreviewVoice: () => void;
   onPreviewSound: () => void;
+  /** Robot guía oculto en este dispositivo (localStorage, no se envía al servidor). */
+  nextoHiddenLocally?: boolean;
+  onNextoHiddenLocally?: (hidden: boolean) => void;
 }) {
   const { t, prefs, onChange } = props;
   const patch = (partial: Partial<NucleoPrefs>) => onChange({ ...prefs, ...partial });
@@ -124,7 +127,7 @@ export function SettingsView(props: {
       </div>
 
       {props.tab === "appearance" ? (
-        <Appearance t={t} prefs={prefs} patch={patch} onPreviewVoice={props.onPreviewVoice} onReset={() => onChange({ ...prefs, theme: "nucleo", fontScale: 1, highContrast: false, reducedMotion: false, speechRate: 1, guide: true, readAloud: true, screenReader: true, visualAlerts: true, badges: true, flash: true, vibrate: true, captions: true, transcript: true, soundEnabled: true, volume: 0.8 })} />
+        <Appearance t={t} prefs={prefs} patch={patch} onPreviewVoice={props.onPreviewVoice} nextoHiddenLocally={props.nextoHiddenLocally} onNextoHiddenLocally={props.onNextoHiddenLocally} onReset={() => onChange({ ...prefs, theme: "nucleo", fontScale: 1, highContrast: false, reducedMotion: false, speechRate: 1, guide: true, readAloud: true, screenReader: true, visualAlerts: true, badges: true, flash: true, vibrate: true, captions: true, transcript: true, soundEnabled: true, volume: 0.8 })} />
       ) : null}
 
       {props.tab === "account" ? (
@@ -310,7 +313,11 @@ function Appearance({
   patch,
   onPreviewVoice,
   onReset,
+  nextoHiddenLocally = false,
+  onNextoHiddenLocally,
 }: {
+  nextoHiddenLocally?: boolean;
+  onNextoHiddenLocally?: (hidden: boolean) => void;
   t: T;
   prefs: NucleoPrefs;
   patch: (partial: Partial<NucleoPrefs>) => void;
@@ -414,8 +421,26 @@ function Appearance({
               <div className="t">{t("guideTitle")}</div>
               <div className="d">{t("guideHelp")}</div>
             </div>
-            <Switch on={prefs.guide} label={t("guideTitle")} t={t} onToggle={() => patch({ guide: !prefs.guide })} />
+            <Switch
+              on={prefs.guide && !nextoHiddenLocally}
+              label={t("guideTitle")}
+              t={t}
+              onToggle={() => {
+                const visible = prefs.guide && !nextoHiddenLocally;
+                if (visible) {
+                  // Ocultar: solo en este dispositivo, sin escribir en el servidor.
+                  if (onNextoHiddenLocally) onNextoHiddenLocally(true);
+                  else patch({ guide: false });
+                } else {
+                  onNextoHiddenLocally?.(false);
+                  if (!prefs.guide) patch({ guide: true });
+                }
+              }}
+            />
           </div>
+          {nextoHiddenLocally && prefs.guide ? (
+            <p className="set-sync-note" role="status" style={{ padding: "0 20px 14px", marginTop: 0 }}>{t("guideHiddenLocal")}</p>
+          ) : null}
         </section>
       </div>
       <button type="button" className="btn sm" onClick={onReset}><RotateCcw className="i" />{t("reset")}</button>

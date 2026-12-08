@@ -829,3 +829,18 @@
 }
 .nx[data-contrast="high"][data-theme="nucleo-claro"] .btn.primary{background:var(--btn-bg)}
 
+
+/* "×" para ocultar el robot guía Nexto (se reactiva en Configuración › Apariencia) */
+.nx .bot-dock .bot-hide{position:absolute;top:-6px;right:-6px;z-index:2;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;padding:0;cursor:pointer;pointer-events:auto;
+  border:1px solid var(--border-2);background:var(--surface-2);color:var(--text-2);opacity:.75}
+.nx .bot-dock .bot-hide:hover,.nx .bot-dock .bot-hide:focus-visible{opacity:1;color:var(--text)}
+
+/* Miniatura para volver a mostrar a Nexto cuando se ocultó con la × (todas las pantallas) */
+.nx .nexto-restore{position:fixed;right:14px;bottom:14px;z-index:19;width:40px;height:44px;padding:3px;border-radius:14px;cursor:pointer;
+  display:grid;place-items:center;overflow:hidden;border:1px solid var(--border-2);background:color-mix(in srgb,var(--surface-2) 88%,transparent);
+  box-shadow:0 6px 18px -10px rgba(0,0,0,.6);opacity:.82;backdrop-filter:blur(8px)}
+.nx .nexto-restore:hover,.nx .nexto-restore:focus-visible{opacity:1}
+.nx .nexto-restore svg{width:100%;height:100%}
+@media (max-width: 960px){
+  .nx .nexto-restore{right:10px;bottom:calc(92px + env(safe-area-inset-bottom, 0px));width:36px;height:40px}
+}

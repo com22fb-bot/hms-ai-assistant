@@ -78,6 +78,7 @@ import { supabase } from "@/lib/supabase";
 import { CommandCenter, areaLabel } from "@/components/nucleo/CommandCenter";
 import { Nexto } from "@/components/nucleo/Nexto";
 import { NextoDock } from "@/components/nucleo/NextoDock";
+import { nextoVisible, readNextoHidden, writeNextoHidden } from "@/lib/nucleo/nextoVisibility";
 import { TopTen } from "@/components/nucleo/TopTen";
 import { localizeItems } from "@/lib/nucleo/explain";
 import { groupLifeItems } from "@/lib/nucleo/grouping";
@@ -171,6 +172,30 @@ export function NucleoApp(props: NucleoAppProps) {
   });
   const [view, setView] = useState<ViewId>(props.previewScreen === "settings" ? "settings" : "today");
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
+  // Robot guía oculto solo en este dispositivo (localStorage por usuario; no va al servidor).
+  const [nextoHiddenLocally, setNextoHiddenLocally] = useState(false);
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      let storage: Storage | null = null;
+      try {
+        storage = window.localStorage;
+      } catch {
+        storage = null;
+      }
+      setNextoHiddenLocally(readNextoHidden(storage, props.userId));
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [props.userId]);
+  const setNextoHidden = (hidden: boolean) => {
+    setNextoHiddenLocally(hidden);
+    let storage: Storage | null = null;
+    try {
+      storage = window.localStorage;
+    } catch {
+      storage = null;
+    }
+    writeNextoHidden(storage, props.userId, hidden);
+  };
   const [rawItems, setItems] = useState<LifeItem[]>(props.fixtureItems ?? []);
   // Plain-language headlines in the UI language (rule-based, see explain.ts).
   const items = useMemo(() => groupLifeItems(localizeItems(rawItems, language)), [rawItems, language]);
@@ -1091,6 +1116,8 @@ export function NucleoApp(props: NucleoAppProps) {
               onRefresh={props.onRefreshMail}
               refreshBusy={props.mailSync?.phase === "running"}
               refreshNote={syncNote(t, props.mailSync)}
+              nextoHiddenLocally={nextoHiddenLocally}
+              onNextoHiddenLocally={setNextoHidden}
               onInbox={() => props.onOpenInbox(null)}
               onImport={props.onOpenImport}
               showPlan={props.showPlan}
@@ -1186,8 +1213,10 @@ export function NucleoApp(props: NucleoAppProps) {
         <Tab icon={<Bell />} helpKey="nav-alerts" label={t("navAlerts")} on={view === "alerts"} onClick={() => show("alerts")} />
         <Tab icon={<Menu />} helpKey="nav-settings" label={t("menu")} on={drawer} onClick={() => setDrawer(true)} />
       </nav>
-      {prefs.guide ? (
+      {nextoVisible(prefs.guide, nextoHiddenLocally) ? (
         <NextoDock
+          onHide={() => setNextoHidden(true)}
+          hideLabel={t("guideHide")}
           label={t("guideTitle")}
           hint={t("guideDragHint")}
           onActivate={() => {
@@ -1210,6 +1239,18 @@ export function NucleoApp(props: NucleoAppProps) {
             </div>
           ) : null}
         />
+      ) : null}
+      {prefs.guide && nextoHiddenLocally ? (
+        <button
+          type="button"
+          className="nexto-restore"
+          data-testid="nexto-restore"
+          aria-label={t("guideShow")}
+          title={t("guideShow")}
+          onClick={() => setNextoHidden(false)}
+        >
+          <span aria-hidden="true" style={{ display: "contents" }}><Nexto pose="idle" label="Nexto" /></span>
+        </button>
       ) : null}
       {props.mailSync && props.mailSync.phase !== "idle" ? (
         <MailSyncToast t={t} state={props.mailSync} onClose={props.onMailSyncDismiss} onReconnect={props.onConnect} />

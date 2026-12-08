@@ -36,6 +36,9 @@ type Props = {
   onApproach?: () => void;
   /** Watch pointer proximity (only while the guide is muted, to save work). */
   watchApproach?: boolean;
+  /** Si se pasa, muestra una "×" para ocultar el robot en este dispositivo. */
+  onHide?: () => void;
+  hideLabel?: string;
 };
 
 const HELP_SELECTOR = "[data-help-key],[data-help]";
@@ -61,7 +64,7 @@ export function helpTargetAt(x: number, y: number, dock: HTMLElement | null): HT
  * arrow keys while focused. The position is remembered in localStorage and
  * kept inside the viewport. Only the robot and its bubble take pointer events.
  */
-export function NextoDock({ label, hint, bubble, robot, onActivate, onExplain, onApproach, watchApproach }: Props) {
+export function NextoDock({ label, hint, bubble, robot, onActivate, onExplain, onApproach, watchApproach, onHide, hideLabel }: Props) {
   const dockRef = useRef<HTMLDivElement>(null);
   const botRef = useRef<HTMLButtonElement>(null);
   const [placement, setPlacement] = useState<{ pos: DockPos; side: { h: "left" | "right"; v: "up" | "down" } } | null>(null);
@@ -264,6 +267,21 @@ export function NextoDock({ label, hint, bubble, robot, onActivate, onExplain, o
       >
         {robot}
       </button>
+      {onHide ? (
+        <button
+          type="button"
+          className="bot-hide"
+          aria-label={hideLabel}
+          title={hideLabel}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            onHide();
+          }}
+        >
+          <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden focusable="false"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" /></svg>
+        </button>
+      ) : null}
       <span id="nexto-drag-hint" className="sr-only">{hint}</span>
     </div>
   );
