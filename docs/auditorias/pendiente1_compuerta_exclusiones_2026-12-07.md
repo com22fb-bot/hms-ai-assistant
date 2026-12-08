@@ -32,8 +32,8 @@
 | `722c911` | Pruebas de los 7 hallazgos de Bugbot. Las 8 fallan en `d6aa423`. |
 | `6a8c3eb` | Corrección de los 7 hallazgos de Bugbot. |
 | `13da0ea` | Informe actualizado (primera ronda). |
-| (2.ª ronda, pruebas) | 2 pruebas de la segunda ronda de Bugbot; fallan en `13da0ea`. |
-| (2.ª ronda, corrección) | Nombres únicos sin choques y textos no leídos como adjunto. |
+| `a92c4ea` | 2 pruebas de la segunda ronda de Bugbot; fallan en `13da0ea`. |
+| `b20d9e6` | Nombres únicos sin choques y textos no leídos como adjunto. |
 | (este commit) | Informe actualizado (segunda ronda). |
 
 ## 3. Módulos nuevos y archivos cambiados
