@@ -1044,13 +1044,17 @@ def _with_pending_parents(
     Se agrega el padre pendiente al lote; el orden cronológico ascendente (L10)
     lo procesa antes que la respuesta. Solo lectura; misma cuenta y pendientes;
     si la consulta falla, el lote queda como estaba (comportamiento previo)."""
-    from app.services.case_engine import _rows, message_reply_ids, reply_id_variants
+    from app.services.case_engine import _rows, reply_id_variants
 
     present = {str(m.get("id")) for m in messages}
-    wanted: list[str] = []
-    for message in messages:
-        if _message_direction(message) == "outbound":
-            wanted.extend(message_reply_ids(message))
+    # Solo el padre DIRECTO (In-Reply-To): una cadena References larga podría
+    # desplazar al padre fuera del límite (revisión Bugbot #229).
+    wanted: list[str] = [
+        str(message.get("in_reply_to"))
+        for message in messages
+        if _message_direction(message) == "outbound"
+        and str(message.get("in_reply_to") or "").strip()
+    ]
     if not wanted:
         return messages
     try:
@@ -1063,7 +1067,7 @@ def _with_pending_parents(
         )
         if received_after:
             query = query.gte("received_at", received_after)
-        parents = _rows(query.limit(100).execute())
+        parents = _rows(query.limit(3 * len(wanted) + 10).execute())
     except Exception:
         return messages
     extra = [
@@ -1211,7 +1215,11 @@ def classify_pending_messages(
                 reply_ids=message_reply_ids(message),
                 sender_email=_sender_parts(message.get("sender"))[1],
                 evidence_text=f"{message.get('subject') or ''}\n{message.get('body_text') or message.get('snippet') or ''}",
-                own_reply=_message_direction(message) == "outbound",
+                own_reply_parent=(
+                    message.get("in_reply_to")
+                    if _message_direction(message) == "outbound"
+                    else None
+                ),
             )
             category, score, reason, actionable = classify_message(
                 message,

@@ -520,7 +520,7 @@ def _find_case_for_message(
     evidence_text: str | None = None,
     recipient_emails: list[str] | None = None,
     legacy_event_key: str | None = None,
-    own_reply: bool = False,
+    own_reply_parent: str | None = None,
 ) -> dict[str, Any] | None:
     """Busca el caso abierto del mismo evento.
 
@@ -557,8 +557,19 @@ def _find_case_for_message(
             account_id=account_id,
             reply_ids=reply_ids,
             workspace_id=workspace_id,
-            cross_account=own_reply,
         )
+        # P3 · C05/H19: un ENVIADO del usuario puede responder a un mensaje de otro
+        # buzón del mismo workspace. Solo se confía en su In-Reply-To (padre
+        # directo), nunca en la cadena References copiada del mensaje entrante,
+        # que un tercero puede haber falsificado (revisión Bugbot #229).
+        if not found and own_reply_parent and str(own_reply_parent).strip():
+            found = _find_case_by_reply_ids(
+                client=client,
+                account_id=account_id,
+                reply_ids=[str(own_reply_parent)],
+                workspace_id=workspace_id,
+                cross_account=True,
+            )
         if found:
             return _tag(found, "reply_headers")
 
@@ -676,8 +687,8 @@ def _find_case_by_reply_ids(
     if not wanted:
         return None
     variants = reply_id_variants(wanted)
-    # P3 · C05/H19: una respuesta ENVIADA por el usuario (cross_account=True) puede
-    # citar un mensaje de OTRO buzón conectado del mismo workspace. Solo enviados:
+    # P3 · C05/H19: con cross_account=True (solo el In-Reply-To de un ENVIADO del
+    # usuario) el padre puede estar en OTRO buzón del mismo workspace. Solo enviados:
     # las cabeceras de un tercero siguen limitadas al mismo buzón (L2), porque un
     # remitente externo puede falsificar In-Reply-To. Las cuentas se leen del
     # workspace y se recomprueban por fila; ante error, solo la cuenta actual.
@@ -1041,7 +1052,7 @@ def process_message(
         evidence_text=text,
         recipient_emails=_event_recipient_list(message),
         legacy_event_key=legacy_event_key,
-        own_reply=direction == "outbound",
+        own_reply_parent=message.get("in_reply_to") if direction == "outbound" else None,
     )
     link_mechanism = (existing_case or {}).get(LINK_MECHANISM_KEY)
 

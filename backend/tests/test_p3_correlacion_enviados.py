@@ -253,3 +253,29 @@ def test_c02_nombre_conocido_no_pide_list():
     db = FakeSupabase({})
     _run(fake, "INBOX", db)
     assert ("LIST",) not in fake.ops
+
+
+# ------------------------------------------------------------------ Revisión Bugbot #229
+def test_c05_references_falsificado_no_cruza_buzones(monkeypatch, ordered):
+    """Un tercero mete en References el id de un mensaje de otro buzón; el usuario
+    responde (enviado con In-Reply-To al mensaje del tercero, sin caso). El enviado
+    NO debe unirse al caso del otro buzón por ese id copiado."""
+    rep = {"id": "g-rep2", "account_id": "acc-g", "thread_id": "TG2", "provider": "google",
+           "sender": "Persona <persona@gmail.test>", "recipients": [{"name": "", "email": "x@tercero.test"}],
+           "subject": "Re: Hola", "body_text": "Gracias.", "received_at": "2026-11-21T10:00:00+00:00",
+           "labels": ["SENT"], "direction": "outbound", "internet_message_id": "<rep-10@gmail.test>",
+           "in_reply_to": "<tercero-1@tercero.test>",
+           "references_header": ["<cita-1@clinica.test>", "<tercero-1@tercero.test>"]}
+    db = _world(monkeypatch, [{**CITA, "case_processed": True}, rep], accounts=(ACC_Y, ACC_G),
+                cases=[_case_y()], links=[{"case_id": "case-1", "message_id": "y-req"}])
+    scc.classify_pending_messages(account_id="acc-g", workspace_id="W", limit=10)
+    assert not [l for l in db.tables["case_messages"] if l["message_id"] == "g-rep2"]
+
+
+def test_c04_cadena_references_larga_no_desplaza_al_padre(monkeypatch, ordered):
+    chain = [f"<viejo-{i}@empresa.test>" for i in range(300)]
+    rep = {**REP, "references_header": chain + ["<req-1@empresa.test>"]}
+    db = _world(monkeypatch, [rep, REQ])
+    result = scc.classify_pending_messages(account_id="acc-g", workspace_id="W", limit=1)
+    assert result["processed"] == 2
+    assert {l["message_id"] for l in db.tables["case_messages"]} == {"m-req", "m-rep"}
