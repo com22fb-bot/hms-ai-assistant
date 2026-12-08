@@ -275,18 +275,21 @@ def icloud_status() -> GoogleConnectionStatus:
 
 @router.post("/disconnect", response_model=GoogleConnectionStatus)
 def icloud_disconnect() -> GoogleConnectionStatus:
-    context = require_request_context()
-    account = context.google_account
-    if not account or str(account.get("provider") or "") != "icloud":
-        return GoogleConnectionStatus(
-            connected=False,
-            provider="icloud",
-            message="No había buzón iCloud que desconectar.",
-        )
-    oauth_storage.disconnect_account(str(account["id"]), delete_credentials=True)
-    logger.info("Buzón iCloud desconectado para %s", account.get("email"))
-    return GoogleConnectionStatus(
-        connected=False,
-        provider="icloud",
-        message="Buzón iCloud desconectado. La contraseña de app ya no está guardada.",
+    """Desconexión suelta de buzón: retirada de forma permanente.
+
+    Decisión de Héctor (7-dic-2026, 9:39 p. m.): las conexiones de correo
+    nunca se desconectan desde la app. Responde 410 y no toca
+    ``communication_accounts`` ni ``oauth_credentials``.
+    """
+    raise HTTPException(
+        status_code=410,
+        detail={
+            "status": "mailbox_disconnect_removed",
+            "operation": "icloud_disconnect",
+            "message": (
+                "Donexto ya no desconecta buzones. El buzón mostrado "
+                "corresponde a la sesión iniciada."
+            ),
+        },
     )
+

@@ -587,9 +587,6 @@ function Dashboard({
         connected={Boolean(connection?.connected)}
         mailboxEmail={connection?.email ?? null}
         provider={connection?.provider ?? null}
-        onMailboxChanged={async () => {
-          await Promise.all([loadGoogleStatus(), loadDashboard()]);
-        }}
         syncing={syncing || mailSync.phase === "running"}
         yahooPending={yahooMailPending || yahooIdentityWithoutRead}
         gmailPending={gmailIdentityWithoutRead}

@@ -279,18 +279,21 @@ def gmail_imap_status() -> GoogleConnectionStatus:
 
 @router.post("/disconnect", response_model=GoogleConnectionStatus)
 def gmail_imap_disconnect() -> GoogleConnectionStatus:
-    context = require_request_context()
-    account = context.google_account
-    if not account or str(account.get("provider") or "") != "gmail_imap":
-        return GoogleConnectionStatus(
-            connected=False,
-            provider="gmail_imap",
-            message="No había buzón Gmail que desconectar.",
-        )
-    oauth_storage.disconnect_account(str(account["id"]), delete_credentials=True)
-    logger.info("Buzón Gmail desconectado para %s", account.get("email"))
-    return GoogleConnectionStatus(
-        connected=False,
-        provider="gmail_imap",
-        message="Gmail desconectado. La contraseña de aplicación ya no está guardada.",
+    """Desconexión suelta de buzón: retirada de forma permanente.
+
+    Decisión de Héctor (7-dic-2026, 9:39 p. m.): las conexiones de correo
+    nunca se desconectan desde la app. Responde 410 y no toca
+    ``communication_accounts`` ni ``oauth_credentials``.
+    """
+    raise HTTPException(
+        status_code=410,
+        detail={
+            "status": "mailbox_disconnect_removed",
+            "operation": "gmail_imap_disconnect",
+            "message": (
+                "Donexto ya no desconecta buzones. El buzón mostrado "
+                "corresponde a la sesión iniciada."
+            ),
+        },
     )
+

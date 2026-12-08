@@ -58,7 +58,7 @@ const es: Record<MailboxNoticeKey, string> = {
   yahooSubmit: "Conectar Yahoo",
   yahooSubmitting: "Conectando Yahoo…",
   yahooPrivacy:
-    "Donexto solo lee este buzón. No marca leído, no mueve y no borra. Puedes revocar la contraseña de app en Yahoo cuando quieras y desconectar el buzón aquí.",
+    "Donexto solo lee este buzón. No marca leído, no mueve y no borra. Si algún día quieres quitarle el acceso a Donexto, puedes revocar la contraseña de app en Yahoo.",
   yahooBack: "Cambiar correo",
   gmailTitle: "Conecta Gmail",
   gmailIntro:
@@ -108,7 +108,7 @@ const en: Record<MailboxNoticeKey, string> = {
   yahooSubmit: "Connect Yahoo",
   yahooSubmitting: "Connecting Yahoo…",
   yahooPrivacy:
-    "Donexto only reads this mailbox. It does not mark mail as read, move it, or delete it. You can revoke the app password at Yahoo anytime and disconnect the mailbox here.",
+    "Donexto only reads this mailbox. It does not mark mail as read, move it, or delete it. If you ever want to remove Donexto’s access, you can revoke the app password at Yahoo.",
   yahooBack: "Change email",
   gmailTitle: "Connect Gmail",
   gmailIntro:
@@ -158,7 +158,7 @@ const fr: Record<MailboxNoticeKey, string> = {
   yahooSubmit: "Connecter Yahoo",
   yahooSubmitting: "Connexion à Yahoo…",
   yahooPrivacy:
-    "Donexto lit seulement cette boîte. Il ne marque pas comme lu, ne déplace pas et ne supprime pas. Vous pouvez révoquer le mot de passe chez Yahoo et déconnecter la boîte ici.",
+    "Donexto lit seulement cette boîte. Il ne marque pas comme lu, ne déplace pas et ne supprime pas. Si vous souhaitez un jour retirer l’accès de Donexto, vous pouvez révoquer le mot de passe chez Yahoo.",
   yahooBack: "Changer d’adresse",
   gmailTitle: "Connecter Gmail",
   gmailIntro:
@@ -208,7 +208,7 @@ const it: Record<MailboxNoticeKey, string> = {
   yahooSubmit: "Collega Yahoo",
   yahooSubmitting: "Collegamento a Yahoo…",
   yahooPrivacy:
-    "Donexto legge solo questa casella. Non segna come letto, non sposta e non elimina. Puoi revocare la password su Yahoo e scollegare la casella qui.",
+    "Donexto legge solo questa casella. Non segna come letto, non sposta e non elimina. Se un giorno vuoi togliere l’accesso a Donexto, puoi revocare la password su Yahoo.",
   yahooBack: "Cambia email",
   gmailTitle: "Collega Gmail",
   gmailIntro:
@@ -258,7 +258,7 @@ const pt: Record<MailboxNoticeKey, string> = {
   yahooSubmit: "Conectar o Yahoo",
   yahooSubmitting: "Conectando o Yahoo…",
   yahooPrivacy:
-    "A Donexto só lê esta caixa. Não marca como lido, não move e não apaga. Você pode revogar a senha no Yahoo e desconectar a caixa aqui.",
+    "A Donexto só lê esta caixa. Não marca como lido, não move e não apaga. Se um dia quiser tirar o acesso da Donexto, você pode revogar a senha no Yahoo.",
   yahooBack: "Trocar e-mail",
   gmailTitle: "Conectar o Gmail",
   gmailIntro:

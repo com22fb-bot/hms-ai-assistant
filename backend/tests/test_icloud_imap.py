@@ -381,10 +381,12 @@ class IcloudImapTests(unittest.TestCase):
             patch("app.api.icloud_mail.require_request_context", return_value=context),
             patch("app.api.icloud_mail.oauth_storage", storage),
         ):
-            status = icloud_disconnect()
-        self.assertFalse(status.connected)
-        self.assertEqual(client.store.creds, [])
-        self.assertEqual(client.store.accounts[0]["status"], "disconnected")
+            # Héctor (7-dic-2026 9:39 p. m.): la desconexión suelta se retiró.
+            with self.assertRaises(HTTPException) as raised:
+                icloud_disconnect()
+        self.assertEqual(raised.exception.status_code, 410)
+        self.assertEqual(len(client.store.creds), 1)
+        self.assertEqual(client.store.accounts[0]["status"], "active")
 
 
 if __name__ == "__main__":

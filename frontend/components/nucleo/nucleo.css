@@ -829,10 +829,3 @@
 }
 .nx[data-contrast="high"][data-theme="nucleo-claro"] .btn.primary{background:var(--btn-bg)}
 
-/* Botón y aviso "Desconectar Google" (Configuración › Correo) */
-.nx .btn.btn-danger{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 40%,transparent);background:color-mix(in srgb,var(--danger) 8%,transparent)}
-.nx .btn.btn-danger-solid{color:#fff;border-color:transparent;background:var(--danger)}
-.nx .btn.btn-danger:disabled,.nx .btn.btn-danger-solid:disabled{opacity:.6;cursor:progress}
-.nx .disconnect-google-card{width:min(460px,100%)}
-.nx .disconnect-google-card h2{display:flex;align-items:center;gap:10px;font-size:calc(22px*var(--fs))}
-.nx .disconnect-google-card h2 svg{color:var(--danger)}

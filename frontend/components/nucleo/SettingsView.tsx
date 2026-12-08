@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import {
   Bell,
   Captions,
@@ -17,7 +17,6 @@ import {
   RotateCcw,
   Shield,
   Type,
-  Unplug,
   Volume2,
   Waves,
 } from "lucide-react";
@@ -77,10 +76,6 @@ export function SettingsView(props: {
   refreshNote?: { text: string; error: boolean } | null;
   onInbox: () => void;
   onImport: () => void;
-  /** Buzón activo = Google por OAuth: muestra "Desconectar Google". */
-  canDisconnectGoogle?: boolean;
-  /** Llama POST /auth/google/disconnect; ok=false si no se desconectó. */
-  onDisconnectGoogle?: () => Promise<{ ok: boolean }>;
   showPlan: boolean;
   planBusy: boolean;
   planNotice: string | null;
@@ -95,22 +90,6 @@ export function SettingsView(props: {
   onPreviewSound: () => void;
 }) {
   const { t, prefs, onChange } = props;
-  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
-  const [disconnectBusy, setDisconnectBusy] = useState(false);
-  const [disconnectNote, setDisconnectNote] = useState<{ text: string; error: boolean } | null>(null);
-
-  const runDisconnect = async (action: () => Promise<{ ok: boolean }>) => {
-    setDisconnectBusy(true);
-    let ok = false;
-    try {
-      ok = (await action()).ok;
-    } catch {
-      ok = false;
-    }
-    setDisconnectBusy(false);
-    setConfirmDisconnect(false);
-    setDisconnectNote({ text: ok ? t("disconnectGoogleOk") : t("disconnectGoogleError"), error: !ok });
-  };
   const patch = (partial: Partial<NucleoPrefs>) => onChange({ ...prefs, ...partial });
 
   return (
@@ -211,33 +190,7 @@ export function SettingsView(props: {
             </button>
             <button type="button" className="btn sm" data-help-key="open-inbox" onClick={props.onInbox}>{t("openInbox")}</button>
             <button type="button" className="btn sm" data-help-key="importMail" onClick={props.onImport}>{t("importMail")}</button>
-            {props.canDisconnectGoogle && props.onDisconnectGoogle ? (
-              <button
-                type="button"
-                className="btn sm btn-danger"
-                data-help-key="disconnect-google"
-                disabled={disconnectBusy}
-                onClick={() => {
-                  setDisconnectNote(null);
-                  setConfirmDisconnect(true);
-                }}
-              >
-                <Unplug className="i sm" aria-hidden />
-                {disconnectBusy ? t("disconnectGoogleBusy") : t("disconnectGoogle")}
-              </button>
-            ) : null}
           </div>
-          {disconnectNote ? (
-            <p className={disconnectNote.error ? "set-sync-note is-error" : "set-sync-note"} role={disconnectNote.error ? "alert" : "status"} style={{ padding: "0 20px 16px", marginTop: 0 }}>{disconnectNote.text}</p>
-          ) : null}
-          {confirmDisconnect && props.onDisconnectGoogle ? (
-            <DisconnectGoogleDialog
-              t={t}
-              busy={disconnectBusy}
-              onCancel={() => setConfirmDisconnect(false)}
-              onConfirm={() => void runDisconnect(props.onDisconnectGoogle!)}
-            />
-          ) : null}
           {props.refreshNote ? (
             <p className={props.refreshNote.error ? "set-sync-note is-error" : "set-sync-note"} role={props.refreshNote.error ? "alert" : "status"} style={{ padding: "0 20px 16px", marginTop: 0 }}>{props.refreshNote.text}</p>
           ) : null}
@@ -538,38 +491,4 @@ function ruleLabel(t: T, kind: AlertRuleKind): string {
   if (kind === "case_type") return t("ruleCase");
   if (kind === "subject") return t("ruleSubject");
   return t("ruleConcept");
-}
-
-function DisconnectGoogleDialog(props: {
-  t: T;
-  busy: boolean;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  const { t } = props;
-  const cancelRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    cancelRef.current?.focus({ preventScroll: true });
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !props.busy) props.onCancel();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [props]);
-  return (
-    <div className="onboard disconnect-google-wrap" role="dialog" aria-modal="true" aria-labelledby="disconnect-google-title" aria-describedby="disconnect-google-body">
-      <section className="card onboard-card disconnect-google-card">
-        <h2 id="disconnect-google-title">
-          <Unplug className="i" aria-hidden /> {t("disconnectGoogleTitle")}
-        </h2>
-        <p id="disconnect-google-body">{t("disconnectGoogleBody")}</p>
-        <div className="onboard-actions" style={{ justifyContent: "flex-end" }}>
-          <button ref={cancelRef} type="button" className="btn sm" disabled={props.busy} onClick={props.onCancel}>{t("disconnectGoogleCancel")}</button>
-          <button type="button" className="btn sm btn-danger-solid" disabled={props.busy} onClick={props.onConfirm}>
-            {props.busy ? t("disconnectGoogleBusy") : t("disconnectGoogleConfirm")}
-          </button>
-        </div>
-      </section>
-    </div>
-  );
 }
