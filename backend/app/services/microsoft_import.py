@@ -10,7 +10,9 @@ from app.services.attachment_meta import (
     persist_attachment_metadata,
 )
 from app.services.import_categories import skip_message
+import logging
 import re
+from urllib.parse import quote
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -38,6 +40,8 @@ from app.services.oauth_storage import OAuthStorage
 from app.services.sender_identity import format_sender
 from app.utils.html_text import html_to_text, strip_css_noise
 
+
+logger = logging.getLogger(__name__)
 
 MICROSOFT_GRAPH_BASE = "https://graph.microsoft.com/v1.0"
 MICROSOFT_PAGE_SIZE = 25
@@ -360,16 +364,21 @@ def _body_parts(payload: dict[str, Any]) -> tuple[str, str]:
     return text, ""
 
 
-def _graph_attachment_list(account: dict[str, Any], message_id: str) -> list[Any]:
-    """Lista de adjuntos solo con metadatos ($select sin contentBytes); nunca su contenido."""
+def _graph_attachment_list(account: dict[str, Any], message_id: str) -> list[Any] | None:
+    """Lista de adjuntos solo con metadatos ($select sin contentBytes); nunca su contenido.
+
+    ``None`` si Graph no respondió: el mensaje se guarda con su ``hasAttachments``
+    y el fallo se cuenta en ``attachment_metadata_errors`` (sin datos personales).
+    """
     try:
         response = _graph_get_with_refresh(
             account,
-            f"{MICROSOFT_GRAPH_BASE}/me/messages/{message_id}/attachments",
+            f"{MICROSOFT_GRAPH_BASE}/me/messages/{quote(message_id, safe='')}/attachments",
             params={"$select": GRAPH_ATTACHMENT_SELECT},
         )
-    except Exception:
-        return []
+    except Exception as error:
+        logger.warning("graph attachment_list_failed error=%s", type(error).__name__)
+        return None
     return graph_attachment_metas(response)
 
 
@@ -456,6 +465,7 @@ def sync_microsoft_page(
     duplicates = len(existing_ids)
     use_gate = gate.gate_active(exclude)
     gate_errors = 0
+    attachment_metadata_errors = 0
 
     for ref in page_refs:
         folder, message_id = decode_microsoft_ref(ref)
@@ -522,10 +532,13 @@ def sync_microsoft_page(
             ).strip()
             if not body_text:
                 body_text = snippet
-            attachment_metas = _graph_attachment_list(account, message_id) if payload.get("hasAttachments") else []
+            listed = _graph_attachment_list(account, message_id) if payload.get("hasAttachments") else []
+            if listed is None:
+                attachment_metadata_errors += 1
+            attachment_metas = listed or []
             has_attachments = (
                 unified_has_attachments(attachment_metas)
-                if attachment_metas
+                if listed is not None and payload.get("hasAttachments")
                 else bool(payload.get("hasAttachments"))
             )
             labels = ["MICROSOFT", folder.upper()]
@@ -608,6 +621,7 @@ def sync_microsoft_page(
         "inserted_message_ids": inserted_message_ids,
         "duplicates": duplicates,
         "skipped_excluded": skipped_excluded,
+        "attachment_metadata_errors": attachment_metadata_errors,
         "errors": errors,
         "error_details": error_details,
         "next_page_token": str(next_offset) if has_more else None,

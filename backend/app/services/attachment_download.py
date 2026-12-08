@@ -17,10 +17,10 @@ guardan en el servidor. Controles, en este orden:
 from __future__ import annotations
 
 import base64
-import re
 import uuid
 from dataclasses import dataclass
 from typing import Any, Callable
+from urllib.parse import quote
 
 from fastapi import HTTPException
 
@@ -183,12 +183,15 @@ def _gmail_fetch(account: dict, message: dict, row: dict, siblings: list[dict]) 
     full = service.users().messages().get(userId="me", id=external, format="full", fields="payload").execute()
     metas: list[AttachmentMeta] = gmail_attachment_metas((full or {}).get("payload"))
     meta = pick_attachment(metas, row, siblings)
-    if meta is None or not meta.part_ref:
+    if meta is None or not (meta.part_ref or meta.data):
         raise _not_found()
     if isinstance(meta.size, int) and meta.size > MAX_DOWNLOAD_BYTES:
         raise _too_large()
-    body = service.users().messages().attachments().get(userId="me", messageId=external, id=meta.part_ref).execute()
-    data = str((body or {}).get("data") or "")
+    if meta.part_ref:
+        body = service.users().messages().attachments().get(userId="me", messageId=external, id=meta.part_ref).execute()
+        data = str((body or {}).get("data") or "")
+    else:
+        data = meta.data  # parte pequeña que Gmail ya entregó en línea (sin attachmentId)
     return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
 
 
@@ -199,14 +202,15 @@ def _graph_fetch(account: dict, message: dict, row: dict, siblings: list[dict]) 
     parts = external.split(":", 2)
     if len(parts) != 3 or parts[0] != "microsoft" or not parts[2]:
         raise _not_found()
-    base = f"{microsoft_import.MICROSOFT_GRAPH_BASE}/me/messages/{parts[2]}/attachments"
+    base = f"{microsoft_import.MICROSOFT_GRAPH_BASE}/me/messages/{quote(parts[2], safe='')}/attachments"
     listing = microsoft_import._graph_get_with_refresh(account, base, params={"$select": GRAPH_ATTACHMENT_SELECT})
     meta = pick_attachment(graph_attachment_metas(listing), row, siblings)
-    if meta is None or not re.fullmatch(r"[A-Za-z0-9_\-=+/]+", meta.part_ref or ""):
+    if meta is None or not meta.part_ref:
         raise _not_found()
     if isinstance(meta.size, int) and meta.size > MAX_DOWNLOAD_BYTES:
         raise _too_large()
-    item = microsoft_import._graph_get_with_refresh(account, f"{base}/{meta.part_ref}")
+    # Ids de Graph pueden traer «/», «+» o «=»: un solo segmento codificado.
+    item = microsoft_import._graph_get_with_refresh(account, f"{base}/{quote(meta.part_ref, safe='')}")
     if str((item or {}).get("@odata.type") or "") != "#microsoft.graph.fileAttachment":
         raise HTTPException(status_code=415, detail={"status": "unsupported", "message": "Este adjunto no es un archivo descargable."})
     return base64.b64decode(str(item.get("contentBytes") or ""))

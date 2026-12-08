@@ -41,30 +41,40 @@ def completed_initial_job(client: Any, account_id: str) -> dict[str, Any] | None
     crea un trabajo guiado incremental por ciclo y, con una ventana fija de los
     últimos trabajos, la inicial terminaba fuera y se perdía la herencia.
     """
-    try:
-        rows = _rows(
+    def query(initial_only: bool) -> list[dict[str, Any]]:
+        builder = (
             client.table("gmail_sync_jobs")
             .select("*")
             .eq("account_id", account_id)
             .eq("mode", "historical")
             .eq("status", "completed")
-            .order("created_at", desc=True)
-            .limit(_INITIAL_WINDOW)
-            .execute()
         )
+        if initial_only:
+            # Filtro JSON: las sincronizaciones históricas no guiadas no desplazan a la inicial.
+            builder = builder.eq("metadata->>guided_mode", "initial")
+        return _rows(builder.order("created_at", desc=True).limit(_INITIAL_WINDOW).execute())
+
+    try:
+        rows = query(True)
+        if not _guided(rows):
+            rows = query(False)  # trabajos guiados antiguos sin guided_mode
     except ExclusionPolicyError:
         raise
     except Exception as error:
         raise ExclusionPolicyError() from error
-    guided = [
+    guided = _guided(rows)
+    guided.sort(key=lambda row: str(row.get("created_at") or ""), reverse=True)
+    return guided[0] if guided else None
+
+
+def _guided(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
         row for row in rows
         if isinstance(row.get("metadata") or {}, dict)
         and bool((row.get("metadata") or {}).get("guided_import"))
         and row.get("mode") == "historical"
         and row.get("status") == "completed"
     ]
-    guided.sort(key=lambda row: str(row.get("created_at") or ""), reverse=True)
-    return guided[0] if guided else None
 
 
 def exclusions_from_job(job: dict[str, Any] | None) -> list[str]:

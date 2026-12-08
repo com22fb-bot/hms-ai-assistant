@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass, field
 from email.header import decode_header, make_header
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import unquote, unquote_to_bytes
 
 from app.services.attachment_meta import DEFAULT_FILENAME, AttachmentMeta, is_attachment
 
@@ -172,12 +172,37 @@ def _decode_param(key: str, value: str) -> tuple[str, str]:
         return key, value
 
 
+_CONTINUATION = re.compile(r"^([^*]+)\*(\d+)(\*?)$")
+
+
 def _params(value: Any) -> dict[str, str]:
+    """Parámetros MIME, con continuaciones RFC 2231 (``filename*0*``, ``filename*1``…) unidas."""
     out: dict[str, str] = {}
+    pieces: dict[str, list[tuple[int, str, bool]]] = {}
     if isinstance(value, list):
         for index in range(0, len(value) - 1, 2):
-            key, val = _decode_param(_text(value[index]), _text(value[index + 1]))
+            raw_key, raw_val = _text(value[index]), _text(value[index + 1])
+            match = _CONTINUATION.match(raw_key)
+            if match:
+                pieces.setdefault(match.group(1).lower(), []).append(
+                    (int(match.group(2)), raw_val, bool(match.group(3))))
+                continue
+            key, val = _decode_param(raw_key, raw_val)
             out.setdefault(key, val)
+    for key, parts in pieces.items():
+        parts.sort()
+        charset = "utf-8"
+        encoded = bytearray()
+        for number, val, starred in parts:
+            if starred and number == 0 and val.count("'") >= 2:
+                charset, _lang, val = val.split("'", 2)
+                charset = charset or "utf-8"
+            encoded += unquote_to_bytes(val) if starred else val.encode("utf-8", errors="replace")
+        try:
+            joined = bytes(encoded).decode(charset, errors="replace")
+        except LookupError:
+            joined = bytes(encoded).decode("utf-8", errors="replace")
+        out[key] = joined  # la forma continuada manda sobre una simple repetida
     return out
 
 
@@ -228,8 +253,10 @@ def plan(structure: Any) -> tuple[Leaf | None, Leaf | None, list[AttachmentMeta]
     parts = leaves(structure)
     single = len(parts) == 1 and not (isinstance(structure, list) and structure and isinstance(structure[0], list))
     for leaf in parts:
+        slot_free = (leaf.mime_type == "text/plain" and plain is None) or (leaf.mime_type == "text/html" and html is None)
         attachment, inline = is_attachment(
-            disposition=leaf.disposition, filename=leaf.filename, mime_type=leaf.mime_type
+            disposition=leaf.disposition, filename=leaf.filename, mime_type=leaf.mime_type,
+            body_slot_free=slot_free,
         )
         if attachment or (inline and leaf.filename):
             size = leaf.size

@@ -22,7 +22,7 @@ from __future__ import annotations
 import logging
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Iterable
 from urllib.parse import quote
 
@@ -58,18 +58,51 @@ class AttachmentMeta:
     size: int | None
     inline: bool = False
     part_ref: str = ""  # sección IMAP, attachmentId de Gmail o id de Graph (no se guarda)
+    data: str = field(default="", repr=False, compare=False)  # Gmail: bytes en línea (base64url), solo en memoria
 
 
-def is_attachment(*, disposition: str, filename: str, mime_type: str) -> tuple[bool, bool]:
-    """(es_adjunto, es_inline) con la regla única."""
+BODY_TYPES = ("text/plain", "text/html")
+
+
+def is_attachment(
+    *, disposition: str, filename: str, mime_type: str, body_slot_free: bool = False
+) -> tuple[bool, bool]:
+    """(es_adjunto, es_inline) con la regla única.
+
+    Un text/plain o text/html con nombre pero sin disposición es cuerpo si aún no
+    hay cuerpo de ese tipo (``body_slot_free``); si ya lo hay, es adjunto.
+    """
     disposition = (disposition or "").strip().lower()
-    if mime_type.lower() == "message/rfc822":
+    mime_type = (mime_type or "").lower()
+    if mime_type == "message/rfc822":
         return True, False
     if disposition.startswith("attachment"):
         return True, False
     if disposition.startswith("inline"):
         return False, True
+    if mime_type in BODY_TYPES and body_slot_free:
+        return False, False
     return bool((filename or "").strip()), False
+
+
+def unique_names(metas: list["AttachmentMeta"]) -> list[str]:
+    """Nombre saneado y único por mensaje (orden del proveedor): «a.pdf», «a (2).pdf».
+
+    Se usa al guardar y al descargar, así el nombre identifica la parte sin
+    depender del orden de inserción ni de columnas que la tabla no tiene.
+    """
+    seen: dict[str, int] = {}
+    out: list[str] = []
+    for meta in metas:
+        base = sanitize_filename(meta.filename)
+        key = base.lower()
+        seen[key] = seen.get(key, 0) + 1
+        if seen[key] == 1:
+            out.append(base)
+            continue
+        stem, dot, ext = base.rpartition(".")
+        out.append(f"{stem} ({seen[key]}).{ext}" if dot and stem else f"{base} ({seen[key]})")
+    return out
 
 
 def has_attachments(metas: Iterable[AttachmentMeta]) -> bool:
@@ -117,16 +150,16 @@ def content_disposition(filename: Any) -> str:
 
 
 def attachment_rows(message_id: str, metas: Iterable[AttachmentMeta]) -> list[dict[str, Any]]:
+    real = [meta for meta in metas if not meta.inline]
     return [
         {
             "message_id": message_id,
-            "filename": sanitize_filename(meta.filename),
+            "filename": name,
             "mime_type": normalize_mime(meta.mime_type),
             "size": int(meta.size) if isinstance(meta.size, int) and meta.size >= 0 else None,
             "storage_path": None,
         }
-        for meta in metas
-        if not meta.inline
+        for meta, name in zip(real, unique_names(real))
     ]
 
 
@@ -154,6 +187,7 @@ def persist_attachment_metadata(client: Any, message_id: str, metas: Iterable[At
 def gmail_attachment_metas(payload: Any) -> list[AttachmentMeta]:
     """Metadatos de adjuntos desde el payload de format=full (sin attachments.get)."""
     metas: list[AttachmentMeta] = []
+    filled: set[str] = set()
 
     def header(part: dict[str, Any], name: str) -> str:
         for item in part.get("headers") or []:
@@ -172,8 +206,11 @@ def gmail_attachment_metas(payload: Any) -> list[AttachmentMeta]:
             return
         filename = str(part.get("filename") or "").strip()
         attachment, inline = is_attachment(
-            disposition=header(part, "content-disposition"), filename=filename, mime_type=mime
+            disposition=header(part, "content-disposition"), filename=filename, mime_type=mime,
+            body_slot_free=mime not in filled,
         )
+        if not attachment and not inline and mime in BODY_TYPES:
+            filled.add(mime)
         if attachment or (inline and filename):
             body = part.get("body") or {}
             size = body.get("size")
@@ -182,7 +219,8 @@ def gmail_attachment_metas(payload: Any) -> list[AttachmentMeta]:
                 mime_type=mime,
                 size=int(size) if isinstance(size, int) else None,
                 inline=inline,
-                part_ref=str(body.get("attachmentId") or part.get("partId") or ""),
+                part_ref=str(body.get("attachmentId") or ""),
+                data="" if body.get("attachmentId") else str(body.get("data") or ""),
             ))
             if attachment:
                 return  # un mensaje adjunto es un solo adjunto: no se recorre por dentro
@@ -214,24 +252,15 @@ def graph_attachment_metas(response: Any) -> list[AttachmentMeta]:
     return metas
 
 
-def pick_attachment(candidates: list[AttachmentMeta], row: dict[str, Any], siblings: list[dict[str, Any]]) -> AttachmentMeta | None:
+def pick_attachment(candidates: list[AttachmentMeta], row: dict[str, Any], _siblings: Any = None) -> AttachmentMeta | None:
     """Localiza la parte del proveedor que corresponde a la fila guardada.
 
-    Coincidencia por nombre saneado y tipo; con varias iguales decide el tamaño
-    y, si sigue habiendo empate, el orden de las filas hermanas.
+    Se recalculan los nombres únicos con el mismo orden del proveedor que se
+    usó al importar; coincide nombre único y tipo. Sin coincidencia exacta: None.
     """
-    name, mime = row.get("filename"), row.get("mime_type")
-    same = [c for c in candidates if not c.inline and sanitize_filename(c.filename) == name
-            and normalize_mime(c.mime_type) == mime]
-    if len(same) == 1:
-        return same[0]
-    sized = [c for c in same if row.get("size") is not None and c.size == row.get("size")]
-    if len(sized) == 1:
-        return sized[0]
-    twins = sorted(
-        (s for s in siblings if s.get("filename") == name and s.get("mime_type") == mime),
-        key=lambda s: (str(s.get("created_at") or ""), str(s.get("id") or "")),
-    )
-    ids = [str(s.get("id")) for s in twins]
-    index = ids.index(str(row.get("id"))) if str(row.get("id")) in ids else -1
-    return same[index] if 0 <= index < len(same) and len(same) == len(twins) else None
+    real = [c for c in candidates if not c.inline]
+    matches = [
+        meta for meta, name in zip(real, unique_names(real))
+        if name == row.get("filename") and normalize_mime(meta.mime_type) == row.get("mime_type")
+    ]
+    return matches[0] if len(matches) == 1 else None
