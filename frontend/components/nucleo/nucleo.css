@@ -829,3 +829,8 @@
 }
 .nx[data-contrast="high"][data-theme="nucleo-claro"] .btn.primary{background:var(--btn-bg)}
 
+
+/* "×" para ocultar el robot guía Nexto (se reactiva en Configuración › Apariencia) */
+.nx .bot-dock .bot-hide{position:absolute;top:-6px;right:-6px;z-index:2;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;padding:0;cursor:pointer;pointer-events:auto;
+  border:1px solid var(--border-2);background:var(--surface-2);color:var(--text-2);opacity:.75}
+.nx .bot-dock .bot-hide:hover,.nx .bot-dock .bot-hide:focus-visible{opacity:1;color:var(--text)}
