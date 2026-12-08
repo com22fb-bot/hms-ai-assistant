@@ -556,6 +556,7 @@ def sync_yahoo_page(
         mailbox_provider=mailbox_provider,
     )
     selected_folder: str | None = None
+    folder_flags: dict[str, str] | None = None
     timing = {"imap_s": 0.0, "db_s": 0.0}
     prefetched: dict[tuple[str, str], ImapMessage] = {}
     pending_rows: list[tuple[str, dict[str, Any]]] = []
@@ -673,7 +674,17 @@ def sync_yahoo_page(
                     if formatted:
                         participant_values.append(formatted)
                 participants = ", ".join(dict.fromkeys(participant_values))
+                # P3 · H05/C02: al guardar también se usan las banderas SPECIAL-USE
+                # (\\Sent) de la carpeta, como al listar. Solo se pide LIST si el
+                # nombre no basta; si LIST falla se conserva el rol por nombre.
                 folder_role = classify_yahoo_folder(folder)
+                if folder_role == "other":
+                    if folder_flags is None:
+                        try:
+                            folder_flags = dict(_list_folders(imap_client))
+                        except Exception:
+                            folder_flags = {}
+                    folder_role = classify_yahoo_folder(folder, folder_flags.get(folder, ""))
                 labels = [mailbox_provider.upper(), folder_role.upper()]
                 is_unread = "\\Seen" not in flags_text
                 direction = "outbound" if folder_role == "sent" else "inbound"

@@ -1023,6 +1023,63 @@ def _chronological_key(message: dict[str, Any]) -> tuple[int, float, str]:
     return (0, moment.timestamp(), str(message.get("id") or ""))
 
 
+_PENDING_SELECT = (
+    "id,thread_id,account_id,external_message_id,sender,"
+    "recipients,cc,bcc,subject,body_text,snippet,"
+    "received_at,labels,is_unread,direction,case_processed,"
+    "in_reply_to,references_header,triage_category"
+)
+
+
+def _with_pending_parents(
+    client: Any,
+    account_id: str,
+    messages: list[dict[str, Any]],
+    *,
+    received_after: str | None = None,
+) -> list[dict[str, Any]]:
+    """P3 · C04: una respuesta ENVIADA cuyo mensaje padre (In-Reply-To/References)
+    sigue pendiente en la misma cuenta pero quedó fuera del lote (la selección
+    es "más recientes primero") se procesaría sin caso y nunca se revisaría.
+    Se agrega el padre pendiente al lote; el orden cronológico ascendente (L10)
+    lo procesa antes que la respuesta. Solo lectura; misma cuenta y pendientes;
+    si la consulta falla, el lote queda como estaba (comportamiento previo)."""
+    from app.services.case_engine import _rows, reply_id_variants
+
+    present = {str(m.get("id")) for m in messages}
+    # Solo el padre DIRECTO (In-Reply-To): una cadena References larga podría
+    # desplazar al padre fuera del límite (revisión Bugbot #229).
+    wanted: list[str] = [
+        str(message.get("in_reply_to"))
+        for message in messages
+        if _message_direction(message) == "outbound"
+        and str(message.get("in_reply_to") or "").strip()
+    ]
+    if not wanted:
+        return messages
+    try:
+        query = (
+            client.table("communication_messages")
+            .select(_PENDING_SELECT)
+            .eq("account_id", account_id)
+            .eq("case_processed", False)
+            .in_("internet_message_id", reply_id_variants(wanted))
+        )
+        if received_after:
+            query = query.gte("received_at", received_after)
+        parents = _rows(query.limit(3 * len(wanted) + 10).execute())
+    except Exception:
+        return messages
+    extra = [
+        row for row in parents
+        if row.get("id")
+        and str(row["id"]) not in present
+        and str(row.get("account_id") or "") == str(account_id)
+        and not row.get("case_processed")
+    ]
+    return messages + extra
+
+
 def classify_pending_messages(
     *,
     account_id: str,
@@ -1106,7 +1163,10 @@ def classify_pending_messages(
         # cronológico ascendente y determinista (fecha, id), igual que el
         # DRY-RUN, para que la respuesta se vea después de su mensaje padre.
         response = query.order("received_at", desc=True).limit(safe_limit).execute()
-        messages = sorted(_rows(response), key=_chronological_key)
+        messages = _with_pending_parents(
+            client, account_id, _rows(response), received_after=received_after
+        )
+        messages = sorted(messages, key=_chronological_key)
 
     from app.services.brain_v1 import brain_v1_enabled
 
@@ -1155,6 +1215,11 @@ def classify_pending_messages(
                 reply_ids=message_reply_ids(message),
                 sender_email=_sender_parts(message.get("sender"))[1],
                 evidence_text=f"{message.get('subject') or ''}\n{message.get('body_text') or message.get('snippet') or ''}",
+                own_reply_parent=(
+                    message.get("in_reply_to")
+                    if _message_direction(message) == "outbound"
+                    else None
+                ),
             )
             category, score, reason, actionable = classify_message(
                 message,
