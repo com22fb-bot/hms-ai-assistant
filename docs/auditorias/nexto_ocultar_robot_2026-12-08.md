@@ -21,3 +21,15 @@ que se sincroniza con el servidor (`PUT /api/hms/preferences`).
 ## Pruebas
 - `frontend/lib/nucleo/nextoVisibility.test.ts`: 5 pruebas (por defecto visible, ocultar/mostrar, por usuario, almacenamiento bloqueado, combinación con la preferencia).
 - Pruebas frontend existentes: 318 pasan. tsc y build OK.
+
+## Ampliación (Héctor, 8-dic-2026 2:07 p. m.): miniatura para volver a encender
+- Cuando Nexto se oculta con la ×, aparece una **miniatura del robot** (botón redondeado de 40×44 px en laptop,
+  36×40 px en móvil) en la **esquina inferior derecha**, en todas las pantallas de la app.
+- En móvil queda por encima de la barra inferior (92 px + área segura) para no taparla.
+- Al tocarla, Nexto vuelve y la miniatura desaparece. Etiqueta accesible y tooltip: "Mostrar a Nexto" (5 idiomas).
+- Usa el mismo estado local por dispositivo/usuario que la × y el interruptor de Configuración › Apariencia. Sin escrituras en BD.
+- Si la preferencia del guía está apagada en Configuración, no aparece ni el robot ni la miniatura.
+
+Pruebas: `lib/nucleo/nextoRestore.test.ts` (5) + `nextoVisibility.test.ts` (5). Suite frontend: 328 pasan. tsc y build OK.
+Capturas (vista de diseño con datos de ejemplo): /workspace/nexto_capturas/A_laptop_nexto_con_x.png,
+B_laptop_oculto_miniatura.png, C_movil_oculto_miniatura.png, D_movil_nexto_de_vuelta.png.
