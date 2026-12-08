@@ -1,7 +1,7 @@
 # Pendiente 1 — Compuerta única de exclusiones y adjuntos sin bytes
 
 **Para:** LSCA Héctor M. Salcido Roacho
-**Fecha:** 7 de diciembre de 2026, 18:41 (hora CDMX); actualizado a las 18:57 (hora CDMX) con los hallazgos de Bugbot
+**Fecha:** 7 de diciembre de 2026, 18:41 (hora CDMX); actualizado a las 19:08 (hora CDMX) con las dos rondas de hallazgos de Bugbot
 **Estado:** LISTO PARA REVISIÓN (no fusionar ni desplegar sin dictamen de GPT-6 y autorización expresa de Héctor)
 
 ## 1. Alcance
@@ -31,7 +31,10 @@
 | `d6aa423` | Este informe (primera versión). |
 | `722c911` | Pruebas de los 7 hallazgos de Bugbot. Las 8 fallan en `d6aa423`. |
 | `6a8c3eb` | Corrección de los 7 hallazgos de Bugbot. |
-| (este commit) | Informe actualizado. |
+| `13da0ea` | Informe actualizado (primera ronda). |
+| (2.ª ronda, pruebas) | 2 pruebas de la segunda ronda de Bugbot; fallan en `13da0ea`. |
+| (2.ª ronda, corrección) | Nombres únicos sin choques y textos no leídos como adjunto. |
+| (este commit) | Informe actualizado (segunda ronda). |
 
 ## 3. Módulos nuevos y archivos cambiados
 
@@ -84,10 +87,11 @@
 - Defecto de la autorrevisión, con `exclude` como texto: falla 1 de 138 en `dd769bd`.
 - Adjuntos, en `c7f405a`: **36 fallan, hay 22 errores** (el módulo de descarga no existe) y **6 pasan** (los excluidos, que ya no pedían nada).
 - Hallazgos de Bugbot, en `d6aa423` con las pruebas de `722c911`: **8 de 8 fallan**.
+- Segunda ronda de Bugbot, en `13da0ea`: **2 fallan** (las nuevas) y 8 pasan.
 
-**Pruebas nuevas:** 234 en 5 de 5 corridas sobre `6a8c3eb`, todas pasan (226 previas más 8 de Bugbot).
+**Pruebas nuevas:** 236 en 5 de 5 corridas, todas pasan (226 previas más 10 de Bugbot).
 
-**Suite completa del backend (sobre `6a8c3eb`):** 1415 pasan, 93 se omiten, 7 xfailed y 154 subtests pasan. Antes del cambio eran 1181.
+**Suite completa del backend:** 1417 pasan, 93 se omiten, 7 xfailed y 154 subtests pasan. Antes del cambio eran 1181.
 
 **Evaluación del cerebro** (`eval_brain.py --flag both --check`): Aceptación OK.
 
@@ -127,9 +131,14 @@
 6. **(Media) Continuaciones RFC 2231 sin unir.** `filename*0*`, `filename*1`… se unen en orden y se decodifican con su charset. Prueba: `test_rfc2231_continuaciones_se_unen`.
 7. **(Media) La inicial podía salir de la ventana de 50 por históricas no guiadas.** Primero se busca con el filtro `metadata->>guided_mode = initial` (todas las iniciales guiadas lo llevan desde el 7 de agosto de 2026) y, si no hay, se usa la ventana. Prueba: `test_inicial_guiada_visible_tras_muchas_historicas_no_guiadas`.
 
+### 6.2 Segunda ronda de Bugbot sobre `13da0ea` (2)
+
+1. **(Media) Un nombre generado podía chocar con el nombre real de otra parte** (`a.pdf`, `a.pdf`, `a (2).pdf`) y la descarga daba 404. Ahora el sufijo salta los nombres ya usados. Prueba: `test_nombres_unicos_no_chocan_con_nombres_reales`.
+2. **(Media) Un texto con nombre cuyos bytes no se leen como cuerpo se perdía** (Gmail con `attachmentId`, IMAP con más de 2 MB). Ahora solo ocupa el hueco del cuerpo si sus bytes se van a leer; si no, queda como adjunto descargable. Prueba: `test_texto_con_nombre_que_no_se_lee_queda_como_adjunto`.
+
 ## 7. CI
 
-Sobre `d6aa423`: `test` pasó, Cursor Security Agent pasó, Cursor Approval Agent pasó (comentó que requiere revisión humana) y Cursor Bugbot dejó 7 hallazgos (sección 6.1). El resultado por verificación sobre el SHA final se registra en la descripción del PR.
+Sobre `d6aa423`: `test` pasó, Cursor Security Agent pasó, Cursor Approval Agent pasó (comentó que requiere revisión humana) y Cursor Bugbot dejó 7 hallazgos (sección 6.1). Sobre `13da0ea`: `test`, Security y Approval pasaron; Bugbot dejó 2 hallazgos nuevos (sección 6.2). El resultado por verificación sobre el SHA final se registra en la descripción del PR.
 
 ## 8. Riesgos de regresión
 
