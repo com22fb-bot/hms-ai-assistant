@@ -36,7 +36,9 @@ import {
 
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import { localeForLanguage } from "@/lib/i18n/languages";
-import { hmsJson, HmsApiError } from "@/lib/hmsApi";
+import { hmsFetch, hmsJson, HmsApiError } from "@/lib/hmsApi";
+import { buildApiUrl } from "@/lib/apiBase";
+import { disconnectGoogleMailbox, isGoogleOAuthMailbox } from "@/lib/nucleo/googleDisconnect";
 import { ALERT_PHRASE, nx, type NxKey } from "@/lib/nucleo/copy";
 import { askLocal, needsActionToday, summaryParts, type AskResult } from "@/lib/nucleo/commandCenter";
 import {
@@ -134,6 +136,8 @@ export type NucleoAppProps = {
   onSignOut: () => void;
   onConnect: () => void;
   onRefreshMail: () => void;
+  /** Tras desconectar Google: vuelve a consultar el estado del buzón. */
+  onMailboxChanged?: () => Promise<void> | void;
   onOpenInbox: (messageId?: string | null) => void;
   onOpenImport: () => void;
   onPlan: () => void;
@@ -171,6 +175,18 @@ export function NucleoApp(props: NucleoAppProps) {
   });
   const [view, setView] = useState<ViewId>(props.previewScreen === "settings" ? "settings" : "today");
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
+
+  const disconnectGoogle = async (): Promise<{ ok: boolean }> => {
+    const result = await disconnectGoogleMailbox(
+      (url, init) => hmsFetch(url, init),
+      buildApiUrl(""),
+    );
+    if (result.ok) {
+      // Refresca el estado del buzón para que la tarjeta muestre "sin buzón".
+      await props.onMailboxChanged?.();
+    }
+    return { ok: result.ok };
+  };
   const [rawItems, setItems] = useState<LifeItem[]>(props.fixtureItems ?? []);
   // Plain-language headlines in the UI language (rule-based, see explain.ts).
   const items = useMemo(() => groupLifeItems(localizeItems(rawItems, language)), [rawItems, language]);
@@ -1093,6 +1109,8 @@ export function NucleoApp(props: NucleoAppProps) {
               refreshNote={syncNote(t, props.mailSync)}
               onInbox={() => props.onOpenInbox(null)}
               onImport={props.onOpenImport}
+              canDisconnectGoogle={isGoogleOAuthMailbox(props.connected, props.provider)}
+              onDisconnectGoogle={disconnectGoogle}
               showPlan={props.showPlan}
               planBusy={props.planBusy}
               planNotice={props.planNotice}
