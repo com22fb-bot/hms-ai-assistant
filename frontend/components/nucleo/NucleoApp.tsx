@@ -1240,6 +1240,18 @@ export function NucleoApp(props: NucleoAppProps) {
           ) : null}
         />
       ) : null}
+      {prefs.guide && nextoHiddenLocally ? (
+        <button
+          type="button"
+          className="nexto-restore"
+          data-testid="nexto-restore"
+          aria-label={t("guideShow")}
+          title={t("guideShow")}
+          onClick={() => setNextoHidden(false)}
+        >
+          <span aria-hidden="true" style={{ display: "contents" }}><Nexto pose="idle" label="Nexto" /></span>
+        </button>
+      ) : null}
       {props.mailSync && props.mailSync.phase !== "idle" ? (
         <MailSyncToast t={t} state={props.mailSync} onClose={props.onMailSyncDismiss} onReconnect={props.onConnect} />
       ) : null}
