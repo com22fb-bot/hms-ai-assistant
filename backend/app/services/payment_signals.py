@@ -18,7 +18,12 @@ _PAYMENT_FAILED_RE = re.compile(
     r"\bno\s+(?:pudimos|se\s+pudo|hemos\s+podido)\s+(?:procesar|cobrar|realizar|completar)\s+(?:tu|el|su)\s+(?:pago|cargo|cobro)\b|"
     r"\bwe\s+(?:couldn'?t|could\s+not|were\s+unable\s+to)\s+(?:process|charge|collect)\b|"
     r"\b(?:actualiza|modifica|cambia)r?\s+(?:tu|su)\s+(?:forma|m[eé]todo|medio)\s+de\s+pago\b[^\n]{0,40}?\b(?:seguir|continuar|evitar|mantener)\b|"
-    r"\bupdate\s+your\s+(?:payment\s+(?:method|details|information)|billing\s+(?:info|information|details))\b",
+    r"\bupdate\s+your\s+(?:payment\s+(?:method|details|information)|billing\s+(?:info|information|details))\b|"
+    # P4 (8-dic-2026, aprobado por Héctor): "pago no autorizado" de un procesador
+    # de pagos (cleverbridge: "Sentimos comunicarle que su pago no ha sido
+    # autorizado"). Solo "pago/payment" en singular, no "retiros no autorizados".
+    r"\bpago\s+no\s+(?:ha\s+sido\s+|fue\s+)?autorizado\b|"
+    r"\bpayment\s+(?:was\s+|has\s+been\s+)?not\s+authori[sz]ed\b",
     re.IGNORECASE,
 )
 # Frases de publicidad que mencionan rechazos sin que haya un cobro fallido.
