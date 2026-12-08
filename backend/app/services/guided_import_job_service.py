@@ -392,7 +392,7 @@ def _run_job(job_id: str) -> None:
                     batch_size=int(job.get("batch_size") or YAHOO_PAGE_SIZE),
                     oauth=False,
                     mailbox_provider=_app_password_provider(account),
-                    exclude=list((job.get("metadata") or {}).get("exclude") or []),
+                    exclude=exclusions_from_job(job),
                 )
             elif is_yahoo_provider(account):
                 metadata = dict(job.get("metadata") or {})
@@ -410,7 +410,7 @@ def _run_job(job_id: str) -> None:
                     offset=offset,
                     batch_size=int(job.get("batch_size") or YAHOO_PAGE_SIZE),
                     oauth=oauth,
-                    exclude=list((job.get("metadata") or {}).get("exclude") or []),
+                    exclude=exclusions_from_job(job),
                 )
             elif is_microsoft_provider(account):
                 metadata = dict(job.get("metadata") or {})
@@ -425,7 +425,7 @@ def _run_job(job_id: str) -> None:
                     refs=refs,
                     offset=offset,
                     batch_size=int(job.get("batch_size") or MICROSOFT_PAGE_SIZE),
-                    exclude=list((job.get("metadata") or {}).get("exclude") or []),
+                    exclude=exclusions_from_job(job),
                 )
             else:
                 credentials = get_google_credentials_for_account(
@@ -438,7 +438,7 @@ def _run_job(job_id: str) -> None:
                     page_token=job.get("next_page_token"),
                     query=job.get("query"),
                     account_id=account_id,
-                    exclude=list((job.get("metadata") or {}).get("exclude") or []),
+                    exclude=exclusions_from_job(job),
                 )
 
             def _page_values(current: dict[str, Any]) -> dict[str, Any]:

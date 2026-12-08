@@ -592,3 +592,88 @@ def test_graph_solo_lectura():
         source = (BACKEND / name).read_text(encoding="utf-8")
         for forbidden in ("httpx.patch", "httpx.delete", "httpx.put", "/move", "/copy", '"PATCH"', '"DELETE"'):
             assert forbidden not in source, (name, forbidden)
+
+
+# ------------------------------------------------- autorrevisión adversarial (P1)
+def _run_job(db, fake, job_extra=None, pages=1):
+    from app.services import gmail_sync_job_service as gjs
+
+    job = {"id": "legacy-2", "account_id": "acc-g", "workspace_id": "w1", "mode": "incremental",
+           "status": "running", "batch_size": 50, "query": None, "next_page_token": None,
+           "process_cases": False, "max_retries": 1, "metadata": {}, **(job_extra or {})}
+    store = {"legacy-2": job}
+    resolve_calls = []
+    real_resolve = gmail_full_sync.resolve_exclusions
+    remaining = {"pages": pages}
+
+    def resolve(client, account_id, explicit):
+        resolve_calls.append(explicit)
+        return real_resolve(client, account_id, explicit)
+
+    real_page = gmail_full_sync.sync_gmail_page
+
+    def page(**kwargs):
+        result = real_page(**kwargs)
+        remaining["pages"] -= 1
+        if remaining["pages"] > 0:
+            result = {**result, "has_more": True, "next_page_token": f"p{remaining['pages']}"}
+        return result
+
+    def update(job_id, values):
+        store[job_id].update(values)
+        return store[job_id]
+
+    with mock.patch.object(gjs, "settings", SimpleNamespace(data_mutations_enabled=True)), \
+            mock.patch.object(gjs, "_job_or_404", lambda job_id: dict(store[job_id])), \
+            mock.patch.object(gjs, "_update_job", update), \
+            mock.patch.object(gjs, "_storage", lambda: SimpleNamespace(client=FakeSupabase({}))), \
+            mock.patch.object(gjs, "record_incident", lambda **_: None), \
+            mock.patch.object(gjs.time, "sleep", lambda *_: None), \
+            mock.patch.object(gjs, "sync_gmail_page", page), \
+            mock.patch("app.api.auth.get_google_credentials_for_account", lambda *a, **k: None), \
+            mock.patch.object(gmail_full_sync, "resolve_exclusions", resolve), \
+            mock.patch.object(gmail_full_sync, "build", lambda *a, **k: fake), \
+            mock.patch.object(gmail_full_sync, "OAuthStorage", lambda: _gmail_storage(db)), \
+            mock.patch.object(gmail_full_sync, "_get_or_create_thread", lambda **_: {"id": "t1"}):
+        gjs._run_sync_job("legacy-2")
+    return store["legacy-2"], resolve_calls
+
+
+def test_trabajo_resuelve_preferencia_en_cada_pagina(brain):
+    """Sin caché en memoria: cada página vuelve a leer la preferencia heredada."""
+    db = FakeSupabase({"gmail_sync_jobs": [_initial_job("acc-g", EXCLUDE)]})
+    fake = FakeGmail()
+    job, calls = _run_job(db, fake, pages=2)
+    assert calls == [None, None]
+    assert job["status"] == "completed"
+    assert "m1" not in fake.full_ids()
+
+
+def test_trabajo_con_preferencia_ilegible_no_descarga(brain):
+    fake = FakeGmail()
+    job, _ = _run_job(_BrokenJobsDB({}), fake)
+    assert fake.ops == []
+    assert job["status"] == "failed"
+    assert "exclusion_policy_unavailable" in str(job["last_error"])
+
+
+def test_guiada_no_convierte_exclude_malformado_en_sin_exclusiones():
+    """_run_job pasaba list(metadata.exclude): un texto «social» se volvía letras y
+    clean_exclude lo dejaba vacío (falla abierta). Ahora usa exclusions_from_job."""
+    from app.services import guided_import_job_service as gis
+    from app.services.import_exclusion_policy import ExclusionPolicyError, exclusions_from_job
+
+    source = (BACKEND / "app/services/guided_import_job_service.py").read_text(encoding="utf-8")
+    assert 'list((job.get("metadata") or {}).get("exclude") or [])' not in source
+    assert source.count("exclude=exclusions_from_job(job)") == 4
+    assert gis.exclusions_from_job is exclusions_from_job
+    with pytest.raises(ExclusionPolicyError):
+        exclusions_from_job({"metadata": {"exclude": "social"}})
+
+
+def test_rutas_heredadas_no_fuerzan_lista_vacia():
+    """Ninguna ruta heredada puede pasar exclude=[] (eso anularía la herencia)."""
+    for name in ("app/api/gmail.py", "app/services/gmail_sync_job_service.py", "main.py",
+                 "app/services/automatic_mail_scheduler.py"):
+        source = (BACKEND / name).read_text(encoding="utf-8")
+        assert "exclude=[]" not in source and "exclude=None" not in source, name
