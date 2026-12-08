@@ -9,6 +9,7 @@ from typing import Any
 
 from postgrest.types import ReturnMethod
 
+from app.services.payment_signals import payment_failed
 from app.services.classification_catalog import (
     SECURITY_NOTICE_TERMS,
     identify_sender,
@@ -669,6 +670,23 @@ def classify_message(
             80,
             f"Aviso de seguridad informativo ({security.why}); no pide una acción concreta.",
             False,
+        )
+
+    # P4: cargo rechazado o pago fallido = obligación pendiente (prioridad
+    # "cargos"). Va después de la alerta de seguridad real y antes de los avisos
+    # de banco/seguridad que lo ocultaban. Un correo de promociones no cuenta.
+    if (
+        payment_failed(short_text)
+        and "CATEGORY_PROMOTIONS" not in labels
+        # Un comprobante saldado ("Pago recibido… Pagada") manda sobre el asunto
+        # "Cargo fallido": no reabre la obligación (L9 / E04).
+        and receipt_kind(short_text) not in RECEIPT_SETTLED_KINDS
+    ):
+        return (
+            "action_required",
+            85,
+            "Cargo rechazado o pago fallido: revisa tu forma de pago desde el sitio oficial, no desde enlaces del correo.",
+            True,
         )
 
     # P0.2 + L9: un caso abierto relacionado no convierte un recibo pagado, un
