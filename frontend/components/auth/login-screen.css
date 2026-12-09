@@ -86,3 +86,7 @@
   .dx-login__topbar { margin-bottom: 24px; }
 }
 @media (prefers-reduced-motion: reduce) { .dx-login__spin { animation: none; } }
+
+/* Enlace "Cómo instalar la app" en la pantalla de inicio de sesión */
+.pwa-login-link{display:flex;width:fit-content;align-items:center;gap:6px;margin:12px auto 0;padding:8px 14px;border-radius:10px;border:1px solid #314550;background:transparent;color:inherit;font:inherit;font-size:13.5px;cursor:pointer}
+.pwa-login-link:hover,.pwa-login-link:focus-visible{border-color:#24c8ca}

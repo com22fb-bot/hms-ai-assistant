@@ -89,3 +89,33 @@ Las capturas de la interfaz usan la vista de diseño con **datos de ejemplo** (n
 ## 8. Recuperación
 
 Revertir el merge del PR restaura `manifest.webmanifest`, `hms-sw.js` y el layout anteriores. Los navegadores que ya hayan instalado el SW nuevo lo reemplazan en la siguiente visita; las cachés `donexto-*` pueden borrarse desde el navegador sin perder datos (no contienen datos personales).
+
+---
+
+## 9. Seguimiento 8-dic-2026, 9:05 p. m. (hora CDMX): pantalla "Sin conexión" y opción de instalar visible
+
+**Autorización:** Héctor, 8-dic 8:54 p. m.: "si corrígela y publícala…". Añadió que no encontraba dónde instalar, ni en la landing ni dentro de app.donexto.com.
+**Estado de esta sección:** EN CURSO (se completa abajo con la fusión y el despliegue).
+
+### 9.1 Pantalla "Sin conexión"
+- **Causa:** Cloudflare Static Assets redirige `/offline.html` → `/offline` (307). El service worker guardaba esa respuesta redirigida y Chrome la rechaza al responder a una navegación sin red (`ERR_FAILED`).
+- **Arreglo:** `public/sw.js` precachea y sirve `/offline` (sin extensión). Además, `withoutRedirect()` guarda una copia sin la marca de redirección si la respuesta viniera redirigida. `SW_VERSION` sube de `v1` a `v2`, así que al activarse se borra la caché `donexto-shell-v1`.
+- `next.config.ts` agrega un rewrite `/offline` → `/offline.html` para que funcione igual en local (`next start`). `_headers` añade la regla `/offline`.
+
+### 9.2 Opción de instalar visible
+Motivo: el botón dependía de `beforeinstallprompt`, que no llega en iPhone/iPad (Safari), en Firefox ni cuando Chrome aún no lo ofrece; y Configuración solo existe después de iniciar sesión.
+- **Configuración › Apariencia:** la sección "Instalar Donexto" siempre está visible. Si el navegador ofrece instalar, muestra el botón; si no, instrucciones según la plataforma (iPhone/iPad: Compartir › Agregar a pantalla de inicio; Android Chrome: menú ⋮ › Instalar app; escritorio Chrome/Edge: ícono de instalar en la barra de direcciones). Si ya está instalada: "Ya está instalada en este dispositivo."
+- **Aviso descartable** dentro de la app: aparece siempre que no esté instalada (también en iOS y sin evento del navegador), respetando "Ahora no" por 30 días y por dispositivo.
+- **Pantalla de bienvenida (inicio de sesión) de app.donexto.com:** enlace discreto "Instalar la app". Si el navegador ofrece instalar, abre su aviso; si no, abre las instrucciones según la plataforma. Se oculta si ya está instalada.
+- **Enlace directo:** `https://app.donexto.com/?instalar=1` (o `#instalar`) abre las instrucciones en cualquier pantalla.
+- **Landing www.donexto.com** (`landing/donexto/`, Cloudflare Pages, proyecto `donexto`): enlace "📲 Instalar la app" en la barra superior, en el hero y en la sección final, que lleva a `https://app.donexto.com/?instalar=1`. Traducido a los 5 idiomas.
+
+### 9.3 Pruebas locales
+- Suite del frontend: 354 de 354; `tsc --noEmit` sin errores.
+- Build de producción local (`next start`) + Chrome: caché `donexto-shell-v2` con `/offline` guardado sin redirección; sin red se muestra "Sin conexión · Donexto".
+- Instrucciones correctas por plataforma: iPhone (Compartir…), escritorio (ícono de la barra de direcciones).
+- Capturas: `docs/auditorias/pwa_instalable_2026-12-08/` (9 a 16).
+
+### 9.4 Límites
+- En iPhone/iPad la instalación siempre es manual (Safari no permite instalar desde la web con un botón).
+- Firefox de escritorio no instala PWA; solo se muestran instrucciones.

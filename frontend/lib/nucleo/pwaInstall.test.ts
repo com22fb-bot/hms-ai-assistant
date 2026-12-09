@@ -5,6 +5,8 @@ import {
   INSTALL_DISMISS_DAYS,
   INSTALL_DISMISS_KEY,
   bannerEligible,
+  installPlatform,
+  wantsInstallInstructions,
   clearInstallDismissed,
   createInstallStore,
   installMode,
@@ -39,9 +41,23 @@ test("ya instalada (standalone): se oculta todo, aunque haya evento o sea iOS", 
   assert.equal(bannerEligible("installed"), false);
 });
 
-test("sin evento y sin iOS (p. ej. Firefox): no hay aviso flotante, solo pista en Configuración", () => {
+test("sin evento y sin iOS (p. ej. Firefox, o Chrome que aún no ofrece instalar): el aviso SÍ aparece, con instrucciones", () => {
   assert.equal(installMode({ standalone: false, hasPrompt: false, ios: false }), "manual");
-  assert.equal(bannerEligible("manual"), false);
+  assert.equal(bannerEligible("manual"), true);
+});
+
+test("instrucciones según la plataforma", () => {
+  assert.equal(installPlatform({ ios: true, android: false }), "ios");
+  assert.equal(installPlatform({ ios: false, android: true }), "android");
+  assert.equal(installPlatform({ ios: false, android: false }), "desktop");
+});
+
+test("enlace de la landing ?instalar=1 (o #instalar) abre las instrucciones", () => {
+  assert.equal(wantsInstallInstructions("?instalar=1"), true);
+  assert.equal(wantsInstallInstructions("?x=2&instalar=1"), true);
+  assert.equal(wantsInstallInstructions("", "#instalar"), true);
+  assert.equal(wantsInstallInstructions("?instalar=0"), false);
+  assert.equal(wantsInstallInstructions(""), false);
 });
 
 test("'Ahora no' se guarda por dispositivo en localStorage y caduca a los 30 días", () => {

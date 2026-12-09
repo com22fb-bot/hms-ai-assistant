@@ -32,6 +32,11 @@
   Cache-Control: no-cache
   Content-Type: text/html; charset=utf-8
 
+# /offline es la URL sin redirección que usa el service worker (Cloudflare redirige /offline.html → /offline)
+/offline
+  Cache-Control: no-cache
+  Content-Type: text/html; charset=utf-8
+
 /manifest.webmanifest
   Cache-Control: no-cache
   Content-Type: application/manifest+json

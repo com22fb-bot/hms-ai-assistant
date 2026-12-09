@@ -36,9 +36,33 @@ export function installMode(input: InstallInputs): InstallMode {
   return "manual";
 }
 
-/** El aviso flotante solo se ofrece cuando hay una acción concreta (prompt o iOS). */
+/**
+ * El aviso flotante aparece siempre que la app no esté instalada (8-dic 8:54 p. m.: Héctor no lo
+ * encontraba). Si el navegador no ofrece instalar con un clic, muestra instrucciones según la plataforma.
+ */
 export function bannerEligible(mode: InstallMode): boolean {
-  return mode === "prompt" || mode === "ios";
+  return mode !== "installed";
+}
+
+export type InstallPlatform = "ios" | "android" | "desktop";
+
+/** Qué instrucciones mostrar cuando no hay aviso del navegador. */
+export function installPlatform(input: { ios: boolean; android: boolean }): InstallPlatform {
+  if (input.ios) return "ios";
+  if (input.android) return "android";
+  return "desktop";
+}
+
+/** ¿La URL pide abrir las instrucciones de instalación? (enlace "Instalar la app" de la landing). */
+export function wantsInstallInstructions(search: string, hash = ""): boolean {
+  try {
+    const params = new URLSearchParams(search);
+    const v = params.get("instalar");
+    if (v !== null && v !== "0" && v !== "no") return true;
+  } catch {
+    /* ignore */
+  }
+  return hash === "#instalar";
 }
 
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
