@@ -50,7 +50,7 @@ Orden para acercarlo a los casos reales, una familia a la vez, midiendo con el m
 4. Eventos.
 5. Renovaciones.
 
-Eso es la opción que Héctor ya eligió el 7-dic: mejorar el motor actual. S3 (el duplicado de `find_case_v1` sin espacio) queda archivado mientras v1 esté apagado. No se enciende v1 para “arreglar” el recall del corpus sintético.
+Eso es la opción que Héctor ya eligió el 7-dic: mejorar el motor actual. El duplicado de `find_case_v1` sin espacio queda archivado en el cerebro mientras v1 esté apagado. No se enciende v1 para “arreglar” el recall del corpus sintético. OBS-05, la regla que marca el mensaje como procesado aunque la escritura falle, también se queda en el motor. OBS-06 es S5 de seguridad.
 
 ## Herramienta
 

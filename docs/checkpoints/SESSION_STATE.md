@@ -58,8 +58,7 @@ La foto de las 20:37 (`48399751363`) sigue en el bucket. No trae la configuraci�
 
 Informe: `docs/auditorias/seguridad_superficie_2026-12-09.md`.
 
-1. **S1.** Migración `revoke_anon_authenticated_motor_tables` (`20261209213131`), 21:31 UTC. Nota en `e9e4af0`. `anon` y `authenticated` ya no tienen permiso sobre las 8 tablas del motor. `service_role` sí. No se borró ningún dato.
-2. **S1b.** Migración `revoke_truncate_remaining_public_tables` (`20261209213747`), 21:37 UTC. SQL en `supabase/migrations/20261209_002_revoke_truncate_remaining_public_tables.sql`. Nota en `923c9fa`. `anon` perdió las otras 14 tablas. `authenticated` ya no puede vaciar ninguna tabla de `public`. Conserva leer y escribir donde ya había regla, incluido `profiles` y `admin_events`. Una tabla nueva creada por `postgres` ya no hereda ese vaciado. El rol `supabase_admin` sí lo sigue heredando: el cambio respondió `permission denied`.
+1. **S1.** Migración `revoke_anon_authenticated_motor_tables` (`20261209213131`), 21:31 UTC. Nota en `e9e4af0`. `anon` y `authenticated` ya no tienen permiso sobre las 8 tablas del motor. `service_role` sí. No se borró ningún dato. La segunda parte, antes llamada S1b, es la migración `revoke_truncate_remaining_public_tables` (`20261209213747`), 21:37 UTC. SQL en `supabase/migrations/20261209_002_revoke_truncate_remaining_public_tables.sql`. Nota en `923c9fa`. `anon` perdió las otras 14 tablas. `authenticated` ya no puede vaciar ninguna tabla de `public`. Conserva leer y escribir donde ya había regla, incluido `profiles` y `admin_events`. Una tabla nueva creada por `postgres` ya no hereda ese vaciado. El rol `supabase_admin` sí lo sigue heredando: el cambio respondió `permission denied`.
 3. **PR #193.** Cerrado el 9-dic-2026 a las 21:43 UTC, sin fusionar. El `down.sql` de la rama `db/revoke-urgente` devolvería los permisos. No se ejecuta. La rama puede seguir existiendo.
 
 ## S2 aplicado
@@ -76,7 +75,9 @@ El cerebro de producción es el motor legacy. `BRAIN_V1_ENABLED` sigue en su def
 
 C1. Pedir en Microsoft Graph las cabeceras `In-Reply-To` y `References` y guardarlas. No enciende `BRAIN_V1`. Después, una familia a la vez en el motor actual: seguridad, facturas, eventos, renovaciones, medida con el mismo seco.
 
-S4 (una regla marca el mensaje como procesado aunque la escritura falle) sigue abierto en el motor actual. S5, S7, contraseñas filtradas y CSP siguen en seguridad. S6 sigue confirmado: mutaciones apagadas. S3 queda archivado mientras v1 esté apagado.
+Lista de seguridad, seguida: S1 (los dos revoke, incluido el que se llamó S1b) y S2 cerrados. S3 es confirmar que el modo solo lectura es intencional (antes S6; `/health` lo reporta apagado). S4 es verificar el correo del buzón (antes S7). S5 es OBS-06. Siguen S6 Railway, S7 adjuntos, S8 contraseñas filtradas y S9 CSP.
+
+En el motor, no en la lista S: OBS-05 (una regla marca el mensaje como procesado aunque la escritura falle) y el hueco de `find_case_v1`, que queda archivado mientras v1 esté apagado.
 
 ---
 

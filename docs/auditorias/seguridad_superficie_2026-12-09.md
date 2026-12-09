@@ -4,6 +4,8 @@ Revisión de `donexto.com`, `www.donexto.com`, `www.donexto.com/admin`, `app.don
 
 ## S1 aplicado
 
+En la lista vigente, S1 junta este cierre y el que antes se llamó S1b.
+
 Migración `revoke_anon_authenticated_motor_tables`, versión `20261209213131`.
 
 Se quitó `ALL` (incluido `TRUNCATE`) a `anon` y `authenticated` en:
@@ -28,7 +30,7 @@ El enlace de admin siempre contesta que el correo se envió, aunque el correo no
 
 El frontend, con la sesión del usuario, lee `profiles` y, en el panel, `admin_events`. No lee las ocho tablas del motor. No aparece `service_role` en el código del frontend.
 
-## S1b aplicado
+## S1, segunda parte (antes S1b)
 
 Migración `revoke_truncate_remaining_public_tables`, versión `20261209213747`. El SQL está en `supabase/migrations/20261209_002_revoke_truncate_remaining_public_tables.sql`.
 
@@ -49,13 +51,30 @@ El disparador `trg_case_messages_same_workspace` corre antes de insertar un vín
 
 Ensayo en la misma base, con filas desechables ya borradas: un vínculo entre dos buzones del mismo espacio se guardó; un vínculo hacia otro espacio se rechazó; reasignar el caso también se rechazó. Después del ensayo siguen 8 vínculos reales, 0 cruces y 0 espacios de ensayo.
 
+## Lista vigente
+
+Los números vuelven a ir seguidos. El cerebro salió de esta lista. OBS-05 se fue con el motor. Lo que se llamaba S6 es S3.
+
+| Vigente | Antes | Estado |
+|---|---|---|
+| S1 | S1 y S1b | Cerrado. Las dos migraciones de permisos. |
+| S2 | S2 | Cerrado. Vínculo de caso en el mismo espacio. |
+| S3 | S6 | Abierto. Confirmar que el modo solo lectura es intencional. `/health` lo sigue reportando apagado. |
+| S4 | S7 | Abierto. El dashboard no abre sin verificar el correo del buzón. |
+| S5 | OBS-06 | Abierto. Cinco migraciones fallan desde cero en local. |
+| S6 | S8 | Abierto. Rol de lectura en Railway. |
+| S7 | S9 | Abierto. Límite al descargar adjuntos. |
+| S8 | S10 | Abierto. Contraseñas ya filtradas, apagadas en Auth. |
+| S9 | sin número | Abierto. Falta CSP en los tres sitios. |
+
 ## Lo que sigue, en orden
 
-1. **S3, archivado.** `find_case_v1` no filtra el duplicado por espacio. No se toca mientras `BRAIN_V1` siga apagado. El cerebro de producción es el legacy. Ver `docs/auditorias/un_cerebro_2026-12-09.md`.
-2. **S4 y S5.** OBS-05 y OBS-06, como en el tablero. No se reabrieron esta noche.
-3. **S6.** Confirmado otra vez: mutaciones apagadas.
-4. **S7.** El dashboard no debe abrirse sin verificar el correo del buzón. Sigue pendiente.
-5. **Contraseñas filtradas.** Supabase tiene apagada la revisión contra contraseñas ya publicadas. El panel permite entrar con contraseña. Conviene encenderla en Auth. No se cambió el ajuste.
-6. **CSP.** Falta en los tres sitios. Es endurecimiento, no el hueco de las tablas.
+1. **S3.** Confirmar que el modo solo lectura de inventario es intencional. Sigue apagado.
+2. **S4.** El dashboard no debe abrirse sin verificar el correo del buzón.
+3. **S5.** OBS-06: cinco migraciones fallan desde cero en local. Es deriva del esquema.
+4. **S6.** Rol de lectura en el panel de Railway. No cambiar valores en esa pasada.
+5. **S7.** Límite de frecuencia al descargar adjuntos. El botón del frontend sigue pendiente.
+6. **S8.** Encender en Auth la revisión de contraseñas ya filtradas. No se cambió el ajuste.
+7. **S9.** CSP en los tres sitios. Es endurecimiento, no el hueco de las tablas.
 
 Hay 41 tablas con seguridad por fila y cero reglas. La llave pública y un usuario entrado ya no pueden vaciarlas. En las seis sin regla, un usuario entrado tampoco puede leerlas ni escribirlas.
