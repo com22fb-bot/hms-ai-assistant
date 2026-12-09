@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Fraunces, Outfit } from "next/font/google";
 
+import { InstallDeepLink } from "@/components/pwa/InstallDeepLink";
 import { PwaRegister } from "@/components/pwa/PwaRegister";
 import { LanguageProvider } from "@/lib/i18n/LanguageProvider";
 
@@ -69,7 +70,10 @@ export default function RootLayout({
       <body className={hmsSans.className}>
         {/* LoginScreen calls useLanguage. Home nests another provider with the
             signed-in user id; this one covers /admin and any other route. */}
-        <LanguageProvider>{children}</LanguageProvider>
+        <LanguageProvider>
+          {children}
+          <InstallDeepLink />
+        </LanguageProvider>
         <PwaRegister />
       </body>
     </html>

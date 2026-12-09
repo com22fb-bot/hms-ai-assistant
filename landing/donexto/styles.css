@@ -1348,3 +1348,8 @@ main > * { min-width: 0; }
 @media (max-width: 820px) {
   .legal-lang { display: inline-flex !important; min-height: 2.75rem; }
 }
+
+/* Botón "Instalar la app" (lleva a app.donexto.com/?instalar=1 con las instrucciones) */
+.btn.install {
+  border-color: #24c8ca;
+}

@@ -6,7 +6,7 @@
  *  - NO se guarda ninguna respuesta de /api, /auth, /admin, otros dominios
  *    (api.donexto.com, supabase, google…), peticiones que no sean GET, ni
  *    ninguna página HTML visitada ni datos RSC de Next.
- *  - HTML: red primero. Si no hay red, se muestra /offline.html (en español).
+ *  - HTML: red primero. Si no hay red, se muestra /offline (en español).
  *  - Versión de caché: al activarse se borran todas las cachés "donexto-*" que
  *    no sean la actual. skipWaiting + clients.claim: cada despliegue toma el
  *    control sin esperar a cerrar pestañas.
@@ -15,12 +15,14 @@
  *    cuando se decida (ver docs/auditorias/pwa_instalable_2026-12-08.md).
  *
  * Sube SW_VERSION cuando cambies la lógica de este archivo o los archivos
- * sin hash (íconos, offline.html). El HTML y los chunks con hash no la necesitan.
+ * sin hash (íconos, offline.html servido en /offline). El HTML y los chunks con hash no la necesitan.
  */
-const SW_VERSION = "v1";
+const SW_VERSION = "v2";
 const CACHE_PREFIX = "donexto-";
 const SHELL_CACHE = CACHE_PREFIX + "shell-" + SW_VERSION;
-const OFFLINE_URL = "/offline.html";
+// Sin extensión: Cloudflare Static Assets redirige /offline.html → /offline (307).
+// Guardar una respuesta redirigida hace que el navegador la rechace al navegar sin red.
+const OFFLINE_URL = "/offline";
 const PRECACHE = [
   OFFLINE_URL,
   "/manifest.webmanifest",
@@ -56,7 +58,7 @@ self.addEventListener("install", (event) => {
         PRECACHE.map(async (path) => {
           try {
             const response = await fetch(new Request(path, { cache: "reload" }));
-            if (response && response.ok) await cache.put(path, response);
+            if (response && response.ok) await cache.put(path, await withoutRedirect(response));
           } catch {
             /* sin red al instalar: se reintenta en la próxima versión */
           }
@@ -124,6 +126,17 @@ self.addEventListener("fetch", (event) => {
   }
   // Todo lo demás: red normal, sin intervenir.
 });
+
+/** Una respuesta que pasó por una redirección no puede responder a una navegación: se copia sin esa marca. */
+async function withoutRedirect(response) {
+  if (!response.redirected) return response;
+  const body = await response.blob();
+  return new Response(body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
+}
 
 async function cacheFirst(request) {
   const cache = await caches.open(SHELL_CACHE);

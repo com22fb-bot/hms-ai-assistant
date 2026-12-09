@@ -28,6 +28,11 @@ const nextConfig: NextConfig = {
   async redirects() {
     return appHostAdminRedirects();
   },
+  // Página "Sin conexión" del service worker: se sirve en /offline (sin extensión) porque
+  // Cloudflare Static Assets redirige /offline.html → /offline. Así funciona igual en local y en producción.
+  async rewrites() {
+    return [{ source: "/offline", destination: "/offline.html" }];
+  },
   async headers() {
     return [
       // Seguridad en todo (documentos, API del Worker, imágenes).

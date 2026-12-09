@@ -5,6 +5,8 @@ import { useCallback, useEffect, useState } from "react";
 import { detectDevice } from "@/lib/nucleo/platform";
 import {
   bannerEligible,
+  installPlatform,
+  type InstallPlatform,
   clearInstallDismissed,
   installMode,
   installStore,
@@ -26,12 +28,14 @@ export function useInstallPrompt() {
   const [mode, setMode] = useState<InstallMode>("manual");
   const [ready, setReady] = useState(false);
   const [dismissed, setDismissed] = useState(true);
+  const [platform, setPlatform] = useState<InstallPlatform>("desktop");
 
   useEffect(() => {
     startInstallCapture(window);
     const media = window.matchMedia("(display-mode: standalone)");
     const recompute = () => {
       const device = detectDevice();
+      setPlatform(installPlatform({ ios: device.ios, android: device.android }));
       setMode(
         installMode({
           standalone: device.standalone || installStore.isInstalled(),
@@ -75,6 +79,7 @@ export function useInstallPrompt() {
 
   return {
     mode,
+    platform,
     ready,
     install,
     dismiss,

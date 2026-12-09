@@ -19,7 +19,7 @@ describe("LanguageProvider mount", () => {
     );
     assert.match(
       layout,
-      /<LanguageProvider>\s*\{children\}\s*<\/LanguageProvider>/,
+      /<LanguageProvider>\s*\{children\}\s*(<InstallDeepLink \/>\s*)?<\/LanguageProvider>/,
     );
   });
 

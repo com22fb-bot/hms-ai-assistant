@@ -37,12 +37,13 @@ function makeSandbox() {
   };
 
   class FakeResponse {
-    ok: boolean; status: number; type = "basic"; body: unknown; headers: Map<string, string>;
+    ok: boolean; status: number; type = "basic"; body: unknown; headers: Map<string, string>; redirected = false;
     constructor(body?: unknown, init: { status?: number; headers?: Record<string, string> } = {}) {
       this.body = body; this.status = init.status ?? 200; this.ok = this.status >= 200 && this.status < 300;
       this.headers = new Map(Object.entries(init.headers ?? {}));
     }
     clone() { return this; }
+    async blob() { return this.body; }
     static error() { return new FakeResponse(null, { status: 0 }); }
   }
   class FakeRequest {
@@ -69,7 +70,10 @@ function makeSandbox() {
       const u = keyOf(input);
       fetched.push(u);
       if (!online) throw new TypeError("offline");
-      return new FakeResponse(`red:${u}`);
+      const r = new FakeResponse(`red:${u}`);
+      // Cloudflare redirige /offline.html → /offline: simular respuesta redirigida si se pide el .html
+      if (new URL(u).pathname === "/offline.html") r.redirected = true;
+      return r;
     },
   });
   vm.runInContext(swSource, context);
@@ -125,7 +129,7 @@ test("el service worker NO intercepta /api, /auth, /admin, RSC, otros dominios n
   assert.deepEqual(sb.fetched, [], "el service worker no hizo ninguna petición por su cuenta");
 });
 
-test("HTML: red primero; no se guarda; sin red muestra /offline.html", async () => {
+test("HTML: red primero; no se guarda; sin red muestra /offline", async () => {
   const sb = makeSandbox();
   await sb.lifecycle("install");
   sb.puts.length = 0;
@@ -138,7 +142,7 @@ test("HTML: red primero; no se guarda; sin red muestra /offline.html", async () 
   sb.setOnline(false);
   const off = await sb.dispatchFetch(page);
   assert.equal(off.handled, true);
-  assert.match(String((off.response as { body: string }).body), new RegExp("red:" + ORIGIN.replace(/\./g, "\\.") + "/offline\\.html"));
+  assert.match(String((off.response as { body: string }).body), new RegExp("red:" + ORIGIN.replace(/\./g, "\\.") + "/offline$"));
 });
 
 test("chunks con hash: caché primero; el ícono se sirve de caché y se refresca; solo respuestas ok del mismo origen", async () => {
@@ -181,8 +185,8 @@ test("install precachea solo la cáscara (offline, manifest, íconos), nada de /
   const sb = makeSandbox();
   await sb.lifecycle("install");
   assert.ok(sb.puts.length >= 1);
-  for (const url of sb.puts) assert.match(new URL(url).pathname, /^\/(offline\.html|manifest\.webmanifest|icons\/)/);
-  assert.ok(sb.puts.some((u) => u.endsWith("/offline.html")));
+  for (const url of sb.puts) assert.match(new URL(url).pathname, /^\/(offline|manifest\.webmanifest|icons\/)/);
+  assert.ok(sb.puts.some((u) => new URL(u).pathname === "/offline"));
 });
 
 test("push: solo estructura (manejadores push/notificationclick); sin suscripción ni envío en el service worker", () => {
@@ -262,10 +266,40 @@ test("el botón de instalar está en Configuración › Apariencia y el aviso en
   const app = readFileSync(new URL("../../components/nucleo/NucleoApp.tsx", import.meta.url), "utf8");
   assert.match(settings, /<InstallSettingsRow/);
   assert.match(app, /<InstallBanner/);
+  const body = readFileSync(new URL("../../components/pwa/InstallInstructions.tsx", import.meta.url), "utf8");
+  assert.match(body, /useInstallPrompt/);
   for (const f of ["InstallBanner", "InstallSettingsRow"]) {
     const src = readFileSync(new URL(`../../components/pwa/${f}.tsx`, import.meta.url), "utf8");
-    assert.match(src, /useInstallPrompt/);
+    assert.match(src, /InstallBody|useInstallPrompt/);
   }
+  // Visible también en la pantalla de inicio de sesión y por enlace directo (?instalar=1)
+  const login = readFileSync(new URL("../../components/auth/LoginScreen.tsx", import.meta.url), "utf8");
+  assert.match(login, /<InstallLoginLink \/>/);
+  const layout = readFileSync(new URL("../../app/layout.tsx", import.meta.url), "utf8");
+  assert.match(layout, /<InstallDeepLink \/>/);
   const hook = readFileSync(new URL("../../hooks/useInstallPrompt.ts", import.meta.url), "utf8");
   assert.doesNotMatch(hook, /hmsJson|fetch\(/, "sin llamadas al servidor: nada se escribe en la base");
+});
+
+test("la página sin conexión se precachea desde /offline (sin extensión, sin redirección de Cloudflare) y la versión de caché sube a v2", async () => {
+  assert.match(swSource, /const OFFLINE_URL = "\/offline";/);
+  assert.match(swSource, /const SW_VERSION = "v2";/);
+  assert.doesNotMatch(swSource, /OFFLINE_URL = "\/offline\.html"/);
+  const sb = makeSandbox();
+  await sb.lifecycle("install");
+  const cache = sb.stores.get("donexto-shell-v2");
+  assert.ok(cache, "existe la caché v2");
+  const keys = [...cache!.keys()].map((k) => new URL(k).pathname);
+  assert.ok(keys.includes("/offline"));
+  assert.ok(!keys.includes("/offline.html"));
+  const stored = cache!.get(`${ORIGIN}/offline`) as { redirected: boolean };
+  assert.equal(stored.redirected, false);
+});
+
+test("si la respuesta de la página sin conexión viniera redirigida, se guarda una copia sin redirección", async () => {
+  const sb = makeSandbox();
+  await sb.lifecycle("install");
+  // el sandbox marca como redirigida la respuesta de /offline.html; comprobamos la función con el archivo fuente
+  assert.match(swSource, /async function withoutRedirect/);
+  assert.match(swSource, /if \(!response\.redirected\) return response;/);
 });

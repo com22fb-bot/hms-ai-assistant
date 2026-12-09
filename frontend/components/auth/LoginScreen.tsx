@@ -55,6 +55,7 @@ import {
   suggestKnownMailbox,
 } from "@/lib/mailboxSignup";
 
+import { InstallLoginLink } from "@/components/pwa/InstallLoginLink";
 import "./login-screen.css";
 
 export type GateThemeId =
@@ -1043,6 +1044,7 @@ export function LoginScreen({
           </p>
         </div>
 
+        <InstallLoginLink />
         <footer className="dx-login__footer">
           <p className="dx-login__legal">
             <span>© HMSR · MR</span>
