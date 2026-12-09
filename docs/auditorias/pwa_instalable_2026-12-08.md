@@ -119,3 +119,41 @@ Motivo: el botón dependía de `beforeinstallprompt`, que no llega en iPhone/iPa
 ### 9.4 Límites
 - En iPhone/iPad la instalación siempre es manual (Safari no permite instalar desde la web con un botón).
 - Firefox de escritorio no instala PWA; solo se muestran instrucciones.
+
+### 9.5 Publicación y verificación en producción (8-dic-2026, 9:09–9:15 p. m., hora CDMX)
+- **PR:** #240 — CI en verde (test, admin-frontend, Approval Agent, Security Agent; Bugbot neutral). Fusionado con merge commit **`3001db6`**.
+- **App (Cloudflare Worker):** el workflow "Deploy Donexto app" terminó con éxito. `/api/hms/health`: `status ok`, `commit 3001db6`, `data_mutations_enabled: false`.
+- **sw.js en producción:** HTTP 200, `text/javascript`, `no-cache, no-store, must-revalidate`; contiene `SW_VERSION = "v2"` y `OFFLINE_URL = "/offline"`.
+- **/offline:** HTTP 200 `text/html`, sin redirección, título "Sin conexión · Donexto". `/offline.html` sigue redirigiendo (307) a `/offline`; ya no se usa.
+- **Sin conexión en Chrome headless contra producción:** la caché es `donexto-shell-v2` con `/offline` guardado (`redirected: false`) y, al cortar la red, se muestra la pantalla "Sin conexión" de Donexto (`18_produccion_sin_conexion.png`).
+- **Landing (Cloudflare Pages, proyecto `donexto`, rama `main`):** desplegada con `deploy-production.sh`. Deployment de producción `961c50bc`. www.donexto.com muestra 3 enlaces "Instalar la app" (barra superior, hero y sección final); donexto.com redirige (301) a www.
+- **Bienvenida de app.donexto.com:** enlace "Instalar la app" visible en escritorio y en iPhone (`17_…`, `21_…`). `?instalar=1` abre las instrucciones: iPhone «Compartir › Agregar a pantalla de inicio» (`22_…`); escritorio «ícono de instalar de la barra de direcciones» (`23_…`).
+- **No verificado:** la sección de Configuración › Apariencia dentro de la app con sesión iniciada (no se inició sesión); se comprobó en la vista de diseño local (`11_…`, `12_…`). Instalación real en un iPhone físico.
+
+---
+
+## 10. Seguimiento 8-dic-2026, 9:25 p. m. (hora CDMX): aviso de "ya instalada"
+
+**Autorización:** Héctor, 8-dic 9:24 p. m. (una sola confirmación): "…corrige el aviso de ya instalada".
+**Problema:** en su PC, Chrome mostraba "Abrir en aplicación" en la barra de direcciones (Donexto ya instalada), pero el diálogo de `app.donexto.com/?instalar=1` abierto en la pestaña del navegador repetía "haz clic en el ícono de instalar…". La pestaña del navegador no está en modo standalone aunque la app esté instalada, así que no se detectaba.
+
+### 10.1 Arreglo
+- **Manifest:** `related_applications` con `platform: "webapp"` y la URL del manifest, y `prefer_related_applications: false` (requisito de `getInstalledRelatedApps()`).
+- **`getInstalledRelatedApps()`** cuando el navegador lo tiene (Chrome/Edge).
+- **Bandera en localStorage** `donexto.pwa.installed.v1`: se guarda con el evento `appinstalled` y en cada arranque en modo standalone.
+- **Heurística:** en Chrome/Edge de escritorio o Android, si tras 4 s no llega `beforeinstallprompt`, se trata como probablemente instalada. No aplica a Firefox ni a iOS.
+- **Mientras se revisa** (antes de los 4 s) el diálogo dice "Revisando si Donexto ya está instalada…", para no mostrar instrucciones equivocadas.
+- **Si está instalada (o probablemente):** el diálogo dice "Donexto ya está instalada en este dispositivo. Ábrela desde tu escritorio o menú Inicio, o con el botón «Abrir en aplicación» de la barra de direcciones." En Android: "…Ábrela desde tu pantalla de inicio."
+- **Enlace de la bienvenida y aviso descartable:** ocultos si ya está instalada o mientras se revisa.
+
+### 10.2 Pruebas
+- Suite del frontend: 362 de 362 (8 nuevas: knownInstalled, Chromium vs Firefox/iOS, heurística, bandera, getInstalledRelatedApps, detectInstalledElsewhere, manifest, textos y ocultamiento). `tsc` sin errores.
+- Build local + Chrome headless:
+  - Con la bandera guardada: el diálogo dice "ya está instalada…" desde el inicio y el enlace de la bienvenida no aparece.
+  - Sin bandera y sin evento del navegador: a 1.5 s dice "Revisando…"; a 6 s dice "ya está instalada…".
+  - Android con la bandera: "…Ábrela desde tu pantalla de inicio."
+
+### 10.3 Límites
+- La heurística puede equivocarse: si Chrome tarda en ofrecer instalar (sin interacción suficiente) diría "ya está instalada" aunque no lo esté. Se limita a Chrome/Edge y espera 4 s.
+- `getInstalledRelatedApps()` solo existe en Chrome/Edge y necesita el manifest con `related_applications`.
+- La bandera de localStorage se pierde si el usuario borra los datos del sitio.

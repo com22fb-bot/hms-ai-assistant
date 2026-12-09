@@ -11,8 +11,11 @@ export function installTextsFrom(t: (key: never) => string): InstallTexts {
     androidSteps: k("installAndroidSteps"),
     desktopSteps: k("installDesktopSteps"),
     installedText: k("installDone"),
+    installedDesktop: k("installAlreadyDesktop"),
+    installedMobile: k("installAlreadyMobile"),
     note: k("installNote"),
     closeLabel: k("close"),
+    checking: k("installChecking"),
     howTo: k("installHowTo"),
   };
 }
