@@ -110,4 +110,5 @@ Capaz de responder:
 
 # Historial de checkpoints
 
-CP-2026-07-22-001
+- CP-2026-12-09-002 — sesión viva. Entrar por `docs/checkpoints/SESSION_STATE.md`.
+- CP-2026-07-22-001 — historial. Ya no describe producción.

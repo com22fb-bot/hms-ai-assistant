@@ -43,12 +43,12 @@ No se borró ningún dato.
 
 ## Lo que sigue, en orden
 
-1. **S2.** `case_messages` e `intelligent_cases` ya no tienen permiso para `anon` ni `authenticated`. La API pública no las escribe. El riesgo que queda es el servidor, que usa `service_role` y no se releyó línea por línea.
-3. **S3.** `find_case_v1` sin filtro de espacio. Sigue abierto. Bloquea encender `BRAIN_V1`.
-4. **S4 y S5.** OBS-05 y OBS-06, como en el tablero. No se reabrieron esta noche.
-5. **S6.** Confirmado otra vez: mutaciones apagadas.
-6. **S7.** El dashboard no debe abrirse sin verificar el correo del buzón. Sigue pendiente.
-7. **Contraseñas filtradas.** Supabase tiene apagada la revisión contra contraseñas ya publicadas. El panel permite entrar con contraseña. Conviene encenderla en Auth. No se cambió el ajuste.
-8. **CSP.** Falta en los tres sitios. Es endurecimiento, no el hueco de las tablas.
+1. **S2, leído el 9-dic 21:45 UTC. No cerrado.** El servidor no mueve un vínculo de caso. `case_engine` inserta el vínculo solo después de comprobar que el mensaje es de esa cuenta y la cuenta es de ese espacio; si el vínculo ya apunta afuera, rechaza. `message_rules_service` borra vínculos, no los reasigna. No hay un `UPDATE` de `case_id` en el backend. `find_case` por respuesta tampoco se fía del vínculo: vuelve a filtrar por espacio. La tabla solo exige que el caso y el mensaje existan. Un `UPDATE` con la llave del servidor podría cruzar espacios. Hoy hay 8 vínculos, 0 cruces y 0 mensajes en dos casos. La regla en la tabla no se aplicó.
+2. **S3.** `find_case_v1` sin filtro de espacio. Sigue abierto. Bloquea encender `BRAIN_V1`.
+3. **S4 y S5.** OBS-05 y OBS-06, como en el tablero. No se reabrieron esta noche.
+4. **S6.** Confirmado otra vez: mutaciones apagadas.
+5. **S7.** El dashboard no debe abrirse sin verificar el correo del buzón. Sigue pendiente.
+6. **Contraseñas filtradas.** Supabase tiene apagada la revisión contra contraseñas ya publicadas. El panel permite entrar con contraseña. Conviene encenderla en Auth. No se cambió el ajuste.
+7. **CSP.** Falta en los tres sitios. Es endurecimiento, no el hueco de las tablas.
 
 Hay 41 tablas con seguridad por fila y cero reglas. La llave pública y un usuario entrado ya no pueden vaciarlas. En las seis sin regla, un usuario entrado tampoco puede leerlas ni escribirlas.

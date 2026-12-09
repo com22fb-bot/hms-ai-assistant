@@ -8,22 +8,26 @@ CP-2026-12-09-002
 
 ## Fecha
 
-9 de diciembre de 2026, 21:20 UTC (15:20, hora del centro de México).
+9 de diciembre de 2026, 21:45 UTC (15:45, hora del centro de México).
 
 ---
 
+## Para la siguiente sesión
+
+Este archivo es el punto de entrada. Léelo junto con `docs/auditorias/INDICE.md` y `docs/auditorias/seguridad_superficie_2026-12-09.md`. El chat no se hereda. Cada paso cerrado de esta noche está en `main`.
+
 ## Rama de trabajo
 
-`main`, código publicado `5f3b7bd5dbdfb17601538f49272d00e434d03598`. Este archivo es posterior a ese commit: solo documenta. No cambia la app.
+`main`. El código de la app sigue en `5f3b7bd5dbdfb17601538f49272d00e434d03598`. Los commits de esta noche solo documentan y registran el SQL ya aplicado en la base. No cambian el comportamiento de la app.
 
 ---
 
 ## Estado del repositorio
 
-- Producción: API `https://api.donexto.com/health` en `0.4.6`, commit `5f3b7bd`, `data_mutations_enabled` false, `data_mode` `inventory_read_only` (lectura de las 20:40 UTC).
-- Railway: proyecto `grand-nourishment`, servicio `hms-ai-assistant`, deployment `c7eecd0f-8352-4867-84e3-57cc0d0d7c8f`, SUCCESS, creado 2026-12-09 03:38:53 UTC.
+- Producción: API `https://api.donexto.com/health` en `0.4.6`, commit `923c9fa`, `data_mutations_enabled` false, `data_mode` `inventory_read_only` (lectura de las 21:45 UTC).
+- Railway vuelve a publicar cuando entra un commit a `main`, aunque sea de documentación.
 - App: Worker `donexto-app` (`app.donexto.com`). Zona `donexto.com` (`www` y `/admin`).
-- Base: Supabase `tgirnpystoydvbxlvlzz`. Mutaciones de datos apagadas. `BRAIN_V1` no se enciende en esta pasada.
+- Base: Supabase `tgirnpystoydvbxlvlzz`. Mutaciones de datos apagadas. `BRAIN_V1` no se enciende. `YAHOO_MAIL_READ_ENABLED` no se activa.
 
 ---
 
@@ -33,7 +37,8 @@ Detalle y hashes: `docs/auditorias/respaldo_punto_2026-12-09.md` y `docs/ops/RES
 
 1. **R1.** El secreto `SUPABASE_ACCESS_TOKEN` ya está en Actions. La corrida [48406223052](https://github.com/com22fb-bot/hms-ai-assistant/actions/runs/48406223052) guardó `management_config=sí` (8 campos secretos tachados). Objeto `weekly/donexto-weekly-20261209T211147Z-r48406223052-a1.tar.gpg`, sha256 `c700c8345cc437231d76729c6d2aacbcf627e25a6642e37752ec247896186d0a`, 35 535 521 bytes. Es el paquete vigente para restaurar.
 2. **R2.** Reglas vivas de `donexto-backups`, leídas el 9-dic-2026: `db/`, `logs/` y `storage/` a 30 días; `weekly/` a 90 días. Las cuatro activas. 82 objetos, todos dentro de esos prefijos.
-3. **R3.** Volcado suelto de hoy: `db/donexto-db-20261209T090045Z-r48266274726-a1.dump.gpg`, 6 170 347 bytes, sha256 `e9643d3dff314c88ed67d62a5b8aa1633fea45a46ec9cc3fb7cb9aaba14b51f6` (el de R2 coincide con el del log). El `db.dump` más reciente, con `pg_restore -l`, va dentro del paquete de las 21:11. No se aplicó ninguna migración en esta pasada.
+3. **R3.** Volcado suelto de hoy: `db/donexto-db-20261209T090045Z-r48266274726-a1.dump.gpg`, 6 170 347 bytes, sha256 `e9643d3dff314c88ed67d62a5b8aa1633fea45a46ec9cc3fb7cb9aaba14b51f6` (el de R2 coincide con el del log). El `db.dump` más reciente, con `pg_restore -l`, va dentro del paquete de las 21:11. Ese volcado es anterior a S1 y S1b.
+4. **R4.** `SESSION_STATE`, `INDICE` y `RESPALDO_INTEGRAL` alineados en `5b4b03a`. P1 (#227, `4d8baa83`) y P2 (#228, `b4a72706`) figuran fusionados. La migración de contactos `20261127_001` está aplicada (`20261208014936`). `CONTACTS_V1_ENABLED` sigue en su defecto `false`.
 
 La foto de las 20:37 (`48399751363`) sigue en el bucket. No trae la configuración administrativa de Auth. No es el paquete vigente.
 
@@ -49,16 +54,23 @@ La foto de las 20:37 (`48399751363`) sigue en el bucket. No trae la configuraci�
 
 ---
 
-## S1 y S1b aplicados
-
-- S1. Migración `revoke_anon_authenticated_motor_tables` (`20261209213131`), 21:31 UTC. `anon` y `authenticated` ya no tienen permiso sobre las 8 tablas del motor.
-- S1b. Migración `revoke_truncate_remaining_public_tables` (`20261209213747`), 21:37 UTC. `anon` perdió el acceso a las otras 14. `authenticated` ya no puede vaciar ninguna tabla de `public`. Conserva leer y escribir donde ya había regla, incluido `profiles` y `admin_events`. `service_role` no se tocó.
+## Qué se cerró hoy (seguridad)
 
 Informe: `docs/auditorias/seguridad_superficie_2026-12-09.md`.
 
+1. **S1.** Migración `revoke_anon_authenticated_motor_tables` (`20261209213131`), 21:31 UTC. Nota en `e9e4af0`. `anon` y `authenticated` ya no tienen permiso sobre las 8 tablas del motor. `service_role` sí. No se borró ningún dato.
+2. **S1b.** Migración `revoke_truncate_remaining_public_tables` (`20261209213747`), 21:37 UTC. SQL en `supabase/migrations/20261209_002_revoke_truncate_remaining_public_tables.sql`. Nota en `923c9fa`. `anon` perdió las otras 14 tablas. `authenticated` ya no puede vaciar ninguna tabla de `public`. Conserva leer y escribir donde ya había regla, incluido `profiles` y `admin_events`. Una tabla nueva creada por `postgres` ya no hereda ese vaciado. El rol `supabase_admin` sí lo sigue heredando: el cambio respondió `permission denied`.
+3. **PR #193.** Cerrado el 9-dic-2026 a las 21:43 UTC, sin fusionar. El `down.sql` de la rama `db/revoke-urgente` devolvería los permisos. No se ejecuta. La rama puede seguir existiendo.
+
+## S2, leído y no cerrado
+
+El servidor no reasigna `case_messages.case_id`. Inserta el vínculo solo si el mensaje es de esa cuenta y la cuenta es de ese espacio; si el vínculo ya apunta afuera, lo rechaza. La tabla no tiene esa regla: un `UPDATE` con la llave del servidor podría cruzar espacios. Hoy hay 8 vínculos, 0 cruces y 0 mensajes en dos casos.
+
 ## Próximo paso
 
-S2. La API pública ya no escribe `case_messages` ni `intelligent_cases`. Falta leer el camino del servidor, que usa `service_role`, antes de cambiar código.
+Si Héctor lo pide: una regla en `case_messages` que rechace un vínculo cuando el buzón del mensaje y el caso están en espacios distintos. Dos buzones del mismo espacio seguirían pudiendo vincularse. Los 8 vínculos de hoy pasarían. No se aplica sola.
+
+Después, en el mismo orden del informe: S3 (`find_case_v1`, bloquea `BRAIN_V1`), S4, S5, S7, contraseñas filtradas y CSP. S6 sigue confirmado: mutaciones apagadas.
 
 ---
 
