@@ -49,13 +49,16 @@ La foto de las 20:37 (`48399751363`) sigue en el bucket. No trae la configuraci�
 
 ---
 
-## S1 aplicado
+## S1 y S1b aplicados
 
-Migración `revoke_anon_authenticated_motor_tables` (`20261209213131`), 21:31 UTC. `anon` y `authenticated` ya no tienen permiso sobre las 8 tablas del motor. `service_role` sí. Informe: `docs/auditorias/seguridad_superficie_2026-12-09.md`.
+- S1. Migración `revoke_anon_authenticated_motor_tables` (`20261209213131`), 21:31 UTC. `anon` y `authenticated` ya no tienen permiso sobre las 8 tablas del motor.
+- S1b. Migración `revoke_truncate_remaining_public_tables` (`20261209213747`), 21:37 UTC. `anon` perdió el acceso a las otras 14. `authenticated` ya no puede vaciar ninguna tabla de `public`. Conserva leer y escribir donde ya había regla, incluido `profiles` y `admin_events`. `service_role` no se tocó.
+
+Informe: `docs/auditorias/seguridad_superficie_2026-12-09.md`.
 
 ## Próximo paso
 
-S1b. El mismo permiso de más sigue en otras 14 tablas, seis de ellas sin ninguna regla de fila. No se quita de golpe: el sitio sí lee `profiles` y el panel lee `admin_events` con la sesión del usuario. El corte siguiente es quitar `TRUNCATE` y el acceso de `anon` donde la app no lo usa.
+S2. La API pública ya no escribe `case_messages` ni `intelligent_cases`. Falta leer el camino del servidor, que usa `service_role`, antes de cambiar código.
 
 ---
 

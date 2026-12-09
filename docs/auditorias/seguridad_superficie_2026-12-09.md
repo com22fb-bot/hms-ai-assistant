@@ -28,10 +28,22 @@ El enlace de admin siempre contesta que el correo se envió, aunque el correo no
 
 El frontend, con la sesión del usuario, lee `profiles` y, en el panel, `admin_events`. No lee las ocho tablas del motor. No aparece `service_role` en el código del frontend.
 
+## S1b aplicado
+
+Migración `revoke_truncate_remaining_public_tables`, versión `20261209213747`. El SQL está en `supabase/migrations/20261209_002_revoke_truncate_remaining_public_tables.sql`.
+
+- `anon` ya no tiene permiso en las 14 tablas que faltaban.
+- `authenticated` ya no puede vaciar ninguna tabla de `public`. En `audit_log`, `case_triage_backups`, `notifications`, `reminders`, `user_workspaces` y `users` tampoco le queda leer ni escribir: no hay reglas de fila y el sitio no las usa.
+- Siguen para un usuario entrado las lecturas y escrituras que ya tenían regla: `profiles`, `admin_events`, `alerts`, `emails`, `mail_accounts`, `tasks`, `communication_accounts`, `workspaces`, `workspace_members`, `donexto_alert_rules`, `donexto_preferences`. El panel sigue pudiendo leer, crear y editar `admin_events`.
+- `service_role` conserva todo, incluido vaciar.
+- Comprobado: ninguna tabla de `public` deja `TRUNCATE` a `anon` ni a `authenticated`.
+- Una tabla nueva creada por `postgres` ya no hereda ese vaciado. El rol interno `supabase_admin` sí lo sigue heredando: el cambio de su default respondió `permission denied` y no se forzó.
+
+No se borró ningún dato.
+
 ## Lo que sigue, en orden
 
-1. **S1b. El mismo hueco, en otras tablas.** `anon` todavía tiene `TRUNCATE` en 14 tablas: `alerts`, `audit_log`, `case_triage_backups`, `communication_accounts`, `emails`, `mail_accounts`, `notifications`, `profiles`, `reminders`, `tasks`, `user_workspaces`, `users`, `workspace_members`, `workspaces`. Seis de esas no tienen ninguna regla de fila: `audit_log`, `case_triage_backups`, `notifications`, `reminders`, `user_workspaces`, `users`. No se tocó esta noche: `authenticated` sí necesita leer `profiles` y `admin_events`. El siguiente corte es quitar `TRUNCATE` (y el `ALL` de `anon` donde la app no lo usa), sin quitar el `SELECT` que el sitio sí usa.
-2. **S2.** `case_messages` e `intelligent_cases` ya no tienen permiso para `anon` ni `authenticated`. La API pública no las escribe. El riesgo que queda es el servidor, que usa `service_role` y no se releyó línea por línea.
+1. **S2.** `case_messages` e `intelligent_cases` ya no tienen permiso para `anon` ni `authenticated`. La API pública no las escribe. El riesgo que queda es el servidor, que usa `service_role` y no se releyó línea por línea.
 3. **S3.** `find_case_v1` sin filtro de espacio. Sigue abierto. Bloquea encender `BRAIN_V1`.
 4. **S4 y S5.** OBS-05 y OBS-06, como en el tablero. No se reabrieron esta noche.
 5. **S6.** Confirmado otra vez: mutaciones apagadas.
@@ -39,4 +51,4 @@ El frontend, con la sesión del usuario, lee `profiles` y, en el panel, `admin_e
 7. **Contraseñas filtradas.** Supabase tiene apagada la revisión contra contraseñas ya publicadas. El panel permite entrar con contraseña. Conviene encenderla en Auth. No se cambió el ajuste.
 8. **CSP.** Falta en los tres sitios. Es endurecimiento, no el hueco de las tablas.
 
-Hay 41 tablas con seguridad por fila y cero reglas. En las ocho del motor eso ya no alcanza a la llave pública, porque se le quitó el permiso. En las seis sin regla y con `TRUNCATE` para `anon`, el hueco sigue.
+Hay 41 tablas con seguridad por fila y cero reglas. La llave pública y un usuario entrado ya no pueden vaciarlas. En las seis sin regla, un usuario entrado tampoco puede leerlas ni escribirlas.
