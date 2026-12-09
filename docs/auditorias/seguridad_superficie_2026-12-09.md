@@ -41,14 +41,21 @@ Migración `revoke_truncate_remaining_public_tables`, versión `20261209213747`.
 
 No se borró ningún dato.
 
+## S2 aplicado
+
+Migración `case_messages_same_workspace`, versión `20261209215043`. El SQL está en `supabase/migrations/20261209_003_case_messages_same_workspace.sql`.
+
+El disparador `trg_case_messages_same_workspace` corre antes de insertar un vínculo o de cambiar su caso o su mensaje. Rechaza la escritura si el buzón del mensaje y el caso no están en el mismo espacio, o si no se puede saber el espacio. Dos buzones del mismo espacio sí pasan. `anon` y `authenticated` no pueden llamar la función. `service_role` sí, porque el motor escribe por ahí.
+
+Ensayo en la misma base, con filas desechables ya borradas: un vínculo entre dos buzones del mismo espacio se guardó; un vínculo hacia otro espacio se rechazó; reasignar el caso también se rechazó. Después del ensayo siguen 8 vínculos reales, 0 cruces y 0 espacios de ensayo.
+
 ## Lo que sigue, en orden
 
-1. **S2, leído el 9-dic 21:45 UTC. No cerrado.** El servidor no mueve un vínculo de caso. `case_engine` inserta el vínculo solo después de comprobar que el mensaje es de esa cuenta y la cuenta es de ese espacio; si el vínculo ya apunta afuera, rechaza. `message_rules_service` borra vínculos, no los reasigna. No hay un `UPDATE` de `case_id` en el backend. `find_case` por respuesta tampoco se fía del vínculo: vuelve a filtrar por espacio. La tabla solo exige que el caso y el mensaje existan. Un `UPDATE` con la llave del servidor podría cruzar espacios. Hoy hay 8 vínculos, 0 cruces y 0 mensajes en dos casos. La regla en la tabla no se aplicó.
-2. **S3.** `find_case_v1` sin filtro de espacio. Sigue abierto. Bloquea encender `BRAIN_V1`.
-3. **S4 y S5.** OBS-05 y OBS-06, como en el tablero. No se reabrieron esta noche.
-4. **S6.** Confirmado otra vez: mutaciones apagadas.
-5. **S7.** El dashboard no debe abrirse sin verificar el correo del buzón. Sigue pendiente.
-6. **Contraseñas filtradas.** Supabase tiene apagada la revisión contra contraseñas ya publicadas. El panel permite entrar con contraseña. Conviene encenderla en Auth. No se cambió el ajuste.
-7. **CSP.** Falta en los tres sitios. Es endurecimiento, no el hueco de las tablas.
+1. **S3.** `find_case_v1` sin filtro de espacio. Sigue abierto. Bloquea encender `BRAIN_V1`.
+2. **S4 y S5.** OBS-05 y OBS-06, como en el tablero. No se reabrieron esta noche.
+3. **S6.** Confirmado otra vez: mutaciones apagadas.
+4. **S7.** El dashboard no debe abrirse sin verificar el correo del buzón. Sigue pendiente.
+5. **Contraseñas filtradas.** Supabase tiene apagada la revisión contra contraseñas ya publicadas. El panel permite entrar con contraseña. Conviene encenderla en Auth. No se cambió el ajuste.
+6. **CSP.** Falta en los tres sitios. Es endurecimiento, no el hueco de las tablas.
 
 Hay 41 tablas con seguridad por fila y cero reglas. La llave pública y un usuario entrado ya no pueden vaciarlas. En las seis sin regla, un usuario entrado tampoco puede leerlas ni escribirlas.

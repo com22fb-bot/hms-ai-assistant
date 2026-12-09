@@ -62,15 +62,15 @@ Informe: `docs/auditorias/seguridad_superficie_2026-12-09.md`.
 2. **S1b.** Migración `revoke_truncate_remaining_public_tables` (`20261209213747`), 21:37 UTC. SQL en `supabase/migrations/20261209_002_revoke_truncate_remaining_public_tables.sql`. Nota en `923c9fa`. `anon` perdió las otras 14 tablas. `authenticated` ya no puede vaciar ninguna tabla de `public`. Conserva leer y escribir donde ya había regla, incluido `profiles` y `admin_events`. Una tabla nueva creada por `postgres` ya no hereda ese vaciado. El rol `supabase_admin` sí lo sigue heredando: el cambio respondió `permission denied`.
 3. **PR #193.** Cerrado el 9-dic-2026 a las 21:43 UTC, sin fusionar. El `down.sql` de la rama `db/revoke-urgente` devolvería los permisos. No se ejecuta. La rama puede seguir existiendo.
 
-## S2, leído y no cerrado
+## S2 aplicado
 
-El servidor no reasigna `case_messages.case_id`. Inserta el vínculo solo si el mensaje es de esa cuenta y la cuenta es de ese espacio; si el vínculo ya apunta afuera, lo rechaza. La tabla no tiene esa regla: un `UPDATE` con la llave del servidor podría cruzar espacios. Hoy hay 8 vínculos, 0 cruces y 0 mensajes en dos casos.
+Migración `case_messages_same_workspace` (`20261209215043`). Un vínculo nuevo o reasignado se rechaza si el buzón y el caso no comparten espacio. Dos buzones del mismo espacio sí. Ensayo borrado al terminar. Siguen 8 vínculos y 0 cruces.
 
 ## Próximo paso
 
-Si Héctor lo pide: una regla en `case_messages` que rechace un vínculo cuando el buzón del mensaje y el caso están en espacios distintos. Dos buzones del mismo espacio seguirían pudiendo vincularse. Los 8 vínculos de hoy pasarían. No se aplica sola.
+S3. `find_case_v1` no filtra por espacio. Bloquea encender `BRAIN_V1`. No se enciende en esta pasada.
 
-Después, en el mismo orden del informe: S3 (`find_case_v1`, bloquea `BRAIN_V1`), S4, S5, S7, contraseñas filtradas y CSP. S6 sigue confirmado: mutaciones apagadas.
+Después: S4, S5, S7, contraseñas filtradas y CSP. S6 sigue confirmado: mutaciones apagadas.
 
 ---
 
