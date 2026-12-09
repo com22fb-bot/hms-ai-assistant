@@ -157,3 +157,13 @@ Motivo: el botón dependía de `beforeinstallprompt`, que no llega en iPhone/iPa
 - La heurística puede equivocarse: si Chrome tarda en ofrecer instalar (sin interacción suficiente) diría "ya está instalada" aunque no lo esté. Se limita a Chrome/Edge y espera 4 s.
 - `getInstalledRelatedApps()` solo existe en Chrome/Edge y necesita el manifest con `related_applications`.
 - La bandera de localStorage se pierde si el usuario borra los datos del sitio.
+
+### 10.4 Publicación y verificación en producción (8-dic-2026, 9:34 p. m., hora CDMX)
+- **PR:** #241 — CI en verde (test, admin-frontend, Approval Agent, Security Agent; Bugbot neutral). Fusionado con merge commit **`5824725`**. Incluye la evidencia 9.5 que estaba pendiente (commit `b1d4982`, cherry-pick de `cf0b813`).
+- **Despliegue:** el workflow "Deploy Donexto app" terminó con éxito. `/api/hms/health`: `status ok`, `commit 5824725`, `data_mutations_enabled: false`.
+- **Manifest en producción:** `related_applications: [{platform: webapp, url: https://app.donexto.com/manifest.webmanifest}]`, `prefer_related_applications: false`.
+- **Chrome headless contra producción, `?instalar=1`:**
+  - Con la bandera de instalada: el diálogo dice "Donexto ya está instalada en este dispositivo. Ábrela desde tu escritorio o menú Inicio, o con el botón «Abrir en aplicación» de la barra de direcciones." (`27_produccion_ya_instalada_dialogo.png`).
+  - Sin bandera y sin evento del navegador: a 1.5 s "Revisando si Donexto ya está instalada…"; a 6 s el mismo texto de "ya instalada" (`28_produccion_heuristica_sin_evento.png`).
+  - En ambos casos el enlace "Instalar la app" de la bienvenida no aparece.
+- **No verificado:** el comportamiento en el Chrome real de Héctor (donde sale "Abrir en aplicación"), ni en un iPhone físico.
