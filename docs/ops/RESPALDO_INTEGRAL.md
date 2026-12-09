@@ -1,6 +1,8 @@
 # Respaldo integral (BD + Storage + Auth + Git + infraestructura)
 
-Actualizado: 28-nov-2026 (retención R2: 30-nov-2026). Horarios sin cambios: diario y semanal (domingo) a las 03:00 CDMX
+Actualizado: 9-dic-2026 (punto manual 20:37 UTC; retención R2 sin cambios desde el 30-nov-2026). Horarios sin cambios: diario y semanal (domingo) a las 03:00 CDMX
+
+Punto de restauración vigente, con evidencia: `docs/auditorias/respaldo_punto_2026-12-09.md` (objeto `weekly/donexto-weekly-20261209T203737Z-r48399751363-a1.tar.gpg`, `main` `5f3b7bd`).
 (Worker `donexto-backup-cron`, 09:00 UTC) con red de seguridad de GitHub a las 06:00 CDMX.
 
 ## Qué se respalda y dónde (bucket privado R2 `donexto-backups`, AES256 con `BACKUP_PASSPHRASE`)
