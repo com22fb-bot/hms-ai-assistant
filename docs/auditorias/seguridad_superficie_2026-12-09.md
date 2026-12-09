@@ -51,7 +51,7 @@ Ensayo en la misma base, con filas desechables ya borradas: un vínculo entre do
 
 ## Lo que sigue, en orden
 
-1. **S3.** `find_case_v1` sin filtro de espacio. Sigue abierto. Bloquea encender `BRAIN_V1`.
+1. **S3, archivado.** `find_case_v1` no filtra el duplicado por espacio. No se toca mientras `BRAIN_V1` siga apagado. El cerebro de producción es el legacy. Ver `docs/auditorias/un_cerebro_2026-12-09.md`.
 2. **S4 y S5.** OBS-05 y OBS-06, como en el tablero. No se reabrieron esta noche.
 3. **S6.** Confirmado otra vez: mutaciones apagadas.
 4. **S7.** El dashboard no debe abrirse sin verificar el correo del buzón. Sigue pendiente.

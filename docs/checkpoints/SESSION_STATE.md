@@ -66,11 +66,17 @@ Informe: `docs/auditorias/seguridad_superficie_2026-12-09.md`.
 
 Migración `case_messages_same_workspace` (`20261209215043`). Un vínculo nuevo o reasignado se rechaza si el buzón y el caso no comparten espacio. Dos buzones del mismo espacio sí. Ensayo borrado al terminar. Siguen 8 vínculos y 0 cruces.
 
+## Un solo cerebro
+
+Decisión del 9-dic-2026, 22:10 UTC. Informe: `docs/auditorias/un_cerebro_2026-12-09.md`.
+
+El cerebro de producción es el motor legacy. `BRAIN_V1_ENABLED` sigue en su defecto `false`. El v1 gana el corpus sintético del CI (precisión 0.967, recall 0.983) y pierde el lote ciego 4 (44 % contra un umbral de 85 %). El seco del 7-dic, con el legacy y 1 633 correos reales, abrió 5 casos. Outlook guarda `In-Reply-To` y `References` vacíos.
+
 ## Próximo paso
 
-S3. `find_case_v1` no filtra por espacio. Bloquea encender `BRAIN_V1`. No se enciende en esta pasada.
+C1. Pedir en Microsoft Graph las cabeceras `In-Reply-To` y `References` y guardarlas. No enciende `BRAIN_V1`. Después, una familia a la vez en el motor actual: seguridad, facturas, eventos, renovaciones, medida con el mismo seco.
 
-Después: S4, S5, S7, contraseñas filtradas y CSP. S6 sigue confirmado: mutaciones apagadas.
+S4 (una regla marca el mensaje como procesado aunque la escritura falle) sigue abierto en el motor actual. S5, S7, contraseñas filtradas y CSP siguen en seguridad. S6 sigue confirmado: mutaciones apagadas. S3 queda archivado mientras v1 esté apagado.
 
 ---
 
