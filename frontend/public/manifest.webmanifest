@@ -56,5 +56,12 @@
       "form_factor": "narrow",
       "label": "Hoy en el celular (datos de ejemplo)"
     }
+  ],
+  "prefer_related_applications": false,
+  "related_applications": [
+    {
+      "platform": "webapp",
+      "url": "https://app.donexto.com/manifest.webmanifest"
+    }
   ]
 }

@@ -27,10 +27,12 @@ export type InstallInputs = {
   standalone: boolean;
   hasPrompt: boolean;
   ios: boolean;
+  /** Ya instalada según getInstalledRelatedApps, la bandera guardada o la heurística. */
+  knownInstalled?: boolean;
 };
 
 export function installMode(input: InstallInputs): InstallMode {
-  if (input.standalone) return "installed";
+  if (input.standalone || input.knownInstalled) return "installed";
   if (input.hasPrompt) return "prompt";
   if (input.ios) return "ios";
   return "manual";
@@ -156,11 +158,106 @@ export function createInstallStore() {
 
 export const installStore = createInstallStore();
 
+// ---------------------------------------------------------------------------
+// Detección de "ya instalada" aunque la pestaña del navegador no esté en modo standalone
+// (8-dic-2026 9:24 p. m.: Chrome mostraba "Abrir en aplicación" y el aviso repetía las instrucciones).
+// ---------------------------------------------------------------------------
+
+export const INSTALLED_FLAG_KEY = "donexto.pwa.installed.v1";
+/** Cuánto se espera a `beforeinstallprompt` antes de aplicar la heurística. */
+export const PROMPT_WAIT_MS = 4000;
+
+export function readInstalledFlag(storage: StorageLike | null | undefined): boolean {
+  try {
+    return storage?.getItem(INSTALLED_FLAG_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeInstalledFlag(storage: StorageLike | null | undefined): void {
+  try {
+    storage?.setItem(INSTALLED_FLAG_KEY, "1");
+  } catch {
+    /* almacenamiento bloqueado */
+  }
+}
+
+/** Navegador Chromium (Chrome, Edge, Android Chrome) que sí dispara `beforeinstallprompt`. */
+export function isChromiumBrowser(ua: string): boolean {
+  return /Chrome\/|Chromium\/|Edg\//.test(ua) && !/Firefox|FxiOS|OPR\//.test(ua) && !/CriOS|EdgiOS/.test(ua);
+}
+
+/**
+ * Heurística: en Chrome/Edge de escritorio o Android, si ya pasó el tiempo de espera y no llegó
+ * `beforeinstallprompt`, es probable que ya esté instalada (Chrome no ofrece instalar dos veces).
+ */
+export function heuristicProbablyInstalled(input: {
+  chromium: boolean;
+  ios: boolean;
+  hasPrompt: boolean;
+  waited: boolean;
+}): boolean {
+  return input.chromium && !input.ios && input.waited && !input.hasPrompt;
+}
+
+type RelatedAppsNavigator = Navigator & {
+  getInstalledRelatedApps?: () => Promise<Array<{ platform?: string; url?: string }>>;
+};
+
+/** `getInstalledRelatedApps()` (Chrome/Edge). Devuelve null si el navegador no lo soporta o falla. */
+export async function checkInstalledRelatedApps(nav: Navigator): Promise<boolean | null> {
+  const fn = (nav as RelatedAppsNavigator).getInstalledRelatedApps;
+  if (typeof fn !== "function") return null;
+  try {
+    const apps = await fn.call(nav);
+    return Array.isArray(apps) && apps.some((a) => a.platform === "webapp");
+  } catch {
+    return null;
+  }
+}
+
 let captureStarted = false;
 /** Se llama una vez desde el layout (todas las rutas). Idempotente. */
 export function startInstallCapture(win: Window): void {
   if (captureStarted) return;
   captureStarted = true;
   win.addEventListener("beforeinstallprompt", (event) => installStore.capture(event));
-  win.addEventListener("appinstalled", () => installStore.markInstalled());
+  win.addEventListener("appinstalled", () => {
+    installStore.markInstalled();
+    writeInstalledFlag(safeLocalStorage(win));
+  });
+}
+
+function safeLocalStorage(win: Window): Storage | null {
+  try {
+    return win.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Revisa si la app ya está instalada por fuera de esta pestaña:
+ *  1. bandera guardada (evento appinstalled o arranque previo en modo standalone),
+ *  2. arranque actual en modo standalone (se guarda la bandera),
+ *  3. getInstalledRelatedApps().
+ * Devuelve true/false; null si no se puede saber.
+ */
+export async function detectInstalledElsewhere(win: Window): Promise<boolean | null> {
+  const storage = safeLocalStorage(win);
+  if (readInstalledFlag(storage)) return true;
+  let standalone = false;
+  try {
+    standalone =
+      win.matchMedia("(display-mode: standalone)").matches ||
+      Boolean((win.navigator as Navigator & { standalone?: boolean }).standalone);
+  } catch {
+    standalone = false;
+  }
+  if (standalone) {
+    writeInstalledFlag(storage);
+    return true;
+  }
+  return checkInstalledRelatedApps(win.navigator);
 }

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -121,4 +122,104 @@ test("el service worker solo se registra en producción (o con bandera) y en con
   assert.equal(shouldRegisterServiceWorker({ nodeEnv: "development", hasServiceWorker: true, secure: true, forceDev: true }), true);
   assert.equal(shouldRegisterServiceWorker({ nodeEnv: "production", hasServiceWorker: false, secure: true }), false);
   assert.equal(shouldRegisterServiceWorker({ nodeEnv: "production", hasServiceWorker: true, secure: false }), false);
+});
+
+// ---- Detección de "ya instalada" (8-dic-2026 9:24 p. m.) ----
+import {
+  INSTALLED_FLAG_KEY,
+  checkInstalledRelatedApps,
+  detectInstalledElsewhere,
+  heuristicProbablyInstalled,
+  isChromiumBrowser,
+  readInstalledFlag,
+  writeInstalledFlag,
+} from "./pwaInstall.ts";
+
+const CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
+const EDGE = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 Edg/130.0";
+const FIREFOX = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:130.0) Gecko/20100101 Firefox/130.0";
+const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
+
+function memInstalled() {
+  const m = new Map<string, string>();
+  return {
+    getItem: (k: string) => m.get(k) ?? null,
+    setItem: (k: string, v: string) => void m.set(k, v),
+    removeItem: (k: string) => void m.delete(k),
+    m,
+  };
+}
+
+test("modo installed también cuando se sabe por otra vía (knownInstalled)", () => {
+  assert.equal(installMode({ standalone: false, hasPrompt: false, ios: false, knownInstalled: true }), "installed");
+  assert.equal(installMode({ standalone: false, hasPrompt: true, ios: false, knownInstalled: true }), "installed");
+  assert.equal(installMode({ standalone: false, hasPrompt: false, ios: false }), "manual");
+});
+
+test("reconoce Chromium (Chrome/Edge) y descarta Firefox e iOS", () => {
+  assert.equal(isChromiumBrowser(CHROME), true);
+  assert.equal(isChromiumBrowser(EDGE), true);
+  assert.equal(isChromiumBrowser(FIREFOX), false);
+  assert.equal(isChromiumBrowser(IPHONE), false);
+});
+
+test("heurística: Chrome sin beforeinstallprompt tras la espera = probablemente instalada; antes de la espera o con evento, no", () => {
+  assert.equal(heuristicProbablyInstalled({ chromium: true, ios: false, hasPrompt: false, waited: true }), true);
+  assert.equal(heuristicProbablyInstalled({ chromium: true, ios: false, hasPrompt: false, waited: false }), false);
+  assert.equal(heuristicProbablyInstalled({ chromium: true, ios: false, hasPrompt: true, waited: true }), false);
+  assert.equal(heuristicProbablyInstalled({ chromium: false, ios: false, hasPrompt: false, waited: true }), false);
+  assert.equal(heuristicProbablyInstalled({ chromium: true, ios: true, hasPrompt: false, waited: true }), false);
+});
+
+test("bandera de instalada en localStorage", () => {
+  const s = memInstalled();
+  assert.equal(readInstalledFlag(s), false);
+  writeInstalledFlag(s);
+  assert.equal(s.m.get(INSTALLED_FLAG_KEY), "1");
+  assert.equal(readInstalledFlag(s), true);
+});
+
+test("getInstalledRelatedApps: true si hay una app webapp, false si no hay, null si no existe", async () => {
+  assert.equal(await checkInstalledRelatedApps({ getInstalledRelatedApps: async () => [{ platform: "webapp" }] } as never), true);
+  assert.equal(await checkInstalledRelatedApps({ getInstalledRelatedApps: async () => [] } as never), false);
+  assert.equal(await checkInstalledRelatedApps({} as never), null);
+  assert.equal(await checkInstalledRelatedApps({ getInstalledRelatedApps: async () => { throw new Error("x"); } } as never), null);
+});
+
+test("detectInstalledElsewhere: bandera guardada, arranque standalone y apps relacionadas", async () => {
+  const mk = (opts: { flag?: boolean; standalone?: boolean; related?: Array<{ platform: string }> }) => {
+    const s = memInstalled();
+    if (opts.flag) s.setItem(INSTALLED_FLAG_KEY, "1");
+    return {
+      s,
+      win: {
+        localStorage: s,
+        matchMedia: () => ({ matches: Boolean(opts.standalone) }),
+        navigator: opts.related ? { getInstalledRelatedApps: async () => opts.related } : {},
+      } as never,
+    };
+  };
+  assert.equal(await detectInstalledElsewhere(mk({ flag: true }).win), true);
+  const st = mk({ standalone: true });
+  assert.equal(await detectInstalledElsewhere(st.win), true);
+  assert.equal(readInstalledFlag(st.s), true, "el arranque standalone guarda la bandera");
+  assert.equal(await detectInstalledElsewhere(mk({ related: [{ platform: "webapp" }] }).win), true);
+  assert.equal(await detectInstalledElsewhere(mk({ related: [] }).win), false);
+  assert.equal(await detectInstalledElsewhere(mk({}).win), null);
+});
+
+test("manifest declara related_applications webapp y prefer_related_applications=false (requisito de getInstalledRelatedApps)", () => {
+  const m = JSON.parse(readFileSync(new URL("../../public/manifest.webmanifest", import.meta.url), "utf8"));
+  assert.equal(m.prefer_related_applications, false);
+  assert.ok(m.related_applications.some((a: { platform: string; url: string }) => a.platform === "webapp" && /manifest\.webmanifest$/.test(a.url)));
+});
+
+test("el texto de 'ya instalada' indica dónde abrirla y el enlace de la bienvenida y el aviso se ocultan si está instalada o aún se revisa", async () => {
+  const copy = readFileSync(new URL("./copy.ts", import.meta.url), "utf8");
+  assert.match(copy, /Donexto ya está instalada en este dispositivo\. Ábrela desde tu escritorio o menú Inicio, o con el botón «Abrir en aplicación» de la barra de direcciones\./);
+  assert.match(copy, /Donexto ya está instalada en este dispositivo\. Ábrela desde tu pantalla de inicio\./);
+  const login = readFileSync(new URL("../../components/pwa/InstallLoginLink.tsx", import.meta.url), "utf8");
+  assert.match(login, /mode === "installed" \|\| \(checking && mode !== "prompt"\)/);
+  const banner = readFileSync(new URL("../../components/pwa/InstallBanner.tsx", import.meta.url), "utf8");
+  assert.match(banner, /checking && mode !== "prompt"/);
 });

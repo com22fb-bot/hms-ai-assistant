@@ -119,3 +119,31 @@ Motivo: el botón dependía de `beforeinstallprompt`, que no llega en iPhone/iPa
 ### 9.4 Límites
 - En iPhone/iPad la instalación siempre es manual (Safari no permite instalar desde la web con un botón).
 - Firefox de escritorio no instala PWA; solo se muestran instrucciones.
+
+---
+
+## 10. Seguimiento 8-dic-2026, 9:25 p. m. (hora CDMX): aviso de "ya instalada"
+
+**Autorización:** Héctor, 8-dic 9:24 p. m. (una sola confirmación): "…corrige el aviso de ya instalada".
+**Problema:** en su PC, Chrome mostraba "Abrir en aplicación" en la barra de direcciones (Donexto ya instalada), pero el diálogo de `app.donexto.com/?instalar=1` abierto en la pestaña del navegador repetía "haz clic en el ícono de instalar…". La pestaña del navegador no está en modo standalone aunque la app esté instalada, así que no se detectaba.
+
+### 10.1 Arreglo
+- **Manifest:** `related_applications` con `platform: "webapp"` y la URL del manifest, y `prefer_related_applications: false` (requisito de `getInstalledRelatedApps()`).
+- **`getInstalledRelatedApps()`** cuando el navegador lo tiene (Chrome/Edge).
+- **Bandera en localStorage** `donexto.pwa.installed.v1`: se guarda con el evento `appinstalled` y en cada arranque en modo standalone.
+- **Heurística:** en Chrome/Edge de escritorio o Android, si tras 4 s no llega `beforeinstallprompt`, se trata como probablemente instalada. No aplica a Firefox ni a iOS.
+- **Mientras se revisa** (antes de los 4 s) el diálogo dice "Revisando si Donexto ya está instalada…", para no mostrar instrucciones equivocadas.
+- **Si está instalada (o probablemente):** el diálogo dice "Donexto ya está instalada en este dispositivo. Ábrela desde tu escritorio o menú Inicio, o con el botón «Abrir en aplicación» de la barra de direcciones." En Android: "…Ábrela desde tu pantalla de inicio."
+- **Enlace de la bienvenida y aviso descartable:** ocultos si ya está instalada o mientras se revisa.
+
+### 10.2 Pruebas
+- Suite del frontend: 362 de 362 (8 nuevas: knownInstalled, Chromium vs Firefox/iOS, heurística, bandera, getInstalledRelatedApps, detectInstalledElsewhere, manifest, textos y ocultamiento). `tsc` sin errores.
+- Build local + Chrome headless:
+  - Con la bandera guardada: el diálogo dice "ya está instalada…" desde el inicio y el enlace de la bienvenida no aparece.
+  - Sin bandera y sin evento del navegador: a 1.5 s dice "Revisando…"; a 6 s dice "ya está instalada…".
+  - Android con la bandera: "…Ábrela desde tu pantalla de inicio."
+
+### 10.3 Límites
+- La heurística puede equivocarse: si Chrome tarda en ofrecer instalar (sin interacción suficiente) diría "ya está instalada" aunque no lo esté. Se limita a Chrome/Edge y espera 4 s.
+- `getInstalledRelatedApps()` solo existe en Chrome/Edge y necesita el manifest con `related_applications`.
+- La bandera de localStorage se pierde si el usuario borra los datos del sitio.

@@ -14,8 +14,12 @@ export type InstallTexts = {
   androidSteps: string;
   desktopSteps: string;
   installedText: string;
+  /** "Ya instalada" con indicación de dónde abrirla (escritorio / Android). */
+  installedDesktop: string;
+  installedMobile: string;
   note: string;
   closeLabel: string;
+  checking: string;
   howTo: string;
 };
 
@@ -27,22 +31,27 @@ export function stepsFor(platform: InstallPlatform, t: InstallTexts): string {
 
 /** Texto que corresponde al estado actual. */
 export function installStatusText(mode: string, platform: InstallPlatform, t: InstallTexts): string {
-  if (mode === "installed") return t.installedText;
+  if (mode === "installed") {
+    if (platform === "desktop") return t.installedDesktop;
+    if (platform === "android") return t.installedMobile;
+    return t.installedText;
+  }
   if (mode === "prompt") return t.help;
   return stepsFor(platform, t);
 }
 
 /** Contenido común: ícono, título, texto según estado y botón si el navegador ofrece instalar. */
 export function InstallBody({ texts }: { texts: InstallTexts }) {
-  const { mode, platform, install } = useInstallPrompt();
+  const { mode, platform, install, checking } = useInstallPrompt();
+  const pending = checking && mode !== "installed" && mode !== "prompt";
   const icon = mode === "installed" ? <Check className="i" /> : platform === "ios" ? <Share className="i" /> : <Download className="i" />;
   return (
     <>
       <span className="ic" aria-hidden="true">{icon}</span>
       <div>
         <div className="t">{texts.title}</div>
-        <div className="d" data-testid="pwa-install-text">{installStatusText(mode, platform, texts)}</div>
-        {mode !== "installed" ? <div className="d pwa-install-note">{texts.note}</div> : null}
+        <div className="d" data-testid="pwa-install-text">{pending ? texts.checking : installStatusText(mode, platform, texts)}</div>
+        {mode !== "installed" && !pending ? <div className="d pwa-install-note">{texts.note}</div> : null}
       </div>
       {mode === "prompt" ? (
         <button type="button" className="btn primary sm" data-testid="pwa-install-settings-button" onClick={() => void install()}>

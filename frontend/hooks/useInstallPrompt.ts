@@ -11,6 +11,10 @@ import {
   installMode,
   installStore,
   readInstallDismissed,
+  PROMPT_WAIT_MS,
+  detectInstalledElsewhere,
+  heuristicProbablyInstalled,
+  isChromiumBrowser,
   startInstallCapture,
   writeInstallDismissed,
   type InstallMode,
@@ -29,6 +33,9 @@ export function useInstallPrompt() {
   const [ready, setReady] = useState(false);
   const [dismissed, setDismissed] = useState(true);
   const [platform, setPlatform] = useState<InstallPlatform>("desktop");
+  const [knownInstalled, setKnownInstalled] = useState(false);
+  const [waited, setWaited] = useState(false);
+  const [relatedChecked, setRelatedChecked] = useState(false);
 
   useEffect(() => {
     startInstallCapture(window);
@@ -36,9 +43,16 @@ export function useInstallPrompt() {
     const recompute = () => {
       const device = detectDevice();
       setPlatform(installPlatform({ ios: device.ios, android: device.android }));
+      const heuristic = heuristicProbablyInstalled({
+        chromium: isChromiumBrowser(navigator.userAgent),
+        ios: device.ios,
+        hasPrompt: installStore.hasPrompt(),
+        waited,
+      });
       setMode(
         installMode({
           standalone: device.standalone || installStore.isInstalled(),
+          knownInstalled: knownInstalled || heuristic,
           hasPrompt: installStore.hasPrompt(),
           ios: device.ios,
         }),
@@ -50,13 +64,22 @@ export function useInstallPrompt() {
       setReady(true);
     });
     const unsubscribe = installStore.subscribe(recompute);
+    let cancelled = false;
+    void detectInstalledElsewhere(window).then((installed) => {
+      if (cancelled) return;
+      if (installed) setKnownInstalled(true);
+      setRelatedChecked(true);
+    });
+    const timer = window.setTimeout(() => setWaited(true), PROMPT_WAIT_MS);
     media.addEventListener?.("change", recompute);
     return () => {
       window.cancelAnimationFrame(frame);
       unsubscribe();
       media.removeEventListener?.("change", recompute);
+      cancelled = true;
+      window.clearTimeout(timer);
     };
-  }, []);
+  }, [knownInstalled, waited]);
 
   const install = useCallback(async () => {
     const outcome = await installStore.prompt();
@@ -84,6 +107,8 @@ export function useInstallPrompt() {
     install,
     dismiss,
     reset,
+    // Todavía no se sabe si ya está instalada (se espera el aviso del navegador o la consulta de apps relacionadas).
+    checking: !knownInstalled && (!waited || !relatedChecked),
     showBanner: ready && !dismissed && bannerEligible(mode),
   };
 }

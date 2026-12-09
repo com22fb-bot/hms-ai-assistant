@@ -7,8 +7,8 @@ import { installStatusText, type InstallTexts } from "@/components/pwa/InstallIn
 
 /** Aviso discreto y descartable (por dispositivo). Aparece siempre que la app no esté instalada, con botón o con instrucciones. */
 export function InstallBanner({ texts, dismissLabel }: { texts: InstallTexts; dismissLabel: string }) {
-  const { mode, platform, showBanner, install, dismiss } = useInstallPrompt();
-  if (!showBanner) return null;
+  const { mode, platform, showBanner, install, dismiss, checking } = useInstallPrompt();
+  if (!showBanner || (checking && mode !== "prompt")) return null;
   const title = texts.title;
   const installLabel = texts.installLabel;
   return (

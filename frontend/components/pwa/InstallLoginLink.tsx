@@ -13,9 +13,9 @@ import { nx, type NxKey } from "@/lib/nucleo/copy";
 export function InstallLoginLink() {
   const { language } = useLanguage();
   const t = (key: NxKey) => nx(language, key);
-  const { mode, ready, install } = useInstallPrompt();
+  const { mode, ready, install, checking } = useInstallPrompt();
   const [open, setOpen] = useState(false);
-  if (!ready || mode === "installed") return null;
+  if (!ready || mode === "installed" || (checking && mode !== "prompt")) return null;
   return (
     <>
       <button type="button" className="pwa-login-link" data-testid="pwa-install-login-link" onClick={() => {
