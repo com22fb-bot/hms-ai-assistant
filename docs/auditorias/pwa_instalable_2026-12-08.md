@@ -120,6 +120,16 @@ Motivo: el botón dependía de `beforeinstallprompt`, que no llega en iPhone/iPa
 - En iPhone/iPad la instalación siempre es manual (Safari no permite instalar desde la web con un botón).
 - Firefox de escritorio no instala PWA; solo se muestran instrucciones.
 
+### 9.5 Publicación y verificación en producción (8-dic-2026, 9:09–9:15 p. m., hora CDMX)
+- **PR:** #240 — CI en verde (test, admin-frontend, Approval Agent, Security Agent; Bugbot neutral). Fusionado con merge commit **`3001db6`**.
+- **App (Cloudflare Worker):** el workflow "Deploy Donexto app" terminó con éxito. `/api/hms/health`: `status ok`, `commit 3001db6`, `data_mutations_enabled: false`.
+- **sw.js en producción:** HTTP 200, `text/javascript`, `no-cache, no-store, must-revalidate`; contiene `SW_VERSION = "v2"` y `OFFLINE_URL = "/offline"`.
+- **/offline:** HTTP 200 `text/html`, sin redirección, título "Sin conexión · Donexto". `/offline.html` sigue redirigiendo (307) a `/offline`; ya no se usa.
+- **Sin conexión en Chrome headless contra producción:** la caché es `donexto-shell-v2` con `/offline` guardado (`redirected: false`) y, al cortar la red, se muestra la pantalla "Sin conexión" de Donexto (`18_produccion_sin_conexion.png`).
+- **Landing (Cloudflare Pages, proyecto `donexto`, rama `main`):** desplegada con `deploy-production.sh`. Deployment de producción `961c50bc`. www.donexto.com muestra 3 enlaces "Instalar la app" (barra superior, hero y sección final); donexto.com redirige (301) a www.
+- **Bienvenida de app.donexto.com:** enlace "Instalar la app" visible en escritorio y en iPhone (`17_…`, `21_…`). `?instalar=1` abre las instrucciones: iPhone «Compartir › Agregar a pantalla de inicio» (`22_…`); escritorio «ícono de instalar de la barra de direcciones» (`23_…`).
+- **No verificado:** la sección de Configuración › Apariencia dentro de la app con sesión iniciada (no se inició sesión); se comprobó en la vista de diseño local (`11_…`, `12_…`). Instalación real en un iPhone físico.
+
 ---
 
 ## 10. Seguimiento 8-dic-2026, 9:25 p. m. (hora CDMX): aviso de "ya instalada"
