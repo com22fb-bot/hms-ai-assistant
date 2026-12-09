@@ -49,9 +49,13 @@ La foto de las 20:37 (`48399751363`) sigue en el bucket. No trae la configuraci�
 
 ---
 
+## S1 aplicado
+
+Migración `revoke_anon_authenticated_motor_tables` (`20261209213131`), 21:31 UTC. `anon` y `authenticated` ya no tienen permiso sobre las 8 tablas del motor. `service_role` sí. Informe: `docs/auditorias/seguridad_superficie_2026-12-09.md`.
+
 ## Próximo paso
 
-S1. El REVOKE del PR #193 (borrador): `anon` y `authenticated` tienen ALL, incluido TRUNCATE, en 8 tablas del motor. No se aplica sin autorización expresa de Héctor. El volcado de las 21:11 es la red anterior a esa migración.
+S1b. El mismo permiso de más sigue en otras 14 tablas, seis de ellas sin ninguna regla de fila. No se quita de golpe: el sitio sí lee `profiles` y el panel lee `admin_events` con la sesión del usuario. El corte siguiente es quitar `TRUNCATE` y el acceso de `anon` donde la app no lo usa.
 
 ---
 
