@@ -55,6 +55,9 @@ _PUBLIC_PATHS = {
     "/auth/microsoft/callback",
     "/auth/login/resolve",
     "/auth/login/waitlist",
+    # Código por correo: el código de 6 dígitos es la prueba, no una sesión.
+    "/auth/login/code/request",
+    "/auth/login/code/verify",
     # Primer acceso iCloud: el IMAP de la contraseña de app es la prueba.
     # Con sesión, el handler exige que el correo coincida.
     "/auth/icloud/connect",

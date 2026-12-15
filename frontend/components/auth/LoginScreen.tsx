@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { FormEvent, useEffect, useRef, useState } from "react";
 
+import { EmailCodeLoginForm } from "@/components/auth/EmailCodeLoginForm";
 import { GmailConnectNotice } from "@/components/auth/GmailConnectNotice";
 import { GmailAppPasswordGuide } from "@/components/auth/GmailAppPasswordGuide";
 import { GmailImapConnectForm } from "@/components/auth/GmailImapConnectForm";
@@ -30,6 +31,7 @@ import {
   type AuthGateNext,
 } from "@/lib/loginGate";
 import { consumeVerifyLinkError } from "@/lib/donextoVerifyLink";
+import { emailCodeText, offersEmailCode } from "@/lib/emailCodeLogin";
 import { verifyLinkErrorText } from "@/lib/i18n/messages";
 import {
   isBrowserNetworkError,
@@ -96,13 +98,15 @@ type LoginScreenProps = {
   onYahooSession?: (accessToken: string, refreshToken: string) => Promise<void>;
 };
 
-type GateStep = "email" | "confirm" | "waitlist" | "icloud" | "yahoo" | "gmail";
+type GateStep = "email" | "confirm" | "waitlist" | "icloud" | "yahoo" | "gmail" | "code";
 
 type ResolvePayload = {
   next?: string;
   provider?: string;
   message?: string;
   suggested_email?: string | null;
+  /** Cuenta existente con buzón conectado: puede entrar con código por correo. */
+  email_code_available?: boolean;
   detail?: { message?: string } | string;
 };
 
@@ -131,6 +135,8 @@ export function LoginScreen({
     setGmailUseOauth(false);
   }
   const [suggestedEmail, setSuggestedEmail] = useState<string | null>(null);
+  // Respuesta de resolve guardada para «Conectar el buzón otra vez».
+  const [codePayload, setCodePayload] = useState<ResolvePayload | null>(null);
   const [waitlistProvider, setWaitlistProvider] = useState("Gmail");
   const [waitlistKind, setWaitlistKind] = useState<"coming_soon" | "company">(
     "coming_soon",
@@ -408,48 +414,84 @@ export function LoginScreen({
     resetAlerts();
     try {
       const payload = await resolvePayload(address);
-      const exists = accountExistsFromResolveNext(payload.next);
-      const gate = gateNextAfterResolve(
-        exists ? "login" : "signup",
-        exists,
-        payload.next,
-        payload.provider,
-      );
-      if (gate === "icloud_connect" || gate === "yahoo_connect" || gate === "gmail_notice") {
-        setStep(gate === "icloud_connect" ? "icloud" : gate === "yahoo_connect" ? "yahoo" : "gmail");
+      if (offersEmailCode(payload)) {
+        // Cuenta ya confirmada y con buzón conectado: entrar con código por
+        // correo es lo predeterminado. Conectar el buzón queda como opción.
+        setCodePayload(payload);
         setBusy(false);
         setOauthBusy(null);
         setError(null);
         setMessage(null);
+        setStep("code");
         return;
       }
-      if (handleComingSoonGate(gate, payload)) {
-        return;
-      }
-      if (gate === "fix_domain") {
-        stopWithDomain(payload, true);
-        return;
-      }
-      if (gate === "confirm_first_time") {
-        setBusy(false);
-        setOauthBusy(null);
-        setError(null);
-        setMessage(null);
-        setStep("confirm");
-        return;
-      }
-      const oauth = oauthFromResolveNext(payload.next);
-      if (oauth) {
-        await startOAuth(oauth, address, "login");
-        return;
-      }
-      showStayOnEmail(L("noActiveService"), true);
+      await routeResolved(address, payload);
     } catch (requestError) {
       setError(friendlyError(requestError, L("continueFailed")));
       setBusy(false);
       setOauthBusy(null);
       setStep("email");
     }
+  }
+
+  async function connectMailboxInstead() {
+    const address = email.trim().toLowerCase();
+    const payload = codePayload;
+    setCodePayload(null);
+    if (!payload) {
+      setStep("email");
+      focusEmail();
+      return;
+    }
+    setBusy(true);
+    resetAlerts();
+    try {
+      await routeResolved(address, payload);
+    } catch (requestError) {
+      setError(friendlyError(requestError, L("continueFailed")));
+      setBusy(false);
+      setOauthBusy(null);
+      setStep("email");
+    }
+  }
+
+  async function routeResolved(address: string, payload: ResolvePayload) {
+    const exists = accountExistsFromResolveNext(payload.next);
+    const gate = gateNextAfterResolve(
+      exists ? "login" : "signup",
+      exists,
+      payload.next,
+      payload.provider,
+    );
+    if (gate === "icloud_connect" || gate === "yahoo_connect" || gate === "gmail_notice") {
+      setStep(gate === "icloud_connect" ? "icloud" : gate === "yahoo_connect" ? "yahoo" : "gmail");
+      setBusy(false);
+      setOauthBusy(null);
+      setError(null);
+      setMessage(null);
+      return;
+    }
+    if (handleComingSoonGate(gate, payload)) {
+      return;
+    }
+    if (gate === "fix_domain") {
+      stopWithDomain(payload, true);
+      return;
+    }
+    if (gate === "confirm_first_time") {
+      setBusy(false);
+      setOauthBusy(null);
+      setError(null);
+      setMessage(null);
+      setStep("confirm");
+      return;
+    }
+    const oauth = oauthFromResolveNext(payload.next);
+    if (oauth) {
+      await startOAuth(oauth, address, "login");
+      return;
+    }
+    showStayOnEmail(L("noActiveService"), true);
   }
 
   async function continueWithEmail(event: FormEvent<HTMLFormElement>) {
@@ -722,7 +764,9 @@ export function LoginScreen({
   const connectingYahoo = step === "yahoo";
   const connectingGmail = step === "gmail";
   const showGmailImap = connectingGmail && !gmailUseOauth;
-  const connectingMailbox = connectingIcloud || connectingYahoo || connectingGmail;
+  const enteringWithCode = step === "code";
+  const connectingMailbox =
+    connectingIcloud || connectingYahoo || connectingGmail || enteringWithCode;
   const displayEmail = email.trim().toLowerCase();
   const waitlistBody =
     waitlistKind === "company"
@@ -779,7 +823,9 @@ export function LoginScreen({
 
           <header className="dx-login__heading">
             <h2 id="dx-login-title" className="dx-login__title">
-              {connectingIcloud
+              {enteringWithCode
+                ? emailCodeText(language, "title")
+                : connectingIcloud
                 ? icloudText(language, "title")
                 : connectingYahoo
                   ? mailboxNoticeText(language, "yahooTitle")
@@ -793,7 +839,7 @@ export function LoginScreen({
                     ? L("confirmTitle")
                     : L("title")}
             </h2>
-            {showGmailImap ? null : connectingIcloud || connectingYahoo || connectingGmail ? (
+            {showGmailImap || enteringWithCode ? null : connectingIcloud || connectingYahoo || connectingGmail ? (
               <p className="dx-login__slogan">
                 {connectingIcloud
                   ? icloudText(language, "intro")
@@ -839,6 +885,26 @@ export function LoginScreen({
               <CheckCircle2 size={18} />
               <span>{message}</span>
             </div>
+          ) : null}
+
+          {enteringWithCode ? (
+            <EmailCodeLoginForm
+              email={displayEmail}
+              onSession={async (access, refresh) => {
+                const adopt = onYahooSession || onIcloudSession;
+                if (!adopt) {
+                  throw new Error(L("continueFailed"));
+                }
+                await adopt(access, refresh);
+              }}
+              onUseMailbox={() => {
+                void connectMailboxInstead();
+              }}
+              onChangeEmail={() => {
+                setCodePayload(null);
+                goChangeEmail();
+              }}
+            />
           ) : null}
 
           {connectingIcloud ? (
