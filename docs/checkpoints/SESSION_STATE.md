@@ -16,6 +16,12 @@ CP-2026-12-09-002
 
 Este archivo es el punto de entrada. Léelo junto con `docs/auditorias/INDICE.md` y `docs/auditorias/seguridad_superficie_2026-12-09.md`. El chat no se hereda. Cada paso cerrado de esta noche está en `main`.
 
+## 15 de diciembre de 2026
+
+Se registró en el repositorio la migración `20261210145748_admin_purge_keeps_admin_email`, aplicada directamente en producción el 10 de diciembre. Detalle en `docs/auditorias/migracion_admin_purge_2026-12-15.md`. No cambia la app ni la base.
+
+---
+
 ## Rama de trabajo
 
 `main`. El código de la app sigue en `5f3b7bd5dbdfb17601538f49272d00e434d03598`. Los commits de esta noche solo documentan y registran el SQL ya aplicado en la base. No cambian el comportamiento de la app.
