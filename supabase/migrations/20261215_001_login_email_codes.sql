@@ -4,7 +4,7 @@
 -- en claro. Solo la usa el backend con service role; anon y authenticated
 -- no tienen acceso. Son datos de autenticación, no datos de correo, así que
 -- no dependen de HMS_DATA_MUTATIONS_ENABLED (igual que oauth_states).
--- Reversión: supabase/rollbacks/20261208_001_login_email_codes_rollback.sql
+-- Reversión: supabase/rollbacks/20261215_001_login_email_codes_rollback.sql
 
 create table if not exists public.login_email_codes (
   id uuid primary key default gen_random_uuid(),
