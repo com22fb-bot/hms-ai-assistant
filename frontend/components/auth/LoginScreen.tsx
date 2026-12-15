@@ -135,8 +135,6 @@ export function LoginScreen({
     setGmailUseOauth(false);
   }
   const [suggestedEmail, setSuggestedEmail] = useState<string | null>(null);
-  // Respuesta de resolve guardada para «Conectar el buzón otra vez».
-  const [codePayload, setCodePayload] = useState<ResolvePayload | null>(null);
   const [waitlistProvider, setWaitlistProvider] = useState("Gmail");
   const [waitlistKind, setWaitlistKind] = useState<"coming_soon" | "company">(
     "coming_soon",
@@ -416,8 +414,9 @@ export function LoginScreen({
       const payload = await resolvePayload(address);
       if (offersEmailCode(payload)) {
         // Cuenta ya confirmada y con buzón conectado: entrar con código por
-        // correo es lo predeterminado. Conectar el buzón queda como opción.
-        setCodePayload(payload);
+        // correo es el único camino. No se ofrece volver a conectar el buzón:
+        // la cuenta ya tiene un buzón activo (si perdiera la autorización, el
+        // aviso «Vuelve a conectar» aparece dentro de la app).
         setBusy(false);
         setOauthBusy(null);
         setError(null);
@@ -425,27 +424,6 @@ export function LoginScreen({
         setStep("code");
         return;
       }
-      await routeResolved(address, payload);
-    } catch (requestError) {
-      setError(friendlyError(requestError, L("continueFailed")));
-      setBusy(false);
-      setOauthBusy(null);
-      setStep("email");
-    }
-  }
-
-  async function connectMailboxInstead() {
-    const address = email.trim().toLowerCase();
-    const payload = codePayload;
-    setCodePayload(null);
-    if (!payload) {
-      setStep("email");
-      focusEmail();
-      return;
-    }
-    setBusy(true);
-    resetAlerts();
-    try {
       await routeResolved(address, payload);
     } catch (requestError) {
       setError(friendlyError(requestError, L("continueFailed")));
@@ -897,11 +875,7 @@ export function LoginScreen({
                 }
                 await adopt(access, refresh);
               }}
-              onUseMailbox={() => {
-                void connectMailboxInstead();
-              }}
               onChangeEmail={() => {
-                setCodePayload(null);
                 goChangeEmail();
               }}
             />

@@ -53,7 +53,7 @@ test("backend error codes map to translated messages", () => {
 test("every language has every text and no raw keys", () => {
   const keys: EmailCodeCopyKey[] = [
     "title", "intro", "send", "sending", "sent", "codeLabel", "enter", "entering", "resend",
-    "resendIn", "useMailbox", "changeEmail", "privacy", "bad_code", "expired", "too_many_attempts",
+    "resendIn", "changeEmail", "privacy", "bad_code", "expired", "too_many_attempts",
     "rate_limited", "login_code_unavailable", "login_code_session_failed", "network",
   ];
   for (const lang of LANGS) {
@@ -73,5 +73,23 @@ test("generic sent message does not reveal whether the account exists", () => {
   for (const lang of LANGS) {
     const sent = emailCodeText(lang, "sent");
     assert.ok(/^(Si|If|Se)\b/.test(sent), `${lang} must be conditional: ${sent}`);
+  }
+});
+
+test("la pantalla «Entra con un código» no ofrece volver a conectar el buzón", async () => {
+  const { readFileSync } = await import("node:fs");
+  const form = readFileSync(new URL("../components/auth/EmailCodeLoginForm.tsx", import.meta.url), "utf8");
+  const screen = readFileSync(new URL("../components/auth/LoginScreen.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(form, /useMailbox|onUseMailbox/);
+  assert.doesNotMatch(screen, /connectMailboxInstead|onUseMailbox|codePayload/);
+  // Sigue existiendo «Usar otro correo» y el envío del código.
+  assert.match(form, /T\("changeEmail"\)/);
+  assert.match(form, /T\("send"\)/);
+  for (const lang of LANGS) {
+    assert.doesNotMatch(
+      emailCodeText(lang, "login_code_unavailable"),
+      /conectar|connect|reconnect|ricolleg|caixa de novo|boîte/i,
+      lang,
+    );
   }
 });

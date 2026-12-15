@@ -21,7 +21,6 @@ import { isBrowserNetworkError, postPublicHms } from "@/lib/publicHms";
 type EmailCodeLoginFormProps = {
   email: string;
   onSession: (accessToken: string, refreshToken: string) => Promise<void>;
-  onUseMailbox: () => void;
   onChangeEmail: () => void;
 };
 
@@ -32,7 +31,6 @@ type EmailCodeLoginFormProps = {
 export function EmailCodeLoginForm({
   email,
   onSession,
-  onUseMailbox,
   onChangeEmail,
 }: EmailCodeLoginFormProps) {
   const { language } = useLanguage();
@@ -188,9 +186,6 @@ export function EmailCodeLoginForm({
             {cooldown > 0 ? T("resendIn", { s: cooldown }) : T("resend")}
           </button>
         ) : null}
-        <button type="button" className="dx-login__later" disabled={busy} onClick={onUseMailbox}>
-          {T("useMailbox")}
-        </button>
         <button type="button" className="dx-login__later" disabled={busy} onClick={onChangeEmail}>
           {T("changeEmail")}
         </button>
