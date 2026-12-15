@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+import logging
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
@@ -27,6 +29,14 @@ from app.services.microsoft_import import (
     microsoft_inventory,
 )
 
+
+logger = logging.getLogger(__name__)
+
+# Códigos de Yahoo que significan «Yahoo rechazó la clave guardada»: solo el
+# usuario puede arreglarlo (nueva contraseña de app), reintentar no sirve.
+_YAHOO_CREDENTIAL_CODES = frozenset(
+    {"app_password_required", "wrong_password", "oauth_rejected", "yahoo_credentials_missing"}
+)
 
 router = APIRouter(
     prefix="/gmail/import",
@@ -242,10 +252,14 @@ def import_start(payload: ImportStartRequest) -> dict[str, Any]:
             },
         ) from error
     except YahooImapError as error:
+        code = str(getattr(error, "code", "") or "imap_failed")
+        logger.warning("guided import start: Yahoo rechazó la lectura (code=%s)", code)
+        credential = code in _YAHOO_CREDENTIAL_CODES
         raise HTTPException(
             status_code=400,
             detail={
-                "status": "yahoo_import_failed",
+                "status": "yahoo_required" if credential else "yahoo_import_failed",
+                "code": code,
                 "message": str(error),
             },
         ) from error

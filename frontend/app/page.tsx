@@ -36,7 +36,7 @@ import { ACCOUNT_VS_MAILBOX } from "@/lib/accountVsMailbox";
 import { mailboxConnectModeFromEmail } from "@/lib/mailboxSignup";
 import { HmsApiError, hmsJson } from "@/lib/hmsApi";
 import { DEFAULT_PREFS, readLocalPrefs } from "@/lib/nucleo/prefs";
-import { refreshMailbox, type ImportStatusPayload } from "@/lib/nucleo/mailRefresh";
+import { isAuthError, refreshMailbox, type ImportStatusPayload } from "@/lib/nucleo/mailRefresh";
 import { supabase } from "@/lib/supabase";
 
 /** The reading view follows the Núcleo IA theme and accessibility prefs. */
@@ -406,7 +406,7 @@ function Dashboard({
       const message = requestError instanceof Error ? requestError.message : "";
       setMailSync({
         phase: "error",
-        reason: /invalid_grant|revoc|expir|vuelve a conectar|reconnect/i.test(message) ? "auth" : "failed",
+        reason: isAuthError(message) ? "auth" : "failed",
         message,
       });
     } finally {
