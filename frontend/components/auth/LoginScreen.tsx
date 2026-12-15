@@ -9,6 +9,7 @@ import {
 import { FormEvent, useEffect, useRef, useState } from "react";
 
 import { EmailCodeLoginForm } from "@/components/auth/EmailCodeLoginForm";
+import { PasskeyLoginButton } from "@/components/auth/PasskeyLoginButton";
 import { GmailConnectNotice } from "@/components/auth/GmailConnectNotice";
 import { GmailAppPasswordGuide } from "@/components/auth/GmailAppPasswordGuide";
 import { GmailImapConnectForm } from "@/components/auth/GmailImapConnectForm";
@@ -969,6 +970,20 @@ export function LoginScreen({
               onBack={() => {
                 setGmailUseOauth(false);
                 resetAlerts();
+              }}
+            />
+          ) : null}
+
+          {step === "email" ? (
+            // Huella o cara (passkey): solo si el navegador lo soporta y
+            // LOGIN_PASSKEY_ENABLED está encendido. El correo sigue debajo.
+            <PasskeyLoginButton
+              onSession={async (access, refresh) => {
+                const adopt = onYahooSession || onIcloudSession;
+                if (!adopt) {
+                  throw new Error(L("continueFailed"));
+                }
+                await adopt(access, refresh);
               }}
             />
           ) : null}
