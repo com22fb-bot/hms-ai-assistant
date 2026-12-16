@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowUp,
   Bell,
+  CalendarDays,
   Check,
   ChevronRight,
   CircleHelp,
@@ -19,6 +20,7 @@ import {
   Repeat,
   RotateCcw,
   Settings,
+  ShieldCheck,
   Sun,
   Volume2,
   Wallet,
@@ -76,6 +78,21 @@ import { playAlertTone, speakText, stopSpeaking, vibrateDevice } from "@/lib/nuc
 import { supabase } from "@/lib/supabase";
 
 import { CommandCenter, areaLabel } from "@/components/nucleo/CommandCenter";
+import { AgendaPanel, CategoriesAC, SectionAC, TodayAC } from "@/components/nucleo/DashboardAC";
+import {
+  applyDone,
+  dailyBriefing,
+  dashBadges,
+  markDoneIds,
+  nextoSwitch,
+  pruneSnooze,
+  suggestions as buildSuggestions,
+  unmarkDoneIds,
+  type AgendaItem,
+  type DashView,
+  type Suggestion,
+} from "@/lib/nucleo/dashboardAC";
+import { dx, type DashKey } from "@/lib/nucleo/dashboardCopy";
 import { Nexto } from "@/components/nucleo/Nexto";
 import { InstallBanner } from "@/components/pwa/InstallBanner";
 import { installTextsFrom } from "@/components/pwa/installTexts";
@@ -117,7 +134,7 @@ export type MailSyncState =
   | { phase: "done"; inserted: number; createdCases?: number }
   | { phase: "error"; reason: "auth" | "failed" | "timeout"; message?: string };
 
-type ViewId = "today" | "areas" | "money" | "orders" | "subs" | "alerts" | "settings";
+type ViewId = "today" | "areas" | "money" | "orders" | "subs" | "alerts" | "settings" | "categories" | "payments" | "security";
 type StatusFilter = "open" | "done" | "all" | "high" | "review";
 
 export type NucleoAppProps = {
@@ -152,6 +169,10 @@ export type NucleoAppProps = {
   previewScreen?: "today" | "settings" | "onboarding";
   previewTheme?: NucleoTheme;
   fixtureItems?: LifeItem[];
+  /** Vista previa: fechas de agenda sintéticas. */
+  fixtureAgenda?: AgendaItem[];
+  /** Vista previa: forzar el tablero anterior (captura "antes"). */
+  legacyDashboard?: boolean;
 };
 
 const NAV: Array<{ id: ViewId; icon: typeof Sun; label: NxKey }> = [
@@ -164,10 +185,26 @@ const NAV: Array<{ id: ViewId; icon: typeof Sun; label: NxKey }> = [
   { id: "settings", icon: Settings, label: "navSettings" },
 ];
 
+/** Tablero A+C: máximo 6 opciones (NEW_DASHBOARD_ENABLED). */
+const NAV_AC: Array<{ id: ViewId; icon: typeof Sun; label: DashKey }> = [
+  { id: "today", icon: Sun, label: "navToday" },
+  { id: "categories", icon: LayoutGrid, label: "navCategories" },
+  { id: "payments", icon: Wallet, label: "navPayments" },
+  { id: "orders", icon: Package, label: "navOrders" },
+  { id: "security", icon: ShieldCheck, label: "navSecurity" },
+  { id: "settings", icon: Settings, label: "navSettings" },
+];
+const LEGACY_TO_AC: Partial<Record<ViewId, ViewId>> = { areas: "categories", money: "payments", subs: "payments", alerts: "security" };
+const AC_TO_LEGACY: Partial<Record<ViewId, ViewId>> = { categories: "areas", payments: "money", security: "alerts" };
+
 export function NucleoApp(props: NucleoAppProps) {
   const { language, setLanguage } = useLanguage();
   const t = useCallback(
     (key: NxKey, vars?: Record<string, string | number>) => nx(language, key, vars),
+    [language],
+  );
+  const d = useCallback(
+    (key: DashKey, vars?: Record<string, string | number>) => dx(language, key, vars),
     [language],
   );
   const [prefs, setPrefs] = useState<NucleoPrefs>(() => {
@@ -202,7 +239,11 @@ export function NucleoApp(props: NucleoAppProps) {
   };
   const [rawItems, setItems] = useState<LifeItem[]>(props.fixtureItems ?? []);
   // Plain-language headlines in the UI language (rule-based, see explain.ts).
-  const items = useMemo(() => groupLifeItems(localizeItems(rawItems, language)), [rawItems, language]);
+  // Hecho persistente también para correos sin caso (prefs.doneItems, guardado en el servidor).
+  const items = useMemo(
+    () => applyDone(groupLifeItems(localizeItems(rawItems, language)), prefs.doneItems),
+    [rawItems, language, prefs.doneItems],
+  );
   const [loading, setLoading] = useState(!props.preview);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -229,6 +270,14 @@ export function NucleoApp(props: NucleoAppProps) {
   const [ruleValue, setRuleValue] = useState("");
   const [toast, setToast] = useState<string | null>(null);
   const [caseNote, setCaseNote] = useState<CaseNote | null>(null);
+  // Tablero A+C (interruptor NEW_DASHBOARD_ENABLED en el backend; encendido por omisión).
+  const [newDash, setNewDash] = useState(!props.legacyDashboard);
+  const [agenda, setAgenda] = useState<AgendaItem[]>(props.fixtureAgenda ?? []);
+  const [agendaExtraction, setAgendaExtraction] = useState(Boolean(props.fixtureAgenda?.length));
+  const [agendaLoading, setAgendaLoading] = useState(false);
+  const [agendaSheet, setAgendaSheet] = useState(false);
+  const [catArea, setCatArea] = useState<LifeAreaId | null>(null);
+  const [dismissedSug, setDismissedSug] = useState<string[]>([]);
   const [clock, setClock] = useState(() => Date.now());
   const [prefsReady, setPrefsReady] = useState(Boolean(props.preview));
   const [topOpen, setTopOpen] = useState(false);
@@ -359,6 +408,49 @@ export function NucleoApp(props: NucleoAppProps) {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [loadItems]);
+
+  useEffect(() => {
+    if (props.preview) return;
+    let cancelled = false;
+    void hmsJson<{ new_dashboard?: boolean; agenda_extraction?: boolean }>("/api/hms/agenda/flags", { cache: "no-store" })
+      .then((payload) => {
+        if (cancelled) return;
+        const on = payload.new_dashboard !== false;
+        setNewDash(on);
+        setAgendaExtraction(Boolean(payload.agenda_extraction));
+        if (!on) setView((current) => AC_TO_LEGACY[current] ?? current);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [props.preview]);
+
+  const loadAgenda = useCallback(async () => {
+    if (props.preview || !props.connected) return;
+    setAgendaLoading(true);
+    try {
+      const payload = await hmsJson<{ items?: AgendaItem[]; extraction?: boolean }>("/api/hms/agenda", { cache: "no-store" });
+      setAgenda(payload.items ?? []);
+      setAgendaExtraction(Boolean(payload.extraction));
+    } catch {
+      /* la agenda es opcional: el tablero sigue sin ella */
+    } finally {
+      setAgendaLoading(false);
+    }
+  }, [props.connected, props.preview]);
+
+  useEffect(() => {
+    if (!newDash) return;
+    const timer = window.setTimeout(() => {
+      void loadAgenda();
+    }, 0);
+    window.addEventListener("hms:data-changed", loadAgenda);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("hms:data-changed", loadAgenda);
+    };
+  }, [loadAgenda, newDash]);
 
   useEffect(() => {
     if (props.preview) return;
@@ -675,7 +767,7 @@ export function NucleoApp(props: NucleoAppProps) {
   }
 
   function setSnoozePref(id: string, until: string | null) {
-    const next = { ...prefs.snooze };
+    const next = { ...pruneSnooze(prefs.snooze) };
     if (until) next[id] = until;
     else delete next[id];
     updatePrefs({ ...prefs, snooze: next });
@@ -694,6 +786,10 @@ export function NucleoApp(props: NucleoAppProps) {
   async function markDone(item: LifeItem) {
     const previous = item.status;
     setItemStatus(item.id, "resolved");
+    // Correo sin caso: el Hecho se guarda en las preferencias (servidor) y no regresa al recargar.
+    if (!(item.groupCaseIds?.length || item.caseId)) {
+      updatePrefs({ ...prefs, doneItems: markDoneIds(prefs.doneItems, [item.id, ...(item.groupIds ?? [])]) });
+    }
     const result = await sendCaseAction(item, "done");
     if (result.ok) {
       setCaseNote({ tone: "ok", text: t("doneSaved"), action: { label: t("caseUndo"), run: () => void reopenCase({ ...item, status: "resolved" }) } });
@@ -706,6 +802,9 @@ export function NucleoApp(props: NucleoAppProps) {
   async function reopenCase(item: LifeItem) {
     const previous = item.status;
     setItemStatus(item.id, "in_progress");
+    if (!(item.groupCaseIds?.length || item.caseId)) {
+      updatePrefs({ ...prefs, doneItems: unmarkDoneIds(prefs.doneItems, [item.id, ...(item.groupIds ?? [])]) });
+    }
     const result = await sendCaseAction(item, "reopen");
     if (result.ok) {
       if (result.status) setItemStatus(item.id, result.status);
@@ -832,6 +931,10 @@ export function NucleoApp(props: NucleoAppProps) {
   const ordersOpen = openItems.filter((item) => item.area === "orders").length;
   const alertCount = openItems.filter((item) => item.area === "security" || item.priority === "high" || item.priority === "critical" || itemMatchesRules(item, prefs.alertRules)).length + notes.filter((note) => !note.read_at).length;
   const brainActive = items.some((item) => item.source === "case" && BRAIN_V1_STATUSES.has(item.status));
+  const nowDate = new Date(clock);
+  const acBadges = dashBadges(items, nowDate, snoozed);
+  const briefing = dailyBriefing(items, agenda, nowDate, snoozed);
+  const nextoSuggestions = buildSuggestions(items, agenda, prefs.alertRules, nowDate, dismissedSug);
   const visible = filterItems(items, view, areaFilter, brainActive || statusFilter !== "review" ? statusFilter : "open", prefs);
   const spoken = summaryParts(actionToday.map((item) => item.line), actionToday.length, 3);
   const summary = actionToday.length === 0
@@ -884,6 +987,62 @@ export function NucleoApp(props: NucleoAppProps) {
     return () => window.clearTimeout(timer);
   }, [syncPhase, onSyncDismiss]);
 
+  const navItems = newDash
+    ? NAV_AC.map((item) => ({ id: item.id, icon: item.icon, text: d(item.label) }))
+    : NAV.map((item) => ({ id: item.id, icon: item.icon, text: t(item.label) }));
+  const showAgenda = newDash && !caseId && view !== "settings";
+  const acConnected = props.connected || Boolean(props.preview);
+  const acRow = {
+    t: d,
+    locale,
+    areaLabel: (area: LifeAreaId) => areaLabel(t, area),
+    onOpen: openItem,
+    onDone: (item: LifeItem) => void markDone(item),
+    onSnooze: (item: LifeItem, hours: number) => void snooze(item, hours),
+  };
+  const dashContent =
+    view === "categories" ? (
+      <CategoriesAC {...acRow} items={items} area={catArea} onArea={setCatArea} snoozed={snoozed} connected={acConnected} onConnect={props.onConnect} />
+    ) : view === "payments" || view === "orders" || view === "security" ? (
+      <SectionAC
+        {...acRow}
+        view={view}
+        items={items}
+        notes={notes}
+        now={clock}
+        snoozed={snoozed}
+        connected={acConnected}
+        onConnect={props.onConnect}
+        onReadNote={(id) => {
+          void markPushRead(id).then(refreshPush).catch(() => undefined);
+        }}
+      />
+    ) : (
+      <TodayAC
+        {...acRow}
+        items={items}
+        briefing={briefing}
+        suggestions={nextoSuggestions}
+        now={clock}
+        connected={acConnected}
+        loading={loading}
+        readAloud={prefs.readAloud}
+        greeting={`${greet}, ${firstName(props.name, props.email)}`}
+        snoozed={snoozed}
+        onSpeak={(text) => {
+          speakText(text, language, prefs.speechRate);
+          setCaption(text);
+        }}
+        onNavigate={(next, area) => {
+          show(next);
+          if (area) setCatArea(area);
+        }}
+        onSuggestion={(suggestion) => void runSuggestion(suggestion)}
+        onDismissSuggestion={(id) => setDismissedSug((current) => [...current, id])}
+        onConnect={props.onConnect}
+      />
+    );
+
   return (
     <div
       className={`nx ${inter.className}`}
@@ -924,7 +1083,7 @@ export function NucleoApp(props: NucleoAppProps) {
       {props.preview ? <div className="preview-pill">{t("previewBadge")}</div> : null}
       {flash && prefs.visualAlerts ? <div className="flash" role="status">{flash}</div> : null}
       {caption && prefs.captions ? <div className="caption-bar" role="status">{caption}</div> : null}
-      <div className="app">
+      <div className={showAgenda ? "app has-agenda" : "app"}>
         {drawer ? <button type="button" className="overlay" aria-label={t("close")} onClick={() => setDrawer(false)} /> : null}
         <aside className={drawer ? "sidebar is-open" : "sidebar"} aria-label={t("menu")}>
           <div className="brand">
@@ -937,9 +1096,11 @@ export function NucleoApp(props: NucleoAppProps) {
             <b>Donexto</b>
           </div>
           <nav className="nav">
-            {NAV.map((item) => {
+            {navItems.map((item) => {
               const Icon = item.icon;
-              const count = item.id === "today" ? actionToday.length : item.id === "orders" ? ordersOpen : item.id === "alerts" ? alertCount : 0;
+              const count = newDash
+                ? acBadges[item.id as DashView] ?? 0
+                : item.id === "today" ? actionToday.length : item.id === "orders" ? ordersOpen : item.id === "alerts" ? alertCount : 0;
               return (
                 <button
                   key={item.id}
@@ -950,7 +1111,7 @@ export function NucleoApp(props: NucleoAppProps) {
                   onClick={() => show(item.id)}
                 >
                   <Icon aria-hidden />
-                  <span>{t(item.label)}</span>
+                  <span>{item.text}</span>
                   {count > 0 && prefs.badges ? (
                     <span className={item.id === "alerts" ? "count hot" : "count"}>{count}</span>
                   ) : null}
@@ -1148,6 +1309,8 @@ export function NucleoApp(props: NucleoAppProps) {
                 if (prefs.captions) setCaption(ALERT_PHRASE[language]);
               }}
             />
+          ) : newDash ? (
+            dashContent
           ) : (
             <>
               {view === "today" ? (
@@ -1214,14 +1377,34 @@ export function NucleoApp(props: NucleoAppProps) {
             </>
           )}
         </main>
+        {showAgenda ? (
+          <AgendaPanel t={d} locale={locale} items={agenda} now={clock} extraction={agendaExtraction} loading={agendaLoading} onOpenSource={openAgendaSource} />
+        ) : null}
       </div>
       <nav className="tabbar" aria-label={t("menu")}>
-        <Tab icon={<Sun />} helpKey="nav-today" label={t("navToday")} on={view === "today"} onClick={() => show("today")} />
-        <Tab icon={<Wallet />} helpKey="nav-money" label={t("navMoney")} on={view === "money"} onClick={() => show("money")} />
-        <Tab icon={<Package />} helpKey="nav-orders" label={t("navOrders")} on={view === "orders"} onClick={() => show("orders")} />
-        <Tab icon={<Bell />} helpKey="nav-alerts" label={t("navAlerts")} on={view === "alerts"} onClick={() => show("alerts")} />
-        <Tab icon={<Menu />} helpKey="nav-settings" label={t("menu")} on={drawer} onClick={() => setDrawer(true)} />
+        {newDash ? (
+          <>
+            <Tab icon={<Sun />} helpKey="nav-today" label={d("navToday")} on={view === "today" && !agendaSheet} onClick={() => show("today")} />
+            <Tab icon={<Wallet />} helpKey="nav-money" label={d("tabPayments")} on={view === "payments" && !agendaSheet} onClick={() => show("payments")} />
+            <Tab icon={<Package />} helpKey="nav-orders" label={d("navOrders")} on={view === "orders" && !agendaSheet} onClick={() => show("orders")} />
+            <Tab icon={<CalendarDays />} helpKey="agenda" label={d("navAgenda")} on={agendaSheet} onClick={() => setAgendaSheet(true)} />
+            <Tab icon={<Menu />} helpKey="nav-settings" label={t("menu")} on={drawer} onClick={() => setDrawer(true)} />
+          </>
+        ) : (
+          <>
+            <Tab icon={<Sun />} helpKey="nav-today" label={t("navToday")} on={view === "today"} onClick={() => show("today")} />
+            <Tab icon={<Wallet />} helpKey="nav-money" label={t("navMoney")} on={view === "money"} onClick={() => show("money")} />
+            <Tab icon={<Package />} helpKey="nav-orders" label={t("navOrders")} on={view === "orders"} onClick={() => show("orders")} />
+            <Tab icon={<Bell />} helpKey="nav-alerts" label={t("navAlerts")} on={view === "alerts"} onClick={() => show("alerts")} />
+            <Tab icon={<Menu />} helpKey="nav-settings" label={t("menu")} on={drawer} onClick={() => setDrawer(true)} />
+          </>
+        )}
       </nav>
+      {newDash && agendaSheet ? (
+        <div className="dx-sheet" role="dialog" aria-modal="true" aria-label={d("agendaTitle")} onClick={(event) => { if (event.target === event.currentTarget) setAgendaSheet(false); }}>
+          <AgendaPanel t={d} locale={locale} items={agenda} now={clock} extraction={agendaExtraction} loading={agendaLoading} onOpenSource={openAgendaSource} onClose={() => setAgendaSheet(false)} />
+        </div>
+      ) : null}
       {nextoVisible(prefs.guide, nextoHiddenLocally) ? (
         <NextoDock
           onHide={() => setNextoHidden(true)}
@@ -1245,6 +1428,22 @@ export function NucleoApp(props: NucleoAppProps) {
                 <span>{t("guideName")}</span>
                 {prefs.readAloud ? <button type="button" className="listen" onClick={() => { speakText(`${bubble.title}. ${bubble.body}`, language, prefs.speechRate); setCaption(bubble.body); }}><Volume2 className="i" />{t("listen")}</button> : null}
               </div>
+              <label className="nx-switch" title={d("nextoOffHint")}>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked="true"
+                  aria-label={d("nextoOn")}
+                  data-testid="nexto-switch"
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={() => {
+                    const next = nextoSwitch({ guide: prefs.guide, hiddenLocally: nextoHiddenLocally }, false);
+                    setBubble(null);
+                    setNextoHidden(next.hiddenLocally);
+                  }}
+                />
+                {d("nextoOn")}
+              </label>
             </div>
           ) : null}
         />
@@ -1314,7 +1513,10 @@ export function NucleoApp(props: NucleoAppProps) {
   );
 
   function show(next: ViewId) {
-    setView(next);
+    const target = newDash ? LEGACY_TO_AC[next] ?? next : AC_TO_LEGACY[next] ?? next;
+    if (target !== "categories") setCatArea(null);
+    setAgendaSheet(false);
+    setView(target);
     setCaseId(null);
     setDrawer(false);
   }
@@ -1324,6 +1526,49 @@ export function NucleoApp(props: NucleoAppProps) {
     setAskHelp([]);
     setQuery("");
     askRef.current?.focus();
+  }
+
+  function openAgendaSource(entry: AgendaItem) {
+    setAgendaSheet(false);
+    if (entry.source_type === "case") {
+      setCaseId(entry.source_id);
+      return;
+    }
+    props.onOpenInbox(entry.source_id);
+  }
+
+  /** Varias líneas a la vez (sugerencias de Nexto): un solo guardado de preferencias. */
+  async function markManyDone(ids: string[]) {
+    const targets = items.filter((item) => ids.includes(item.id));
+    const noCase = targets.filter((item) => !(item.groupCaseIds?.length || item.caseId));
+    for (const item of targets) setItemStatus(item.id, "resolved");
+    if (noCase.length) {
+      updatePrefs({ ...prefs, doneItems: markDoneIds(prefs.doneItems, noCase.flatMap((item) => [item.id, ...(item.groupIds ?? [])])) });
+    }
+    const results = await Promise.all(targets.filter((item) => item.groupCaseIds?.length || item.caseId).map((item) => sendCaseAction(item, "done")));
+    const failed = results.find((result) => !result.ok);
+    setCaseNote(failed ? { tone: "error", text: t("caseErrDone") } : { tone: "ok", text: d("doneSaved") });
+  }
+
+  async function runSuggestion(suggestion: Suggestion) {
+    setDismissedSug((current) => [...current, suggestion.id]);
+    if (suggestion.kind === "rule") {
+      updatePrefs({
+        ...prefs,
+        alertRules: [...prefs.alertRules, { id: crypto.randomUUID(), kind: "sender", value: suggestion.sender, enabled: true, area: "money" }],
+      });
+      setToast(d("ruleSaved", { sender: suggestion.sender }));
+      return;
+    }
+    if (suggestion.kind === "priceIncrease") {
+      openItem(suggestion.item);
+      return;
+    }
+    if (suggestion.kind === "trialEnds") {
+      openAgendaSource(suggestion.agenda);
+      return;
+    }
+    await markManyDone(suggestion.ids);
   }
 
   function openItem(item: LifeItem) {

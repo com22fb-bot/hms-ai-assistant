@@ -21,6 +21,7 @@ from app.api.messages import router as messages_router
 from app.api.attachments import router as attachments_router
 from app.api.push_notifications import router as push_router
 from app.api.preferences import router as preferences_router
+from app.api.agenda import router as agenda_router
 from app.api.system import router as system_router
 from app.api.sync_jobs import router as sync_jobs_router
 from app.api.microsoft_mail import router as microsoft_mail_router
@@ -239,4 +240,5 @@ app.include_router(messages_router)
 app.include_router(attachments_router)
 app.include_router(push_router)
 app.include_router(preferences_router)
+app.include_router(agenda_router)
 app.include_router(cases_router)
