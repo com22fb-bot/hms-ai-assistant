@@ -273,7 +273,10 @@ def _lookup_mx_udp(domain: str, timeout_seconds: float) -> list[str]:
         return []
     query = struct.pack("!HHHHHH", random.randint(1, 65535), 0x0100, 1, 0, 0, 0)
     for label in labels:
-        encoded = label.encode("idna", errors="ignore")
+        try:
+            encoded = label.encode("idna")
+        except UnicodeError:
+            return []
         if not encoded or len(encoded) > 63:
             return []
         query += bytes([len(encoded)]) + encoded

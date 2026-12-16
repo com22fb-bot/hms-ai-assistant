@@ -45,7 +45,7 @@ export type MailRefreshDeps = {
 /** Consecutive progress-check failures tolerated before giving up. */
 export const MAX_STATUS_FAILURES = 3;
 
-const AUTH_HINTS = ["invalid_grant", "expired or revoked", "revoked", "unauthorized", "reconnect", "vuelve a conectar", "authenticationfailed"];
+const AUTH_HINTS = ["invalid_grant", "expired or revoked", "revoked", "unauthorized", "reconnect", "vuelve a conectar", "authenticationfailed", "revoc", "expir", "contraseña de app", "no aceptó", "no acepta la contraseña"];
 
 /** True when an error text means the mailbox permission must be renewed. */
 export function isAuthError(text: string | null | undefined): boolean {

@@ -106,3 +106,10 @@ test("mail refresh: three dropped checks in a row surface the error", async () =
   }), /offline/);
   assert.equal(n, 1 + MAX_STATUS_FAILURES);
 });
+
+test("mail refresh: Yahoo rejecting the saved app password is an auth error, not a generic retry", () => {
+  assert.equal(isAuthError("Yahoo no acepta la contraseña de la cuenta. Donexto usa una contraseña de app: Seguridad de la cuenta Yahoo > Generar contraseña de app."), true);
+  assert.equal(isAuthError("Yahoo no aceptó esa contraseña de app. Revísala o genera otra en la seguridad de la cuenta Yahoo."), true);
+  assert.equal(isAuthError("El permiso fue revocado."), true);
+  assert.equal(isAuthError("No hubo respuesta de Yahoo (imap.mail.yahoo.com:993). Revisa tu conexión."), false);
+});
