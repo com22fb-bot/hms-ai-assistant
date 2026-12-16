@@ -28,6 +28,9 @@ import {
 import { LIFE_AREA_IDS, type LifeItem } from "./lifeAreas.ts";
 import { mergePrefs } from "./prefs.ts";
 
+// Las fechas se agrupan en la zona del usuario (el navegador); fija la zona para que la prueba no dependa del servidor de CI.
+process.env.TZ = "America/Mexico_City";
+
 const NOW = new Date("2026-12-16T12:00:00-06:00");
 
 function item(id: string, patch: Partial<LifeItem> = {}): LifeItem {
