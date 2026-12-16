@@ -314,3 +314,39 @@ def import_compare() -> dict[str, Any]:
         str(account["id"]),
         history_days=_plan_history_days(account),
     )
+
+
+@router.post("/auto")
+def import_auto() -> dict[str, Any]:
+    """Correo automático (al abrir la app y cada N minutos).
+
+    Reutiliza el inicio incremental de arriba (lectura, sin tocar buzones),
+    respeta "ya hay un trabajo activo" y limita a 1 por cuenta por minuto.
+    Detrás del interruptor AUTO_MAIL_REFRESH_ENABLED. No usa el programador
+    automático antiguo.
+    """
+    from app.services import auto_mail_refresh
+    from app.services import guided_import_job_service as jobs
+
+    if not auto_mail_refresh.enabled():
+        return {"status": "disabled"}
+    account = _mailbox_account()
+
+    def start() -> dict[str, Any]:
+        try:
+            return import_start(ImportStartRequest(mode="incremental"))["job"]
+        except HTTPException as error:
+            detail = error.detail if isinstance(error.detail, dict) else {}
+            status = str(detail.get("status") or "")
+            if error.status_code == 401 or status in {"yahoo_required", "needs_reauth"}:
+                raise PermissionError(status or "needs_reauth") from error
+            if error.status_code == 422:
+                raise ValueError(str(detail.get("message") or "")) from error
+            raise
+
+    return auto_mail_refresh.auto_refresh(
+        account,
+        start_incremental=start,
+        active_job=jobs._active_guided_job,
+        latest_job=lambda account_id: next(iter(jobs._guided_jobs(account_id)), None),
+    )

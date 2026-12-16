@@ -37,6 +37,7 @@ import { ACCOUNT_VS_MAILBOX } from "@/lib/accountVsMailbox";
 import { mailboxConnectModeFromEmail } from "@/lib/mailboxSignup";
 import { HmsApiError, hmsJson } from "@/lib/hmsApi";
 import { DEFAULT_PREFS, readLocalPrefs } from "@/lib/nucleo/prefs";
+import { createAutoRefreshLoop, runAutoRefreshCycle, type AutoLoop, type AutoRefreshResponse } from "@/lib/nucleo/autoMailRefresh";
 import { isAuthError, refreshMailbox, type ImportStatusPayload } from "@/lib/nucleo/mailRefresh";
 import { supabase } from "@/lib/supabase";
 
@@ -415,6 +416,57 @@ function Dashboard({
     }
   }, [connection?.connected, loadDashboard, syncAllMessages, usesGuidedImport]);
 
+  /**
+   * Correo automático: al abrir la app y cada N minutos (Configuración ›
+   * Correo). El backend decide con POST /gmail/import/auto (interruptor
+   * AUTO_MAIL_REFRESH_ENABLED, 1 por cuenta por minuto, sin apilar trabajos).
+   * Si hay que reconectar, avisa una sola vez y se detiene.
+   */
+  const [autoRefreshMinutes, setAutoRefreshMinutes] = useState(
+    () => (readLocalPrefs(session.id) ?? DEFAULT_PREFS).autoRefreshMinutes,
+  );
+  const autoLoopRef = useRef<AutoLoop | null>(null);
+  const autoRefreshReady = Boolean(
+    connection?.connected && usesGuidedImport && importFlowStatus?.initial_import_complete,
+  );
+  useEffect(() => {
+    if (!autoRefreshReady) return;
+    const loop = createAutoRefreshLoop({
+      runCycle: () => mailSyncBusy.current
+        ? Promise.resolve({ kind: "continue" as const })
+        : runAutoRefreshCycle({
+            auto: () => hmsJson<AutoRefreshResponse>("/api/hms/gmail/import/auto", { method: "POST" }),
+            status: () => hmsJson<ImportStatusPayload>("/api/hms/gmail/import/status", { cache: "no-store" }),
+            sleep: (ms) => new Promise((resolve) => window.setTimeout(resolve, ms)),
+            now: () => Date.now(),
+          }),
+      setTimer: (fn, ms) => window.setTimeout(fn, ms),
+      clearTimer: (handle) => window.clearTimeout(handle as number),
+      isVisible: () => document.visibilityState !== "hidden",
+      onReconnect: () => setMailSync({ phase: "error", reason: "auth", message: "" }),
+      onNewMail: () => {
+        void loadDashboard();
+        window.dispatchEvent(new Event("hms:data-changed"));
+      },
+    });
+    autoLoopRef.current = loop;
+    loop.start(autoRefreshMinutes);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") loop.kick();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      loop.stop();
+      autoLoopRef.current = null;
+    };
+    // The interval change is applied by the effect below without restarting.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoRefreshReady, loadDashboard]);
+  useEffect(() => {
+    autoLoopRef.current?.setMinutes(autoRefreshMinutes);
+  }, [autoRefreshMinutes]);
+
   useEffect(() => {
     if (loadingConnection) {
       return;
@@ -605,6 +657,7 @@ function Dashboard({
         }}
         mailSync={mailSync}
         onMailSyncDismiss={() => setMailSync({ phase: "idle" })}
+        onAutoRefreshMinutes={setAutoRefreshMinutes}
         overlayOpen={guidedImportOpen || mailboxPickerOpen || mailOpen}
         onPushOnboardingState={setPushOnboarding}
         onOpenInbox={openMailView}

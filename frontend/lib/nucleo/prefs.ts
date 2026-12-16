@@ -41,6 +41,8 @@ export type NucleoPrefs = {
   /** When the first-run "top 10" summary was dismissed (null = never shown). */
   top10SeenAt: string | null;
   alertRules: AlertRule[];
+  /** Correo automático: cada cuántos minutos con la app abierta (1, 5, 15, 30). */
+  autoRefreshMinutes: number;
 };
 
 export const DEFAULT_PREFS: NucleoPrefs = {
@@ -64,9 +66,19 @@ export const DEFAULT_PREFS: NucleoPrefs = {
   pushOnboardingCompletedAt: null,
   top10SeenAt: null,
   alertRules: [],
+  autoRefreshMinutes: 5,
 };
 
 const SCALES = [0.9, 1, 1.25, 1.5];
+
+/** Mismos valores que lib/nucleo/autoMailRefresh.ts (sin importar para no romper pruebas node). */
+const AUTO_REFRESH_CHOICES = [1, 5, 15, 30];
+const DEFAULT_AUTO_REFRESH_MINUTES = 5;
+
+function normalizeAutoRefreshMinutes(value: unknown): number {
+  const minutes = Number(value);
+  return AUTO_REFRESH_CHOICES.includes(minutes) ? minutes : DEFAULT_AUTO_REFRESH_MINUTES;
+}
 
 export function clampScale(value: number): number {
   return SCALES.reduce((best, scale) =>
@@ -123,6 +135,7 @@ export function mergePrefs(raw: unknown): NucleoPrefs {
     top10SeenAt:
       typeof source.top10SeenAt === "string" ? source.top10SeenAt : null,
     alertRules: rules,
+    autoRefreshMinutes: normalizeAutoRefreshMinutes(source.autoRefreshMinutes),
   };
 }
 

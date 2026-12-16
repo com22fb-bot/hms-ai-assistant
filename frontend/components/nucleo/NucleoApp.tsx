@@ -142,6 +142,8 @@ export type NucleoAppProps = {
   onPlan: () => void;
   mailSync?: MailSyncState;
   onMailSyncDismiss?: () => void;
+  /** Correo automático: avisa el intervalo elegido (minutos). */
+  onAutoRefreshMinutes?: (minutes: number) => void;
   /** Another modal (import wizard, mailbox picker, inbox) is open. */
   overlayOpen?: boolean;
   /** Avisa si el paso de notificaciones está por decidirse, abierto o terminado. */
@@ -269,6 +271,11 @@ export function NucleoApp(props: NucleoAppProps) {
   useEffect(() => () => {
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
   }, []);
+
+  const onAutoRefreshMinutes = props.onAutoRefreshMinutes;
+  useEffect(() => {
+    onAutoRefreshMinutes?.(prefs.autoRefreshMinutes);
+  }, [onAutoRefreshMinutes, prefs.autoRefreshMinutes]);
 
   const updatePrefs = useCallback((next: NucleoPrefs) => {
     setPrefs(next);
