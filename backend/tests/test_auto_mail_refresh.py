@@ -6,7 +6,6 @@ import os
 
 os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
 os.environ.setdefault("SUPABASE_SECRET_KEY", "test-secret")
-os.environ.setdefault("SUPABASE_SERVICE_ROLE_KEY", "test-secret")
 import pathlib
 
 import pytest
@@ -106,7 +105,7 @@ def test_yahoo_required_maps_to_reconnect(monkeypatch):
     yahoo = {**ACCOUNT, "provider": "yahoo"}
 
     def refuse(**_):
-        raise HTTPException(status_code=401, detail={"status": "yahoo_required", "message": "x"})
+        raise HTTPException(status_code=400, detail={"status": "yahoo_required", "message": "x"})
 
     _wire(monkeypatch, account=yahoo, start=refuse)
     assert api.import_auto() == {"status": "reconnect_required", "reason": "yahoo_required"}

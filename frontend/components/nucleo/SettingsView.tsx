@@ -24,6 +24,7 @@ import {
 import { LANGUAGE_OPTIONS, type AppLanguage } from "@/lib/i18n/languages";
 import type { NxKey } from "@/lib/nucleo/copy";
 import type { NucleoPrefs, NucleoTheme, AlertRuleKind } from "@/lib/nucleo/prefs";
+import { AUTO_REFRESH_CHOICES } from "@/lib/nucleo/autoMailRefresh";
 import { NUCLEO_THEMES } from "@/lib/nucleo/prefs";
 import type { PushDevice } from "@/lib/nucleo/pushClient";
 
@@ -200,6 +201,22 @@ export function SettingsView(props: {
             </button>
             <button type="button" className="btn sm" data-help-key="open-inbox" onClick={props.onInbox}>{t("openInbox")}</button>
             <button type="button" className="btn sm" data-help-key="importMail" onClick={props.onImport}>{t("importMail")}</button>
+          </div>
+          <div className="set-row" data-help-key="auto-refresh-mail">
+            <span className="ic"><RefreshCw className="i" /></span>
+            <div>
+              <div className="t">{t("autoRefresh")}</div>
+              <div className="d">{t("autoRefreshHelp")}</div>
+            </div>
+            <select
+              aria-label={t("autoRefresh")}
+              value={String(prefs.autoRefreshMinutes)}
+              onChange={(event) => patch({ autoRefreshMinutes: Number(event.target.value) })}
+            >
+              {AUTO_REFRESH_CHOICES.map((minutes) => (
+                <option key={minutes} value={String(minutes)}>{minutes} min</option>
+              ))}
+            </select>
           </div>
           {props.refreshNote ? (
             <p className={props.refreshNote.error ? "set-sync-note is-error" : "set-sync-note"} role={props.refreshNote.error ? "alert" : "status"} style={{ padding: "0 20px 16px", marginTop: 0 }}>{props.refreshNote.text}</p>
