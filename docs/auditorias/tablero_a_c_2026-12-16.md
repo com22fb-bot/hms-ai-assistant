@@ -73,3 +73,9 @@ Interruptor encendido/apagado dentro de su globo, sincronizado con Configuració
 - fr/it/pt: solo el menú está traducido; el resto cae a inglés.
 - Calidad de extracción de fechas depende del texto del correo; casos dudosos no generan fecha.
 - Hecho/Posponer de correos sin caso viven en preferencias (máx. 300/200 entradas, se depuran a 120 días).
+
+## Corrección de colores (15-dic-2026, pedido de Héctor)
+- Los archivos de tema (nucleo.css, shell.css, globals.css) y el tema por defecto (nucleo) **no cambiaron** respecto a main; se verificó byte por byte.
+- Lo que sí cambió el aspecto: la tarjeta principal del resumen usaba la tarjeta neutra en vez del estilo resaltado del tema que tenía "Requiere acción hoy". Ahora usa esa misma clase (cc-action) en todos los temas.
+- Se quitaron 2 colores fijos nuevos: el fondo de la hoja de Agenda en celular (ahora usa la clase existente overlay) y el interruptor de Nexto (ahora usa el interruptor existente switch).
+- Prueba de guardia frontend/lib/nucleo/themeGuard.test.ts: huella de los tokens de todos los temas, lista de temas, tema por defecto en sesión nueva y existente, y que el CSS nuevo no tenga colores fijos.

@@ -1401,7 +1401,7 @@ export function NucleoApp(props: NucleoAppProps) {
         )}
       </nav>
       {newDash && agendaSheet ? (
-        <div className="dx-sheet" role="dialog" aria-modal="true" aria-label={d("agendaTitle")} onClick={(event) => { if (event.target === event.currentTarget) setAgendaSheet(false); }}>
+        <div className="dx-sheet overlay" role="dialog" aria-modal="true" aria-label={d("agendaTitle")} onClick={(event) => { if (event.target === event.currentTarget) setAgendaSheet(false); }}>
           <AgendaPanel t={d} locale={locale} items={agenda} now={clock} extraction={agendaExtraction} loading={agendaLoading} onOpenSource={openAgendaSource} onClose={() => setAgendaSheet(false)} />
         </div>
       ) : null}
@@ -1431,6 +1431,7 @@ export function NucleoApp(props: NucleoAppProps) {
               <label className="nx-switch" title={d("nextoOffHint")}>
                 <button
                   type="button"
+                  className="switch on"
                   role="switch"
                   aria-checked="true"
                   aria-label={d("nextoOn")}

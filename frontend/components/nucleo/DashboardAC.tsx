@@ -159,7 +159,7 @@ export function TodayAC(props: RowActions & {
   }
   return (
     <div className="dx-today">
-      <section className="card dx-brief" aria-labelledby="dx-brief-h" data-help-key="briefing" data-testid="dx-briefing">
+      <section className="card cc-action dx-brief" aria-labelledby="dx-brief-h" data-help-key="briefing" data-testid="dx-briefing">
         <header>
           <h2 id="dx-brief-h"><Sparkles className="i" aria-hidden />{props.greeting}</h2>
           {props.readAloud ? (
