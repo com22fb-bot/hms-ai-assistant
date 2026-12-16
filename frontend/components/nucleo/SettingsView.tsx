@@ -188,7 +188,12 @@ export function SettingsView(props: {
             </div>
           </div>
           <div className="onboard-actions" style={{ padding: "0 20px 16px" }}>
-            <button type="button" className="btn primary sm" data-help-key="connect-mail" onClick={props.onConnect}>{t("connect")}</button>
+            {/* Quien ya tiene el buzón conectado no ve «Conectar buzón»: solo se
+                conecta la primera vez. Para importar queda «Importar correo».
+                Si el buzón pierde la autorización, el aviso «Vuelve a conectar» lo indica. */}
+            {!props.connected ? (
+              <button type="button" className="btn primary sm" data-help-key="connect-mail" onClick={props.onConnect}>{t("connect")}</button>
+            ) : null}
             <button type="button" className="btn sm" data-help-key="refresh-mail" aria-busy={props.refreshBusy || undefined} disabled={props.refreshBusy} onClick={props.onRefresh}>
               {props.refreshBusy ? <RefreshCw className="i sm sync-spin" aria-hidden /> : <RefreshCw className="i sm" aria-hidden />}
               {props.refreshBusy ? t("mailSyncRunning") : t("refreshMail")}
