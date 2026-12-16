@@ -22,6 +22,7 @@ import "./brainStates.test.ts";
 import "./explain.test.ts";
 import "./topTen.test.ts";
 import "./mailRefresh.test.ts";
+import "./autoMailRefresh.test.ts";
 import "./nextoDock.test.ts";
 import "./caseActions.test.ts";
 import "../networkRetry.test.ts";

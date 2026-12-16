@@ -30,6 +30,12 @@ def schema_gap(error: BaseException) -> bool:
     )
 
 
+def _auto_refresh_minutes(value: Any) -> int:
+    from app.services.auto_mail_refresh import normalize_interval
+
+    return normalize_interval(value)
+
+
 def sanitize_preferences(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise HTTPException(
@@ -106,6 +112,8 @@ def sanitize_preferences(raw: Any) -> dict[str, Any]:
         "pushOnboardingCompletedAt": completed if isinstance(completed, str) else None,
         "top10SeenAt": top10[:40] if isinstance(top10, str) else None,
         "alertRules": rules,
+        # Correo automático: cada cuántos minutos mientras la app está abierta.
+        "autoRefreshMinutes": _auto_refresh_minutes(raw.get("autoRefreshMinutes")),
     }
     if len(json.dumps(clean)) > _MAX_BYTES:
         raise HTTPException(
