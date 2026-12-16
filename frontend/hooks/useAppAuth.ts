@@ -40,6 +40,15 @@ import {
   type VerifyLinkErrorCode,
 } from "@/lib/donextoVerifyLink";
 import { isBrowserNetworkError, postPublicHms } from "@/lib/publicHms";
+import {
+  LOGIN_FEATURES_PATH,
+  bootstrapFailureAction,
+  readCachedLoginFeatures,
+  readStoredSession,
+  refreshLoginFeatures,
+  signOutScope,
+  supabaseStorageKey,
+} from "@/lib/sessionPersistence";
 
 export { userHasOAuthIdentity } from "@/lib/oauthIdentity";
 
@@ -179,6 +188,52 @@ function withFreshUser(session: Session | null, user: User | null | undefined): 
 }
 
 let redeemInflight: Promise<RedeemResult> | null = null;
+
+/** Interruptor LOGIN_PERSISTENT_INSTALLED_ENABLED (guardado de la última apertura). */
+function persistentSessionOn(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  try {
+    return readCachedLoginFeatures(window.localStorage).persistentInstalled;
+  } catch {
+    return true;
+  }
+}
+
+function browserOnline(): boolean {
+  return typeof navigator === "undefined" || navigator.onLine !== false;
+}
+
+/** Falla de red (sin internet, servidor caído): conservar la sesión de este equipo. */
+function keepSessionAfterNetworkFailure(error: unknown): boolean {
+  return (
+    bootstrapFailureAction({
+      error,
+      online: browserOnline(),
+      persistent: persistentSessionOn(),
+    }) === "keep_local"
+  );
+}
+
+/** Sesión guardada en este equipo, sin pedir nada al servidor. */
+async function storedSessionForOffline(): Promise<Session | null> {
+  try {
+    const { data } = await supabase.auth.getSession();
+    if (data.session?.user) {
+      return data.session;
+    }
+  } catch {
+    // sin red: se lee directo del almacenamiento
+  }
+  if (typeof window === "undefined") {
+    return null;
+  }
+  const key =
+    (supabase.auth as unknown as { storageKey?: string }).storageKey
+    ?? supabaseStorageKey(process.env.NEXT_PUBLIC_SUPABASE_URL);
+  return readStoredSession(window.localStorage, key ?? null) as unknown as Session | null;
+}
 
 async function establishSessionFromTokens(
   accessToken: string,
@@ -404,10 +459,15 @@ export function useAppAuth() {
     let mounted = true;
 
     async function invalidateLocalSession() {
-      try {
-        await supabase.auth.signOut();
-      } catch {
-        await supabase.auth.signOut({ scope: "local" });
+      if (persistentSessionOn()) {
+        // Solo este equipo: una sesión rechazada aquí no cierra los demás.
+        await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
+      } else {
+        try {
+          await supabase.auth.signOut();
+        } catch {
+          await supabase.auth.signOut({ scope: "local" });
+        }
       }
       if (mounted) {
         setRawSession(null);
@@ -428,6 +488,11 @@ export function useAppAuth() {
       }
 
       if (userError || !userData.user) {
+        if (userError && keepSessionAfterNetworkFailure(userError)) {
+          // Sin internet o servidor lento: la sesión sigue; se valida al volver la red.
+          setRawSession(nextSession);
+          return;
+        }
         if (userError) {
           console.warn("Sesión rechazada tras cambio de auth:", userError.message);
         }
@@ -509,6 +574,18 @@ export function useAppAuth() {
         }
 
         if (userError || !userData.user) {
+          if (userError && keepSessionAfterNetworkFailure(userError)) {
+            // App instalada abierta sin internet (o Supabase lento): no se
+            // cierra la sesión. Se usa la guardada y se valida al volver la red.
+            const kept = await storedSessionForOffline();
+            if (!mounted) {
+              return;
+            }
+            if (kept?.user) {
+              setRawSession(kept);
+              return;
+            }
+          }
           // Stale local JWT (p. ej. usuario borrado en Supabase) — limpiar storage.
           if (userError) {
             console.warn("Sesión local inválida:", userError.message);
@@ -547,6 +624,24 @@ export function useAppAuth() {
     }
 
     void loadSession();
+
+    // Interruptores del login para la siguiente apertura (sin bloquear).
+    if (typeof window !== "undefined") {
+      void refreshLoginFeatures(fetch, buildApiUrl(LOGIN_FEATURES_PATH), window.localStorage);
+    }
+
+    // Al volver el internet: renovar y validar la sesión que se conservó.
+    function handleOnline() {
+      void (async () => {
+        const { data } = await supabase.auth.getSession();
+        if (mounted && data.session) {
+          await validateAndApplySession(data.session);
+        }
+      })().catch(() => undefined);
+    }
+    if (typeof window !== "undefined") {
+      window.addEventListener("online", handleOnline);
+    }
 
     const {
       data: { subscription },
@@ -587,6 +682,9 @@ export function useAppAuth() {
     return () => {
       mounted = false;
       subscription.unsubscribe();
+      if (typeof window !== "undefined") {
+        window.removeEventListener("online", handleOnline);
+      }
     };
   }, []);
 
@@ -1002,7 +1100,10 @@ export function useAppAuth() {
   );
 
   const signOut = useCallback(async () => {
-    const { error } = await supabase.auth.signOut();
+    // Con la sesión persistente, «Cerrar sesión» cierra solo este equipo.
+    const { error } = await supabase.auth.signOut({
+      scope: signOutScope(persistentSessionOn()),
+    });
 
     if (error) {
       throw new Error(translateAuthError(error.message));

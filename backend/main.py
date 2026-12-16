@@ -28,6 +28,10 @@ from app.api.icloud_mail import router as icloud_mail_router
 from app.api.gmail_imap_mail import router as gmail_imap_mail_router
 from app.api.yahoo_mail import router as yahoo_mail_router
 from app.api.login_resolve import router as login_resolve_router
+from app.api.login_passkey import (
+    identity_router as login_passkey_identity_router,
+    public_router as login_passkey_public_router,
+)
 from app.api.admin_contact import router as admin_contact_router
 from app.api.admin_login import router as admin_login_router
 from app.api.admin_attention import router as admin_attention_router
@@ -220,6 +224,8 @@ app.include_router(icloud_mail_router)
 app.include_router(gmail_imap_mail_router)
 app.include_router(microsoft_mail_router)
 app.include_router(login_resolve_router)
+app.include_router(login_passkey_public_router)
+app.include_router(login_passkey_identity_router)
 app.include_router(billing_router)
 app.include_router(admin_login_router)
 app.include_router(admin_ops_router)

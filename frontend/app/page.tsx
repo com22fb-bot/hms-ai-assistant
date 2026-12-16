@@ -14,6 +14,7 @@ import { GuidedImportWizard } from "@/components/GuidedImportWizard";
 import { ImportStatusPanel } from "@/components/ImportStatusPanel";
 import { ConfirmEmailGate } from "@/components/auth/ConfirmEmailGate";
 import { LoginScreen } from "@/components/auth/LoginScreen";
+import { PasskeyEnrollPrompt } from "@/components/auth/PasskeyEnrollPrompt";
 import { OAuthReturnNotice } from "@/components/auth/OAuthReturnNotice";
 import { MailboxConnectModal } from "@/components/MailboxConnectModal";
 import "@/components/hms-mobile-shell.css";
@@ -580,6 +581,7 @@ function Dashboard({
 
   return (
     <>
+      <PasskeyEnrollPrompt userId={session.id} />
       <NucleoApp
         userId={session.id}
         email={session.email}

@@ -32,3 +32,5 @@ jobs:
       - run: npx tsc --noEmit
       - name: Semáforo e importador (criterios 5–8)
         run: node --experimental-strip-types --test lib/adminHealth.test.ts lib/adminHealthMount.test.ts lib/adminHealthContrast.test.ts lib/adminControl.test.ts lib/bitacoraEstado.test.ts lib/importPlan.test.ts lib/paymentsAgenda.test.ts lib/i18n/rawKeys.test.ts
+      - name: Login (sesión persistente en la app instalada + huella o cara)
+        run: node --experimental-strip-types --test lib/sessionPersistence.test.ts lib/passkey.test.ts
