@@ -37,6 +37,8 @@ export type NucleoPrefs = {
   soundEnabled: boolean;
   volume: number;
   snooze: Record<string, string>;
+  /** Hecho guardado también para correos sin caso (tablero A+C): id de la línea -> fecha ISO. */
+  doneItems: Record<string, string>;
   pushOnboardingCompletedAt: string | null;
   /** When the first-run "top 10" summary was dismissed (null = never shown). */
   top10SeenAt: string | null;
@@ -63,6 +65,7 @@ export const DEFAULT_PREFS: NucleoPrefs = {
   soundEnabled: true,
   volume: 0.8,
   snooze: {},
+  doneItems: {},
   pushOnboardingCompletedAt: null,
   top10SeenAt: null,
   alertRules: [],
@@ -104,6 +107,8 @@ export function mergePrefs(raw: unknown): NucleoPrefs {
     : [];
   const snooze =
     source.snooze && typeof source.snooze === "object" ? source.snooze : {};
+  const doneItems =
+    source.doneItems && typeof source.doneItems === "object" ? source.doneItems : {};
   return {
     ...DEFAULT_PREFS,
     ...source,
@@ -125,6 +130,11 @@ export function mergePrefs(raw: unknown): NucleoPrefs {
     soundEnabled: source.soundEnabled !== false,
     snooze: Object.fromEntries(
       Object.entries(snooze).filter(
+        (entry): entry is [string, string] => typeof entry[1] === "string",
+      ),
+    ),
+    doneItems: Object.fromEntries(
+      Object.entries(doneItems).filter(
         (entry): entry is [string, string] => typeof entry[1] === "string",
       ),
     ),

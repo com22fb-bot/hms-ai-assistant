@@ -68,6 +68,13 @@ def sanitize_preferences(raw: Any) -> dict[str, Any]:
         if isinstance(key, str) and isinstance(value, str) and len(key) <= 120:
             snooze[key] = value[:40]
 
+    # Hecho de correos sin caso (tablero A+C): id de la línea -> fecha ISO.
+    done_in = raw.get("doneItems") if isinstance(raw.get("doneItems"), dict) else {}
+    done_items: dict[str, str] = {}
+    for key, value in list(done_in.items())[:300]:
+        if isinstance(key, str) and isinstance(value, str) and len(key) <= 120:
+            done_items[key] = value[:40]
+
     rules_in = raw.get("alertRules") if isinstance(raw.get("alertRules"), list) else []
     rules: list[dict[str, Any]] = []
     for item in rules_in[:40]:
@@ -109,6 +116,7 @@ def sanitize_preferences(raw: Any) -> dict[str, Any]:
         "soundEnabled": bool(raw.get("soundEnabled", True)),
         "volume": volume,
         "snooze": snooze,
+        "doneItems": done_items,
         "pushOnboardingCompletedAt": completed if isinstance(completed, str) else None,
         "top10SeenAt": top10[:40] if isinstance(top10, str) else None,
         "alertRules": rules,

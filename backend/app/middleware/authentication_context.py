@@ -30,6 +30,7 @@ _PROTECTED_PREFIXES = (
     "/dashboard",
     "/billing",
     "/preferences",
+    "/agenda",
     "/admin",
     # Diagnóstico: solo con sesión de admin.
     "/env-status",

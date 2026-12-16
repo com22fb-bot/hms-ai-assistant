@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 
 import { NucleoApp } from "@/components/nucleo/NucleoApp";
+import type { AgendaItem } from "@/lib/nucleo/dashboardAC";
 import { buildLifeItems, type InboxCase, type InboxThread } from "@/lib/nucleo/lifeAreas";
 import type { NucleoTheme } from "@/lib/nucleo/prefs";
 
@@ -136,8 +137,30 @@ const THREADS: InboxThread[] = [
 
 const THEMES: NucleoTheme[] = ["nucleo", "nucleo-claro", "command", "day"];
 
+/** Agenda sintética relativa a hoy (vista de diseño, sin datos reales). */
+function sampleAgenda(): AgendaItem[] {
+  const at = (days: number, hour = 23, minute = 59) => {
+    const date = new Date();
+    date.setDate(date.getDate() + days);
+    date.setHours(hour, minute, 0, 0);
+    return date.toISOString();
+  };
+  return [
+    { source_type: "case", source_id: "coned", kind: "due", status: "active", starts_at: at(0), time_known: false, title: "Factura de luz" },
+    { source_type: "case", source_id: "amazon", kind: "delivery", status: "active", starts_at: at(1), time_known: false, title: "Entrega de tu pedido" },
+    { source_type: "message", source_id: "m-cita", kind: "appointment", status: "active", starts_at: at(2, 10, 30), time_known: true, title: "Cita con el pediatra" },
+    { source_type: "case", source_id: "netflix", kind: "renewal", status: "active", starts_at: at(3), time_known: false, title: "Renovación de streaming" },
+    { source_type: "message", source_id: "m-prueba", kind: "trial_end", status: "active", starts_at: at(4), time_known: false, title: "Fin de prueba gratis" },
+    { source_type: "message", source_id: "m-junta", kind: "event", status: "cancelled", starts_at: at(5, 18, 0), time_known: true, title: "Junta escolar" },
+    { source_type: "message", source_id: "m-vuelo", kind: "reservation", status: "changed", starts_at: at(12, 7, 15), time_known: true, title: "Vuelo a Monterrey" },
+  ];
+}
+
 export function NucleoPreviewClient() {
   const items = useMemo(() => buildLifeItems(CASES, THREADS), []);
+  const agenda = useMemo(() => sampleAgenda(), []);
+  // ?legacy=1 muestra el tablero anterior (captura "antes").
+  const [legacy] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("legacy") === "1");
   const [theme, setTheme] = useState<NucleoTheme>("nucleo");
   const [screen, setScreen] = useState<"today" | "settings" | "onboarding">("today");
 
@@ -179,6 +202,8 @@ export function NucleoPreviewClient() {
         previewScreen={screen}
         previewTheme={theme}
         fixtureItems={items}
+        fixtureAgenda={agenda}
+        legacyDashboard={legacy}
       />
     </>
   );
