@@ -45,6 +45,7 @@ from app.core.config import settings
 from app.middleware.authentication_context import AuthenticationContextMiddleware
 from app.middleware.incident_logging import IncidentLoggingMiddleware
 from app.security.proxy_gate import ProxyGateMiddleware
+from app.middleware.security_headers import SecurityHeadersMiddleware
 from app.middleware.request_metrics import RequestMetricsMiddleware
 from app.services.gmail_sync_job_service import resume_incomplete_jobs
 from app.services.automatic_mail_scheduler import start_automatic_mail_scheduler
@@ -86,6 +87,8 @@ app.add_middleware(IncidentLoggingMiddleware)
 app.add_middleware(ProxyGateMiddleware)
 # Afuera de todo: mide también los 403 del acceso directo.
 app.add_middleware(RequestMetricsMiddleware)
+# S9: cabeceras de seguridad en toda respuesta (también 403/429/500 de los de adentro).
+app.add_middleware(SecurityHeadersMiddleware)
 
 
 @app.on_event("startup")

@@ -48,9 +48,36 @@ MICROSOFT_PAGE_SIZE = 25
 MICROSOFT_SELECT = (
     "id,subject,from,toRecipients,ccRecipients,bccRecipients,"
     "receivedDateTime,isRead,body,bodyPreview,conversationId,"
-    "internetMessageId,hasAttachments"
+    "internetMessageId,hasAttachments,internetMessageHeaders"
 )
 MICROSOFT_HEADER_SELECT = "id,subject,from"
+
+
+def graph_reply_headers(payload: dict[str, Any] | None) -> tuple[str | None, list[str]]:
+    """C1 (Paquete 2): In-Reply-To y References de Graph (internetMessageHeaders).
+
+    Mismo formato que Gmail y Yahoo: In-Reply-To como texto (o None) y
+    References como lista de ids separados por espacios. Graph no siempre trae
+    las cabeceras (por ejemplo en algunos enviados); entonces queda None y [].
+    Solo se leen cabeceras del mensaje ya pedido; no hay llamadas extra.
+    """
+    headers = (payload or {}).get("internetMessageHeaders")
+    in_reply_to: str | None = None
+    references: list[str] = []
+    if not isinstance(headers, list):
+        return None, []
+    for header in headers:
+        if not isinstance(header, dict):
+            continue
+        name = str(header.get("name") or "").strip().lower()
+        value = str(header.get("value") or "").replace("\r", " ").replace("\n", " ").strip()
+        if not value:
+            continue
+        if name == "in-reply-to" and in_reply_to is None:
+            in_reply_to = value.split()[0][:998]
+        elif name == "references" and not references:
+            references = [item.strip() for item in value.split() if item.strip()]
+    return in_reply_to, references
 
 
 class MicrosoftImportError(RuntimeError):
@@ -547,6 +574,7 @@ def sync_microsoft_page(
             labels = ["MICROSOFT", folder.upper()]
             direction = "outbound" if folder == "sent" else "inbound"
             conversation = str(payload.get("conversationId") or external_message_id)
+            reply_to, reply_references = graph_reply_headers(payload)
             thread = _get_or_create_thread(
                 client=client_db,
                 account_id=account_id,
@@ -581,8 +609,8 @@ def sync_microsoft_page(
                             str(payload.get("internetMessageId") or "").strip()
                             or None
                         ),
-                        "in_reply_to": None,
-                        "references_header": [],
+                        "in_reply_to": reply_to,
+                        "references_header": reply_references,
                         "case_processed": False,
                         "ai_processed": False,
                     }
