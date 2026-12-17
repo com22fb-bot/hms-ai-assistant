@@ -149,7 +149,10 @@ export function EventsPanel() {
       return;
     }
     setError(null);
-    setEvents((data ?? []) as AdminEvent[]);
+    // Los puntos de la Agenda de salida a producción (metadata.kind agenda_item / cargo) se ven en «Agenda en vivo».
+    setEvents(((data ?? []) as Array<AdminEvent & { metadata?: { kind?: unknown } | null }>).filter(
+      (e) => e.metadata?.kind !== "agenda_item" && e.metadata?.kind !== "cargo",
+    ));
   }, []);
 
   useEffect(() => {

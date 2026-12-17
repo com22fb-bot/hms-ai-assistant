@@ -595,11 +595,6 @@ function AdminPage() {
         </div>
       </header>
 
-      {/* Primera vista: agenda de pagos y vencimientos en vivo (diseño aprobado 27-nov-2026). */}
-      {!forbidden && <PaymentsAgenda />}
-
-      {!forbidden && <HealthBar />}
-
       <nav className="dx-admin__nav" aria-label="Secciones de administración">
         <div className="dx-admin__navbrand" aria-hidden>
           <span className="dx-admin__logo">D</span>Donexto
@@ -1023,11 +1018,12 @@ function AdminPage() {
         )}
 
         {!forbidden && tab === "performance" && <><ToolsAgenda /><PerformancePanel /></>}
-        {!forbidden && tab === "expenses" && <ExpensesPanel />}
+        {!forbidden && tab === "expenses" && <><PaymentsAgenda /><ExpensesPanel /></>}
         {!forbidden && tab === "info" && <InfoPanel />}
         {!forbidden && tab === "events" && <EventsPanel />}
         {!forbidden && tab === "agenda" && <AgendaVivo />}
 
+        {!forbidden && tab === "system" && <HealthBar />}
         {!forbidden && tab === "system" && health && (
           <section className="dx-admin__section">
             <header className="dx-admin__section-head">
