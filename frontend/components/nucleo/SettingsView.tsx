@@ -31,6 +31,8 @@ import type { PushDevice } from "@/lib/nucleo/pushClient";
 import { installTextsFrom } from "@/components/pwa/installTexts";
 import { InstallSettingsRow } from "@/components/pwa/InstallSettingsRow";
 import { Nexto } from "@/components/nucleo/Nexto";
+import { ReturningMailboxCard } from "@/components/nucleo/ReturningMailboxCard";
+import { AccountDeletionNotice } from "@/components/nucleo/AccountDeletionNotice";
 
 type T = (key: NxKey, vars?: Record<string, string | number>) => string;
 
@@ -180,6 +182,10 @@ export function SettingsView(props: {
       ) : null}
 
       {props.tab === "mail" ? (
+        <ReturningMailboxCard language={props.language} onReconnect={props.onConnect} onReactivated={props.onRefresh} />
+      ) : null}
+
+      {props.tab === "mail" ? (
         <section className="card set-card" data-help-key="mail-card">
           <div className="set-row">
             <span className="ic"><Mail className="i" /></span>
@@ -287,6 +293,10 @@ export function SettingsView(props: {
           <div className="card-h"><h3><Shield className="i" />{t("privacyTitle")}</h3></div>
           <p style={{ padding: "0 20px 18px", color: "var(--text-2)", lineHeight: 1.5 }}>{t("privacyBody")}</p>
         </section>
+      ) : null}
+
+      {props.tab === "privacy" ? (
+        <AccountDeletionNotice language={props.language} onDeleted={(accountDeleted) => { if (accountDeleted) props.onSignOut(); }} />
       ) : null}
 
       {props.tab === "alerts" ? (

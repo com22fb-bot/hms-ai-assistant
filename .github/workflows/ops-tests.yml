@@ -35,6 +35,6 @@ jobs:
       - name: Login (sesión persistente en la app instalada + huella o cara)
         run: node --experimental-strip-types --test lib/sessionPersistence.test.ts lib/passkey.test.ts
       - name: Tablero A+C (menú, Hecho/Posponer, agenda, Nexto)
-        run: node --experimental-strip-types --test lib/nucleo/dashboardAC.test.ts lib/nucleo/themeGuard.test.ts lib/agendaVivo.test.ts lib/agendaV2.test.ts
+        run: node --experimental-strip-types --test lib/nucleo/dashboardAC.test.ts lib/nucleo/themeGuard.test.ts lib/agendaVivo.test.ts lib/agendaV2.test.ts lib/accountVault.test.ts
       - name: Paquete 2 (CSP mínima aplicada en app, admin y landing)
         run: node --experimental-strip-types --test lib/securityHeaders.test.ts

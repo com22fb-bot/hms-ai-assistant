@@ -435,6 +435,11 @@ def admin_delete_user(user_id: str) -> dict[str, Any]:
             detail={"status": "delete_forbidden", "message": reason},
         )
 
+    # 9.16: borrar desde /admin NO borra la bóveda (el usuario puede volver).
+    # Solo «Eliminar cuenta» confirmado por el usuario la purga.
+    from app.services.mailbox_vault import mark_status_best_effort
+
+    mark_status_best_effort(email, "cancelled", client=client)
     purge = purge_user_everything(client, found_id)
     return {
         "status": "deleted",

@@ -1013,6 +1013,20 @@ class OAuthStorage:
                 "Supabase no confirmó el guardado de las credenciales."
             )
 
+        # 9.16: copia cifrada en la bóveda para usuarios que regresan.
+        # Mejor esfuerzo: nunca rompe la conexión del buzón.
+        from app.services.mailbox_vault import vault_on_credentials_saved
+
+        vault_on_credentials_saved(
+            account=account,
+            access_token=access_token,
+            refresh_token=refresh_token,
+            token_uri=token_uri,
+            scopes=list(scopes or []),
+            metadata=metadata,
+            client=self.client,
+        )
+
         # No devolvemos los valores cifrados.
         return {
             "id": saved.get("id"),

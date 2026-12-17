@@ -32,6 +32,8 @@ _PROTECTED_PREFIXES = (
     "/preferences",
     "/agenda",
     "/admin",
+    # 9.16: regreso de usuarios y borrado de cuenta (siempre con sesión).
+    "/account",
     # Diagnóstico: solo con sesión de admin.
     "/env-status",
     "/database-health",
