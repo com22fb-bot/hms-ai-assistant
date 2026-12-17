@@ -428,6 +428,10 @@ def run_daily_cleanup(
             counts["trial_due" if retention.group == "trial" else "lapsed_due"] += 1
             if delete:
                 try:
+                    # 9.16: la bóveda se conserva al vencer; solo se marca.
+                    from app.services.mailbox_vault import mark_status_best_effort
+
+                    mark_status_best_effort(email, "expired", client=client)
                     remove(client, user_id)
                     counts["deleted"] += 1
                 except Exception:

@@ -17,6 +17,7 @@ from app.api.cases import router as cases_router
 from app.api.gmail import create_gmail_router
 from app.api.guided_import import router as guided_import_router
 from app.api.identity import router as identity_router
+from app.api.account_return import router as account_return_router
 from app.api.messages import router as messages_router
 from app.api.attachments import router as attachments_router
 from app.api.push_notifications import router as push_router
@@ -221,6 +222,7 @@ app.include_router(system_router)
 app.include_router(public_contact_router)
 app.include_router(public_assist_router)
 app.include_router(identity_router)
+app.include_router(account_return_router)
 app.include_router(ai_router)
 app.include_router(auth_router)
 app.include_router(yahoo_mail_router)
