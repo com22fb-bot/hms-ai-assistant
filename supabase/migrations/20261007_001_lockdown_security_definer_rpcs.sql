@@ -21,10 +21,18 @@ revoke execute on function public.cleanup_unverified_users()
 grant execute on function public.cleanup_unverified_users()
   to service_role;
 
-revoke execute on function public.donexto_account_exists(text)
-  from public, anon, authenticated;
-grant execute on function public.donexto_account_exists(text)
-  to service_role;
+-- donexto_account_exists(text) existía en producción sin migración previa y sin
+-- llamadores en el repo; se revoca solo si está presente para permitir
+-- levantamientos desde cero sin recrear un RPC obsoleto.
+do $$
+begin
+  if to_regprocedure('public.donexto_account_exists(text)') is not null then
+    revoke execute on function public.donexto_account_exists(text)
+      from public, anon, authenticated;
+    grant execute on function public.donexto_account_exists(text)
+      to service_role;
+  end if;
+end $$;
 
 revoke execute on function public.hms_mail_threads(
   uuid, uuid, text, text, text, boolean, integer, integer

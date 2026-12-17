@@ -1,3 +1,28 @@
+create table if not exists public.case_reclassification_runs (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid not null references public.workspaces(id) on delete cascade,
+  account_id uuid not null references public.communication_accounts(id) on delete cascade,
+  status text not null default 'running'
+    check (status = any (array['running'::text, 'completed'::text, 'failed'::text, 'cancelled'::text])),
+  dry_run boolean not null default false,
+  total_cases integer not null default 0,
+  processed_cases integer not null default 0,
+  action_required integer not null default 0,
+  waiting_external integer not null default 0,
+  review integer not null default 0,
+  informational integer not null default 0,
+  automated integer not null default 0,
+  promotional integer not null default 0,
+  errors integer not null default 0,
+  last_error text,
+  started_at timestamptz not null default now(),
+  completed_at timestamptz,
+  metadata jsonb not null default '{}'::jsonb
+);
+
+alter table public.case_reclassification_runs enable row level security;
+revoke all on public.case_reclassification_runs from anon, authenticated;
+
 alter table public.case_reclassification_runs
   add column if not exists total_messages integer not null default 0,
   add column if not exists processed_messages integer not null default 0,
