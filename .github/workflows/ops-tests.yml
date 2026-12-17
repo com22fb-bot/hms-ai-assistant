@@ -14,7 +14,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
       - name: Guard de respaldos (Python)
-        run: cd scripts && python3 -m unittest tests.test_backup_guard tests.test_log_journal -v
+        run: cd scripts && python3 -m unittest tests.test_backup_guard tests.test_log_journal tests.test_sync_agenda -v
       - name: Respaldo de Storage y config de Auth (selftest sin red externa)
         run: python3 scripts/backup_storage.py selftest && python3 scripts/backup_auth_config.py selftest
       - name: Worker backup-cron
@@ -35,6 +35,6 @@ jobs:
       - name: Login (sesión persistente en la app instalada + huella o cara)
         run: node --experimental-strip-types --test lib/sessionPersistence.test.ts lib/passkey.test.ts
       - name: Tablero A+C (menú, Hecho/Posponer, agenda, Nexto)
-        run: node --experimental-strip-types --test lib/nucleo/dashboardAC.test.ts lib/nucleo/themeGuard.test.ts lib/agendaVivo.test.ts
+        run: node --experimental-strip-types --test lib/nucleo/dashboardAC.test.ts lib/nucleo/themeGuard.test.ts lib/agendaVivo.test.ts lib/agendaV2.test.ts
       - name: Paquete 2 (CSP mínima aplicada en app, admin y landing)
         run: node --experimental-strip-types --test lib/securityHeaders.test.ts

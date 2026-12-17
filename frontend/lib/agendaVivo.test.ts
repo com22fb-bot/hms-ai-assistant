@@ -196,7 +196,11 @@ test("la vista no define colores propios: solo tokens existentes del panel", () 
   const noComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
   assert.doesNotMatch(noComments, /#[0-9a-f]{3,8}\b/i);
   assert.doesNotMatch(noComments, /\b(rgb|rgba|hsl|hsla|oklch|lab)\(/i);
-  assert.doesNotMatch(noComments, /--[a-z0-9-]+\s*:/i, "no declara variables nuevas");
+  // Única variable propia: --tone, que solo puede apuntar a otro token existente (var(--…)).
+  for (const m of noComments.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
+    assert.equal(m[1], "--tone", "no declara variables nuevas: " + m[1]);
+    assert.match(m[2].trim(), /^var\(--p-[a-z]+\)$/);
+  }
 });
 
 test("la vista no llama a Slack ni usa llaves de servicio en el cliente", () => {
