@@ -7,16 +7,19 @@ import {
   HECHOS_SECTION,
   SECTION_ORDER,
   TONE,
+  applyOptimisticStatus,
   buildAgendaV2,
   cargoLine,
   cargoStatus,
   fmtDay,
   liveDateCdmx,
   newItemPayload,
+  nextToggleEstado,
   normResponsable,
   notePatch,
   paidPatch,
   rowKind,
+  sectionTone,
   sensitiveReason,
   statusPatch,
   type NewItemInput,
@@ -26,7 +29,7 @@ import type { AgendaRow } from "./agendaVivo.ts";
 
 const NOW = new Date("2026-12-17T02:30:00Z"); // 16-dic 8:30 p. m. CDMX
 let n = 0;
-function item(p: { estado?: "pendiente" | "en_curso" | "hecho"; section?: string; who?: string; num?: number | null; title?: string; detail?: string; evidence?: string | null; updated?: string } = {}): AgendaRow {
+function item(p: { estado?: "pendiente" | "en_curso" | "hecho"; section?: string; who?: string; num?: number | null; sortOrder?: number | null; title?: string; detail?: string; evidence?: string | null; updated?: string } = {}): AgendaRow {
   n += 1;
   const estado = p.estado ?? "pendiente";
   return {
@@ -35,6 +38,7 @@ function item(p: { estado?: "pendiente" | "en_curso" | "hecho"; section?: string
     occurred_at: "2026-12-15T12:00:00Z",
     created_at: "2026-12-15T12:00:00Z",
     updated_at: p.updated ?? "2026-12-16T12:00:00Z",
+    sort_order: p.sortOrder === undefined ? (p.num === undefined ? n : p.num) : p.sortOrder,
     title: p.title ?? "Punto " + n,
     detail: p.detail ?? "",
     status: estado === "hecho" ? "resuelto" : "abierto",
@@ -54,6 +58,9 @@ const pedido = (): AgendaRow => ({ id: "p" + ++n, occurred_at: "2026-12-16T00:00
 test("solo usa colores ya existentes del panel (agenda de pagos)", () => {
   const existing = new Set([...Object.values(SEVERITY_COLOR), ...DONUT_COLORS]);
   for (const c of Object.values(TONE)) assert.ok(existing.has(c), c);
+  for (const [i, sec] of [...SECTION_ORDER, HECHOS_SECTION, "Sección libre"].entries()) {
+    assert.ok(existing.has(sectionTone(sec, i)), sec);
+  }
 });
 
 test("clasifica filas: agenda, cargo, pedido de bitácora y otros", () => {
@@ -63,25 +70,29 @@ test("clasifica filas: agenda, cargo, pedido de bitácora y otros", () => {
   assert.equal(rowKind({ ...pedido(), meta: { kind: "diario" } } as AgendaRow), "otro");
 });
 
-test("KPIs, secciones en orden, hechos al final y bitácora técnica fuera por defecto", () => {
+test("KPIs, bloques dinámicos sin encabezados vacíos, ordenados por sort_order y cerrados al final", () => {
   const rows = [
-    item({ section: SECTION_ORDER[1], num: 3 }),
-    item({ section: SECTION_ORDER[0], num: 2, estado: "en_curso" }),
-    item({ section: SECTION_ORDER[0], num: 1 }),
-    item({ section: SECTION_ORDER[0], num: 4, estado: "hecho" }),
-    item({ section: "Cerrados desde el 8-dic", num: null, estado: "hecho" }),
-    item({ section: "Sección nueva", num: 9 }),
+    item({ section: SECTION_ORDER[7], num: 34, sortOrder: 34 }),
+    item({ section: SECTION_ORDER[1], num: 7, sortOrder: 7 }),
+    item({ section: SECTION_ORDER[0], num: 2, sortOrder: 2, estado: "en_curso" }),
+    item({ section: SECTION_ORDER[0], num: 1, sortOrder: 1 }),
+    item({ section: SECTION_ORDER[0], num: 4, sortOrder: 4, estado: "hecho" }),
+    item({ section: "Cerrados desde el 8-dic", num: null, sortOrder: null, estado: "hecho" }),
     pedido(),
   ];
   const v = buildAgendaV2(rows, EMPTY_FILTERS, NOW);
   assert.deepEqual(v.kpis, { pendiente: 3, en_curso: 1, hecho: 2 });
-  assert.deepEqual(v.sections.map((s) => s.name), [...SECTION_ORDER, "Sección nueva", HECHOS_SECTION]);
+  // Solo aparecen los bloques presentes (sin los 4 encabezados viejos vacíos) en orden de sort_order + cerrados al final.
+  assert.deepEqual(v.sections.map((s) => s.name), [SECTION_ORDER[0], SECTION_ORDER[1], SECTION_ORDER[7], HECHOS_SECTION]);
   assert.deepEqual(v.sections[0].items.map((c) => c.number), [1, 2]);
   assert.equal(v.sections[0].open, 2);
+  assert.equal(v.sections.at(-1)!.name, HECHOS_SECTION);
   assert.equal(v.sections.at(-1)!.items.length, 2);
   assert.equal(v.bitacora.length, 0);
   assert.equal(buildAgendaV2(rows, EMPTY_FILTERS, NOW, { bitacora: true }).bitacora.length, 1);
   assert.equal(v.totalItems, 6);
+  // Sin filas no se renderiza ningún encabezado vacío.
+  assert.deepEqual(buildAgendaV2([], EMPTY_FILTERS, NOW).sections, []);
 });
 
 test("Lo que te toca a ti: solo abiertos con Héctor como responsable", () => {
@@ -97,7 +108,7 @@ test("Lo que te toca a ti: solo abiertos con Héctor como responsable", () => {
 test("filtros: búsqueda sin acentos (incl. evidencia), estado, responsable, sección y vacío", () => {
   const rows = [
     item({ title: "Conexión de Yahoo", who: "Héctor" }),
-    item({ title: "Tiendas", section: SECTION_ORDER[1], evidence: "https://github.com/com22fb-bot/hms-ai-assistant/pull/251" }),
+    item({ title: "Tiendas", section: SECTION_ORDER[4], evidence: "https://github.com/com22fb-bot/hms-ai-assistant/pull/251" }),
     item({ title: "Cerrado", estado: "hecho" }),
   ];
   const count = (f: Partial<typeof EMPTY_FILTERS>) => buildAgendaV2(rows, { ...EMPTY_FILTERS, ...f }, NOW).visibleItems;
@@ -106,7 +117,7 @@ test("filtros: búsqueda sin acentos (incl. evidencia), estado, responsable, sec
   assert.equal(count({ estado: "hecho" }), 1);
   assert.equal(count({ responsable: "Héctor" }), 1);
   assert.equal(count({ responsable: "Asistente" }), 2);
-  assert.equal(count({ section: SECTION_ORDER[1] }), 1);
+  assert.equal(count({ section: SECTION_ORDER[4] }), 1);
   assert.equal(count({ section: HECHOS_SECTION }), 1);
   assert.equal(count({ query: "nada que coincida" }), 0);
   assert.equal(buildAgendaV2([], EMPTY_FILTERS, NOW).totalItems, 0);
@@ -143,7 +154,7 @@ test("rechaza correos, tokens y secretos en textos nuevos", () => {
   assert.ok(sensitiveReason("x".repeat(45)));
 });
 
-const NEW: NewItemInput = { title: "Revisar assetlinks", summary: "Publicar archivo", section: SECTION_ORDER[1], responsable: "Héctor", priority: 2, estado: "pendiente", targetDate: "2026-12-20", evidenceUrl: "https://github.com/com22fb-bot/hms-ai-assistant/pull/251" };
+const NEW: NewItemInput = { title: "Revisar assetlinks", summary: "Publicar archivo", section: SECTION_ORDER[4], responsable: "Héctor", priority: 2, estado: "pendiente", targetDate: "2026-12-20", evidenceUrl: "https://github.com/com22fb-bot/hms-ai-assistant/pull/251" };
 
 test("nuevo pendiente: fila válida con prefijo agenda-item y metadata limpia", () => {
   const r = newItemPayload(NEW, "2026-12-17T02:30:00.000Z", "abc123");
@@ -152,15 +163,28 @@ test("nuevo pendiente: fila válida con prefijo agenda-item y metadata limpia", 
   assert.equal(row.external_id, "agenda-item-admin-abc123");
   assert.equal(row.evidence_type, "pr");
   assert.deepEqual((row.meta as { estado: string }).estado, "pendiente");
-  assert.deepEqual(row.metadata, { kind: "agenda_item", section: SECTION_ORDER[1], responsable: "Héctor", target_date: "2026-12-20", created_in: "admin", ui_updated_at: "2026-12-17T02:30:00.000Z" });
+  assert.deepEqual(row.metadata, { kind: "agenda_item", section: SECTION_ORDER[4], responsable: "Héctor", target_date: "2026-12-20", created_in: "admin", ui_updated_at: "2026-12-17T02:30:00.000Z" });
   assert.ok("error" in newItemPayload({ ...NEW, title: "x" }, "t", "n"));
   assert.ok("error" in newItemPayload({ ...NEW, summary: "mi correo a@b.com" }, "t", "n"));
   assert.ok("error" in newItemPayload({ ...NEW, evidenceUrl: "javascript:alert(1)" }, "t", "n"));
   assert.ok("error" in newItemPayload({ ...NEW, evidenceUrl: "https://evil.example/x" }, "t", "n"));
 });
 
-test("cambio de estado, nota y pago generan parches consistentes sin perder metadata", () => {
+test("cambio de estado, casilla optimista, nota y pago generan parches consistentes sin perder metadata", () => {
+  assert.equal(nextToggleEstado("pendiente"), "hecho");
+  assert.equal(nextToggleEstado("en_curso"), "hecho");
+  assert.equal(nextToggleEstado("hecho"), "pendiente");
+
   const row = item({ who: "Héctor" });
+  const other = item({ who: "Asistente" });
+  const opt = applyOptimisticStatus([row, other], row.id, "hecho", "2026-12-17T02:30:00Z");
+  assert.ok(opt);
+  assert.equal(opt.prevRow, row);
+  assert.equal(opt.nextRows[0].status, "resuelto");
+  assert.equal(opt.nextRows[0].completed_at, "2026-12-17T02:30:00Z");
+  assert.equal(opt.nextRows[1], other);
+  assert.equal(applyOptimisticStatus([row], "inexistente", "hecho", "2026-12-17T02:30:00Z"), null);
+
   const done = statusPatch(row, "hecho", "2026-12-17T02:30:00Z");
   assert.equal(done.status, "resuelto");
   assert.equal(done.completed_at, "2026-12-17T02:30:00Z");
@@ -170,6 +194,7 @@ test("cambio de estado, nota y pago generan parches consistentes sin perder meta
   const reopened = statusPatch({ ...row, ...done } as AgendaRow, "pendiente", "2026-12-17T03:00:00Z");
   assert.equal(reopened.status, "abierto");
   assert.equal(reopened.ended_at, null);
+  assert.equal(reopened.completed_at, null);
   assert.equal(reopened.meta.historial.length, 2);
   const note = notePatch(row, "  Listo para revisar  ", "2026-12-17T02:31:00Z");
   assert.ok("patch" in note);
@@ -182,10 +207,12 @@ test("cambio de estado, nota y pago generan parches consistentes sin perder meta
   assert.equal(paid.meta.estado, "hecho");
 });
 
-test("el panel solo escribe con la sesión del admin (sin llaves de servicio ni Slack)", () => {
+test("el panel solo escribe con la sesión del admin, incluye casillas accesibles y sin llaves ni Slack", () => {
   const src = readFileSync(new URL("../app/admin/AgendaVivo.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(src, /service_role|SECRET_KEY|slack/i);
   assert.match(src, /from "@\/lib\/supabase"/);
-  assert.match(src, /Para: LSCA Héctor M\. Salcido Roacho · Donexto/);
+  assert.match(src, /type="checkbox"/);
+  assert.match(src, /applyOptimisticStatus/);
+  assert.match(src, /Para: LSCA Héctor M. Salcido Roacho · Donexto/);
   assert.match(src, /No tienes acciones pendientes para hoy/);
 });
