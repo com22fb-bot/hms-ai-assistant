@@ -54,10 +54,13 @@ test("dona: fracciones suman 1 y sin total no dibuja", () => {
   assert.deepEqual(donutSegments([]), []);
 });
 
-test("el panel se monta arriba de /admin, refresca solo y no muestra n8n", () => {
+test("el panel se monta solo en «Mis gastos», refresca solo y no muestra n8n", () => {
   const page = readFileSync(new URL("../app/admin/page.tsx", import.meta.url), "utf8");
   const comp = readFileSync(new URL("../app/admin/PaymentsAgenda.tsx", import.meta.url), "utf8");
-  assert.ok(page.indexOf("<PaymentsAgenda") > -1 && page.indexOf("<PaymentsAgenda") < page.indexOf("<nav"));
+  // 16-dic-2026 (Héctor): los gastos solo aparecen en su propia pestaña «Mis gastos», no arriba de todas.
+  assert.equal(page.split("<PaymentsAgenda />").length - 1, 1);
+  assert.match(page, /tab === "expenses" && <><PaymentsAgenda \/><ExpensesPanel \/><\/>/);
+  assert.ok(page.indexOf("<PaymentsAgenda") > page.indexOf('<nav className="dx-admin__nav"'));
   assert.match(comp, /REFRESH_MS/);
   assert.match(comp, /visibilitychange/);
   assert.match(comp, /EXPENSES_CHANGED_EVENT/);
