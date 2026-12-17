@@ -3,6 +3,7 @@
 import { adminLabel } from "@/lib/i18n/adminLabels";
 import {
   Activity,
+  CalendarClock,
   ArrowLeft,
   CreditCard,
   Gauge,
@@ -36,12 +37,14 @@ import { ToolsAgenda } from "@/app/admin/ToolsAgenda";
 import { HealthBar } from "@/app/admin/HealthBar";
 import { InfoPanel } from "@/app/admin/InfoPanel";
 import { EventsPanel } from "@/app/admin/EventsPanel";
+import { AgendaVivo } from "@/app/admin/AgendaVivo";
 import { OverviewDashboard } from "@/app/admin/OverviewDashboard";
 import { PaymentsAgenda } from "@/app/admin/PaymentsAgenda";
 import { MailboxesPanel } from "@/app/admin/MailboxesPanel";
 
 type AdminTab =
   | "overview"
+  | "agenda"
   | "users"
   | "billing"
   | "messages"
@@ -174,6 +177,7 @@ type HealthResponse = {
 
 const TABS: Array<{ id: AdminTab; label: string; icon: typeof Activity }> = [
   { id: "overview", label: "Resumen", icon: Activity },
+  { id: "agenda", label: "Agenda en vivo", icon: CalendarClock },
   { id: "users", label: "Usuarios", icon: Users },
   { id: "mailboxes", label: "Buzones", icon: Mail },
   { id: "billing", label: "Cobros", icon: CreditCard },
@@ -328,7 +332,7 @@ function AdminPage() {
   const loadTab = useCallback(
     async (target: AdminTab) => {
       if (!session) return;
-      if (target === "messages" || target === "performance" || target === "expenses" || target === "info" || target === "events") {
+      if (target === "messages" || target === "performance" || target === "expenses" || target === "info" || target === "events" || target === "agenda") {
         setError(null);
         setForbidden(false);
         setLoading(false);
@@ -399,10 +403,12 @@ function AdminPage() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const openMessages = params.get("tab") === "mensajes";
+    const openAgenda = params.get("tab") === "agenda";
     const focus = params.get("id");
-    if (!openMessages && !focus) return;
+    if (!openMessages && !openAgenda && !focus) return;
     const frame = window.requestAnimationFrame(() => {
       if (openMessages) setTab("messages");
+      if (openAgenda) setTab("agenda");
       if (focus) setContactFocus(focus);
     });
     return () => window.cancelAnimationFrame(frame);
@@ -1020,6 +1026,7 @@ function AdminPage() {
         {!forbidden && tab === "expenses" && <ExpensesPanel />}
         {!forbidden && tab === "info" && <InfoPanel />}
         {!forbidden && tab === "events" && <EventsPanel />}
+        {!forbidden && tab === "agenda" && <AgendaVivo />}
 
         {!forbidden && tab === "system" && health && (
           <section className="dx-admin__section">
