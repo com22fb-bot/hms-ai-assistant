@@ -18,6 +18,15 @@ export const APP_CSP = [
   "frame-ancestors 'self'",
 ].join("; ");
 
+// S9 (Paquete 2): parte que ya se aplica (no solo avisa). Son reglas que no
+// tocan scripts, estilos, imágenes ni conexiones, así que no pueden romper la app:
+// nada de <object>/<embed>, no cambiar la <base> y no mostrarse dentro de otro sitio.
+export const APP_CSP_ENFORCED = [
+  "object-src 'none'",
+  "base-uri 'self'",
+  "frame-ancestors 'self'",
+].join("; ");
+
 export const SECURITY_HEADERS = [
   {
     key: "Strict-Transport-Security",
@@ -31,5 +40,6 @@ export const SECURITY_HEADERS = [
     value:
       "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
   },
+  { key: "Content-Security-Policy", value: APP_CSP_ENFORCED },
   { key: "Content-Security-Policy-Report-Only", value: APP_CSP },
 ];
