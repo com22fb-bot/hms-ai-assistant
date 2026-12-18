@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 
 import unicodedata
+import logging
 from datetime import datetime, timezone
 from typing import Any
 
@@ -11,6 +12,8 @@ from fastapi import HTTPException
 from app.security.identity import require_google_account
 from app.services.case_engine import normalize_subject, process_message
 from app.services.oauth_storage import OAuthStorage
+
+logger = logging.getLogger(__name__)
 from app.services.push_service import create_notification
 from app.services.sender_identity import parse_sender
 
@@ -303,12 +306,32 @@ def _apply_rule_to_message(
                 "processed_at": None,
             }
         ).eq("id", message_id).execute()
-        _, case_status = process_message(
-            client=client,
-            workspace_id=workspace_id,
-            account_id=account_id,
-            message=message,
-        )
+        try:
+            case_id, case_status = process_message(
+                client=client,
+                workspace_id=workspace_id,
+                account_id=account_id,
+                message=message,
+            )
+        except Exception as error:
+            logger.warning(
+                "message_rule_apply_failed rule_id=%s message_id=%s err=%s: %s",
+                rule.get("id"),
+                message_id,
+                type(error).__name__,
+                error,
+            )
+            raise
+        if case_status == "rejected" or not case_id:
+            # C3 (OBS-05): si process_message rechaza o no devuelve caso,
+            # el mensaje NO se marca como case_processed=True.
+            logger.warning(
+                "message_rule_apply_rejected rule_id=%s message_id=%s status=%s",
+                rule.get("id"),
+                message_id,
+                case_status,
+            )
+            return result
         client.table("communication_messages").update(
             {
                 "classification_rule_id": str(rule["id"]),
@@ -322,7 +345,17 @@ def _apply_rule_to_message(
         ).eq("id", message_id).execute()
         result["cases_created"] = int(case_status == "created")
     else:
-        result["cases_removed"] = _unlink_message_cases(client, message_id)
+        try:
+            result["cases_removed"] = _unlink_message_cases(client, message_id)
+        except Exception as error:
+            logger.warning(
+                "message_rule_unlink_failed rule_id=%s message_id=%s err=%s: %s",
+                rule.get("id"),
+                message_id,
+                type(error).__name__,
+                error,
+            )
+            raise
         client.table("communication_messages").update(
             {
                 "classification_rule_id": str(rule["id"]),
@@ -361,6 +394,7 @@ def _messages_for_account(client: Any, account_id: str, *, only_unprocessed: boo
             .select("*")
             .eq("account_id", account_id)
             .order("received_at", desc=False)
+            .order("id", desc=False)
             .range(offset, offset + 499)
         )
         if only_unprocessed:
@@ -377,18 +411,29 @@ def apply_rule_to_existing(*, rule: dict[str, Any]) -> dict[str, int]:
     client = OAuthStorage().client
     account_id = str(rule["account_id"])
     workspace_id = str(rule["workspace_id"])
-    totals = {"matched": 0, "updated": 0, "cases_created": 0, "cases_removed": 0}
+    totals = {"matched": 0, "updated": 0, "cases_created": 0, "cases_removed": 0, "errors": 0}
     for message in _messages_for_account(client, account_id, only_unprocessed=False):
         if not _rule_matches(rule, message):
             continue
         totals["matched"] += 1
-        applied = _apply_rule_to_message(
-            client=client,
-            rule=rule,
-            message=message,
-            workspace_id=workspace_id,
-            account_id=account_id,
-        )
+        try:
+            applied = _apply_rule_to_message(
+                client=client,
+                rule=rule,
+                message=message,
+                workspace_id=workspace_id,
+                account_id=account_id,
+            )
+        except Exception as error:
+            totals["errors"] += 1
+            logger.warning(
+                "apply_rule_to_existing error rule_id=%s message_id=%s err=%s: %s",
+                rule.get("id"),
+                message.get("id"),
+                type(error).__name__,
+                error,
+            )
+            continue
         for key in ("updated", "cases_created", "cases_removed"):
             totals[key] += int(applied.get(key) or 0)
     return totals
@@ -411,6 +456,7 @@ def apply_active_rules_to_unprocessed_messages(
         .eq("is_active", True)
         .order("priority", desc=False)
         .order("created_at", desc=False)
+        .order("id", desc=False)
         .execute()
     )
     if message_ids is not None and not message_ids:
@@ -427,23 +473,35 @@ def apply_active_rules_to_unprocessed_messages(
         if received_after:
             query = query.gte("received_at", received_after)
         messages = _rows(
-            query.order("received_at", desc=True)
+            query.order("received_at", desc=False)
+            .order("id", desc=False)
             .limit(min(max(limit, 1), 1000))
             .execute()
         )
-    totals = {"rules": len(rules), "matched": 0, "updated": 0, "cases_created": 0, "cases_removed": 0}
+    totals = {"rules": len(rules), "matched": 0, "updated": 0, "cases_created": 0, "cases_removed": 0, "errors": 0}
     for message in messages:
         rule = next((item for item in rules if _rule_matches(item, message)), None)
         if not rule:
             continue
         totals["matched"] += 1
-        applied = _apply_rule_to_message(
-            client=client,
-            rule=rule,
-            message=message,
-            workspace_id=workspace_id,
-            account_id=account_id,
-        )
+        try:
+            applied = _apply_rule_to_message(
+                client=client,
+                rule=rule,
+                message=message,
+                workspace_id=workspace_id,
+                account_id=account_id,
+            )
+        except Exception as error:
+            totals["errors"] += 1
+            logger.warning(
+                "apply_active_rules error rule_id=%s message_id=%s err=%s: %s",
+                rule.get("id"),
+                message.get("id"),
+                type(error).__name__,
+                error,
+            )
+            continue
         for key in ("updated", "cases_created", "cases_removed"):
             totals[key] += int(applied.get(key) or 0)
     return totals

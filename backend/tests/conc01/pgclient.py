@@ -40,7 +40,7 @@ class Q:
     def __init__(self, client, table):
         self.c, self.t = client, table
         self.op, self.payload, self.cols = "select", None, "*"
-        self.where, self.args, self._order, self._limit = [], [], None, None
+        self.where, self.args, self._orders, self._limit = [], [], [], None
         self.returning, self.count_mode = None, None
         self.post: list = []  # filtros lógicos (or=) que PostgREST reaplica a la salida
 
@@ -111,7 +111,7 @@ class Q:
         return self._w("(" + " or ".join(parts) + ")", *args)
 
     def order(self, c, desc=False, **_):
-        self._order = f"{_col(c)} {'desc' if desc else 'asc'} nulls last"
+        self._orders.append(f"{_col(c)} {'desc' if desc else 'asc'} nulls last")
         return self
 
     def limit(self, n):
@@ -124,8 +124,8 @@ class Q:
         if self.op == "select":
             cols = "*" if self.cols.strip() == "*" else ",".join(_col(x.strip()) for x in self.cols.split(","))
             sql = f'select {cols} from "{self.t}"{w}'
-            if self._order:
-                sql += f" order by {self._order}"
+            if self._orders:
+                sql += " order by " + ", ".join(self._orders)
             if self._limit:
                 sql += f" limit {self._limit}"
             args = self.args

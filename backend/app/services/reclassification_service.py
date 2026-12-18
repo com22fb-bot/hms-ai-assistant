@@ -307,6 +307,7 @@ def _run_reclassification(run_id: str) -> None:
                 account_id=account_id,
                 workspace_id=workspace_id,
                 limit=100,
+                oldest_first=True,
             )
             found = int(result.get("found") or 0)
             if found == 0:
