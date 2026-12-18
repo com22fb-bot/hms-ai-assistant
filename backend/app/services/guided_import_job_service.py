@@ -30,6 +30,7 @@ from app.services.icloud_imap import (
 from app.services.yahoo_imap import YahooImapError, yahoo_imap_access
 from app.services.yahoo_import import (
     YAHOO_PAGE_SIZE,
+    import_spam_trash_no_engine_enabled,
     is_yahoo_provider,
     sync_yahoo_page,
     yahoo_incremental_refs,
@@ -329,9 +330,19 @@ def _classifier_worker(job_id: str, work: "queue.Queue[list[str] | None]", accou
             work.task_done()
 
 
+def _close_imap_session(session: dict[str, Any]) -> None:
+    client = session.pop("client", None)
+    if client is not None:
+        try:
+            client.logout()
+        except Exception:
+            pass
+
+
 def _run_job(job_id: str) -> None:
     work: "queue.Queue[list[str] | None]" = queue.Queue()
     classifier: threading.Thread | None = None
+    imap_session: dict[str, Any] = {}
 
     def _finish_classifier(timeout: float | None = None) -> None:
         if classifier is not None and classifier.is_alive():
@@ -393,6 +404,7 @@ def _run_job(job_id: str) -> None:
                     oauth=False,
                     mailbox_provider=_app_password_provider(account),
                     exclude=exclusions_from_job(job),
+                    imap_session=imap_session,
                 )
             elif is_yahoo_provider(account):
                 metadata = dict(job.get("metadata") or {})
@@ -411,6 +423,7 @@ def _run_job(job_id: str) -> None:
                     batch_size=int(job.get("batch_size") or YAHOO_PAGE_SIZE),
                     oauth=oauth,
                     exclude=exclusions_from_job(job),
+                    imap_session=imap_session,
                 )
             elif is_microsoft_provider(account):
                 metadata = dict(job.get("metadata") or {})
@@ -432,6 +445,7 @@ def _run_job(job_id: str) -> None:
                     account_id,
                     expected_workspace_id=workspace_id,
                 )
+                metadata = dict(job.get("metadata") or {})
                 sync_page = sync_gmail_page(
                     credentials=credentials,
                     batch_size=int(job.get("batch_size") or 100),
@@ -439,6 +453,7 @@ def _run_job(job_id: str) -> None:
                     query=job.get("query"),
                     account_id=account_id,
                     exclude=exclusions_from_job(job),
+                    include_spam_trash=bool(metadata.get("spam_trash_phase")),
                 )
 
             def _page_values(current: dict[str, Any]) -> dict[str, Any]:
@@ -451,9 +466,13 @@ def _run_job(job_id: str) -> None:
                 # P5: registro de lo excluido (solo el conteo, sin datos personales),
                 # acumulado en metadata sin pisar los totales de clasificación.
                 skipped = int(sync_page.get("skipped_excluded") or 0)
-                if skipped:
+                no_engine_n = int(sync_page.get("no_engine_inserted") or 0)
+                if skipped or no_engine_n:
                     metadata = dict(current.get("metadata") or {})
-                    metadata["skipped_excluded"] = int(metadata.get("skipped_excluded") or 0) + skipped
+                    if skipped:
+                        metadata["skipped_excluded"] = int(metadata.get("skipped_excluded") or 0) + skipped
+                    if no_engine_n:
+                        metadata["no_engine_inserted"] = int(metadata.get("no_engine_inserted") or 0) + no_engine_n
                     values["metadata"] = metadata
                 return values
 
@@ -484,6 +503,29 @@ def _run_job(job_id: str) -> None:
                 work.put(inserted_message_ids)
 
             if not bool(sync_page.get("has_more")):
+                # F1 (Gmail API): pasada de spam/papelera sin disparar el motor.
+                current_meta = dict((_job(job_id) or {}).get("metadata") or {})
+                spam_trash_q = str(current_meta.get("spam_trash_query") or "").strip()
+                if (
+                    spam_trash_q
+                    and not current_meta.get("spam_trash_phase")
+                    and not is_icloud_provider(account)
+                    and not is_yahoo_provider(account)
+                    and not is_microsoft_provider(account)
+                ):
+                    current_meta["spam_trash_phase"] = True
+                    _update_job(
+                        job_id,
+                        {
+                            "query": spam_trash_q,
+                            "next_page_token": None,
+                            "metadata": current_meta,
+                            "heartbeat_at": _iso(),
+                        },
+                    )
+                    time.sleep(0.08)
+                    continue
+
                 _finish_classifier()
                 if _is_cancelled(_job(job_id)):
                     raise _Cancelled()
@@ -571,6 +613,7 @@ def _run_job(job_id: str) -> None:
         except Exception:
             pass
     finally:
+        _close_imap_session(imap_session)
         with _registry_lock:
             _running_jobs.discard(job_id)
 

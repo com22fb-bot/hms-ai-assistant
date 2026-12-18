@@ -38,13 +38,30 @@ class ProtectedWindowTests(unittest.TestCase):
             self.assertIn("hmcelinfo@gmail.com", lc.protected_emails())
 
     def test_workspace_windows(self):
-        with mock.patch.dict(os.environ, {"ACCOUNT_CLEANUP_PROTECTED_EMAILS": "hsalcidor@yahoo.com", "ADMIN_EMAILS": ""}):
-            self.assertEqual(lc.history_days_for_workspace(_Client("hmcelinfo@gmail.com"), "w"), -1)
-            self.assertEqual(lc.history_days_for_workspace(_Client("HSalcidor@yahoo.com"), "w"), -1)
+        with mock.patch.dict(
+            os.environ,
+            {
+                "ACCOUNT_CLEANUP_PROTECTED_EMAILS": "hsalcidor@yahoo.com",
+                "ADMIN_EMAILS": "",
+                "PROTECTED_HISTORY_DAYS": "",
+                "HISTORY_EXTENDED_EMAILS": "",
+            },
+        ):
+            self.assertEqual(lc.history_days_for_workspace(_Client("hmcelinfo@gmail.com"), "w"), 180)
+            self.assertEqual(lc.history_days_for_workspace(_Client("HSalcidor@yahoo.com"), "w"), 180)
             self.assertEqual(lc.history_days_for_workspace(_Client("otro@x.com"), "w"), 90)
             annual = [{"plan_code": "annual", "status": "active"}]
             self.assertEqual(lc.history_days_for_workspace(_Client("otro@x.com", annual), "w"), 183)
-            self.assertEqual(lc.plan_status_for_workspace(_Client("hmcelinfo@gmail.com"), "w")["history_days"], -1)
+            self.assertEqual(lc.plan_status_for_workspace(_Client("hmcelinfo@gmail.com"), "w")["history_days"], 180)
+        with mock.patch.dict(
+            os.environ,
+            {
+                "ACCOUNT_CLEANUP_PROTECTED_EMAILS": "hsalcidor@yahoo.com",
+                "PROTECTED_HISTORY_DAYS": "-1",
+            },
+        ):
+            self.assertEqual(lc.history_days_for_workspace(_Client("hmcelinfo@gmail.com"), "w"), -1)
+            self.assertEqual(lc.history_days_for_workspace(_Client("HSalcidor@yahoo.com"), "w"), -1)
 
     def test_history_start(self):
         self.assertEqual(gi.history_start(NOW, -1), gi.HISTORY_EPOCH)

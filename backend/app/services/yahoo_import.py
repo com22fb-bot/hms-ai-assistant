@@ -5,7 +5,9 @@ from __future__ import annotations
 from app.services import exclusion_gate as gate
 from app.services.import_categories import skip_message
 import email
+import imaplib
 import logging
+import os
 import re
 import time
 from datetime import datetime, timezone
@@ -35,6 +37,7 @@ from app.services.imap_structure import (
     ImapMessage,
     ImapStructureError,
     build_message,
+    build_messages_batch,
     fetch_structures,
 )
 from app.services.yahoo_imap import (
@@ -45,6 +48,8 @@ from app.services.yahoo_imap import (
     decode_yahoo_ref,
     encode_yahoo_ref,
     imap_search_date,
+    is_all_mail_imap_folder,
+    is_nonselectable_imap_folder,
     normalize_yahoo_address,
     normalize_yahoo_app_password,
     parse_list_mailbox_flags,
@@ -101,6 +106,70 @@ YAHOO_IMPORT_TIMEOUT = 120
 logger = logging.getLogger(__name__)
 YAHOO_PAGE_SIZE = 50
 YAHOO_FETCH_CHUNK = 20
+NO_ENGINE_FOLDER_ROLES = frozenset({"spam", "trash"})
+
+
+def _env_flag(name: str, default: str = "true") -> bool:
+    return os.getenv(name, default).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def import_all_folders_enabled() -> bool:
+    """F1: descargar todas las carpetas excepto borradores (reversible por env)."""
+    return _env_flag("IMPORT_ALL_FOLDERS_ENABLED", "true")
+
+
+def import_spam_trash_no_engine_enabled() -> bool:
+    """F1: guardar spam y papelera sin disparar el motor de clasificación."""
+    return _env_flag("IMPORT_SPAM_TRASH_NO_ENGINE_ENABLED", "true")
+
+
+def imap_reuse_connection_enabled() -> bool:
+    """F2: reutilizar una misma conexión IMAP entre páginas de la importación."""
+    return _env_flag("IMAP_REUSE_CONNECTION_ENABLED", "true")
+
+
+def imap_batch_sections_enabled() -> bool:
+    """F2: agrupar UID FETCH de secciones de texto por lote en IMAP."""
+    return _env_flag("IMAP_BATCH_SECTIONS_ENABLED", "true")
+
+
+def _fetch_chunk_size() -> int:
+    raw = os.getenv("IMAP_FETCH_CHUNK", "").strip()
+    if raw:
+        try:
+            return min(max(int(raw), 1), 50)
+        except ValueError:
+            pass
+    return YAHOO_FETCH_CHUNK
+
+
+def _batch_existing_threads(
+    client_db: Any,
+    account_id: str,
+    external_thread_ids: list[str],
+) -> dict[str, dict[str, Any]]:
+    """F2: precarga hilos existentes en una sola consulta por página."""
+    unique = list(dict.fromkeys(k for k in external_thread_ids if k))
+    if not unique:
+        return {}
+    try:
+        response = (
+            client_db.table("communication_threads")
+            .select("*")
+            .eq("account_id", account_id)
+            .in_("external_thread_id", unique)
+            .execute()
+        )
+        rows = getattr(response, "data", None) or []
+        if not isinstance(rows, list):
+            return {}
+        return {
+            str(row["external_thread_id"]): row
+            for row in rows
+            if isinstance(row, dict) and row.get("external_thread_id") and row.get("id")
+        }
+    except Exception:
+        return {}
 
 
 def _quoted_mailbox(name: str) -> str:
@@ -201,6 +270,8 @@ def _collect_refs(
     grouped.setdefault("other", [])
 
     for folder, flags in _list_folders(client):
+        if is_nonselectable_imap_folder(flags) or is_all_mail_imap_folder(flags):
+            continue
         role = classify_yahoo_folder(folder, flags)
         if role not in roles:
             continue
@@ -241,10 +312,18 @@ def yahoo_initial_snapshot(
         grouped = _collect_refs(
             client,
             since=start,
-            roles={"inbox", "sent", "draft", "spam", "trash"},
+            roles={"inbox", "sent", "other", "draft", "spam", "trash"},
             mailbox_provider=mailbox_provider,
         )
-        eligible = grouped.get("inbox", []) + grouped.get("sent", [])
+        normal_refs = grouped.get("inbox", []) + grouped.get("sent", [])
+        if import_all_folders_enabled():
+            normal_refs = normal_refs + grouped.get("other", [])
+        spam_trash_refs = (
+            grouped.get("spam", []) + grouped.get("trash", [])
+            if import_spam_trash_no_engine_enabled()
+            else []
+        )
+        eligible = normal_refs + spam_trash_refs
         unread = 0
         inbox_folders = {
             decode_yahoo_ref(ref)[0] for ref in grouped.get("inbox", [])
@@ -284,6 +363,8 @@ def yahoo_initial_snapshot(
         "breakdown": {
             "received": len(grouped.get("inbox", [])),
             "sent": len(grouped.get("sent", [])),
+            "other_folders": len(grouped.get("other", [])),
+            "spam_trash_no_engine": len(spam_trash_refs),
             "unread": unread,
         },
         "excluded": {
@@ -333,8 +414,8 @@ def yahoo_inventory(
         ],
         "excluded": excluded,
         "notice": (
-            "Donexto importará los mensajes elegibles de los últimos seis "
-            "meses. Spam, Papelera y Borradores quedan excluidos. "
+            "Donexto importará todas las carpetas excepto Borradores en solo "
+            "lectura; No deseados y Papelera se guardan sin activar el motor. "
             "El buzón original no se modifica."
         ),
     }
@@ -362,13 +443,25 @@ def yahoo_incremental_refs(
         mailbox_provider=mailbox_provider,
     )
     try:
+        inc_roles = {"inbox", "sent"}
+        if import_all_folders_enabled():
+            inc_roles.add("other")
+        if import_spam_trash_no_engine_enabled():
+            inc_roles.update({"spam", "trash"})
         grouped = _collect_refs(
             client,
             since=since,
-            roles={"inbox", "sent"},
+            roles=inc_roles,
             mailbox_provider=mailbox_provider,
         )
-        return list(dict.fromkeys(grouped.get("inbox", []) + grouped.get("sent", [])))
+        ordered = (
+            grouped.get("inbox", [])
+            + grouped.get("sent", [])
+            + grouped.get("other", [])
+            + grouped.get("spam", [])
+            + grouped.get("trash", [])
+        )
+        return list(dict.fromkeys(ordered))
     finally:
         try:
             client.logout()
@@ -414,7 +507,20 @@ def _fetch_uid_batch(
     out: dict[str, ImapMessage] = {}
     if not uids:
         return out
-    for uid, response in fetch_structures(client, uids).items():
+    structures = fetch_structures(client, uids)
+    if not structures:
+        return out
+    if imap_batch_sections_enabled():
+        out = build_messages_batch(client, structures)
+        for uid, response in structures.items():
+            if uid in out:
+                continue
+            try:
+                out[uid] = build_message(client, uid, response)
+            except ImapStructureError:
+                continue
+        return out
+    for uid, response in structures.items():
         try:
             out[uid] = build_message(client, uid, response)
         except ImapStructureError:
@@ -495,6 +601,7 @@ def sync_yahoo_page(
     oauth: bool = False,
     mailbox_provider: str = "yahoo",
     exclude: list[str] | None = None,
+    imap_session: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     account_id = str(account["id"])
     address, app_password = _prepare_imap_secret(
@@ -513,10 +620,12 @@ def sync_yahoo_page(
     storage = OAuthStorage()
     client_db = storage.client
     inserted = 0
+    no_engine_inserted = 0
     skipped_excluded = 0
     duplicates = 0
     errors = 0
     inserted_message_ids: list[str] = []
+    no_engine_message_ids: list[str] = []
     error_details: list[dict[str, str]] = []
 
     if not page_refs:
@@ -530,6 +639,8 @@ def sync_yahoo_page(
             "page_found": 0,
             "inserted": 0,
             "inserted_message_ids": [],
+            "no_engine_inserted": 0,
+            "no_engine_message_ids": [],
             "duplicates": 0,
             "errors": 0,
             "error_details": [],
@@ -550,16 +661,56 @@ def sync_yahoo_page(
     )
     duplicates = len(existing_ids)
 
-    imap_client = _open_mailbox_client(
-        address,
-        app_password,
-        timeout=YAHOO_IMPORT_TIMEOUT,
-        oauth=oauth,
-        mailbox_provider=mailbox_provider,
+    reuse_session = imap_session is not None and imap_reuse_connection_enabled()
+    owns_client = not reuse_session
+    imap_client = imap_session.get("client") if reuse_session else None
+    if imap_client is None:
+        imap_client = _open_mailbox_client(
+            address,
+            app_password,
+            timeout=YAHOO_IMPORT_TIMEOUT,
+            oauth=oauth,
+            mailbox_provider=mailbox_provider,
+        )
+        if reuse_session and imap_session is not None:
+            imap_session["client"] = imap_client
+            imap_session["selected_folder"] = None
+    selected_folder: str | None = (
+        imap_session.get("selected_folder") if reuse_session and imap_session is not None else None
     )
-    selected_folder: str | None = None
-    folder_flags: dict[str, str] | None = None
-    role_cache: dict[str, str] = {}
+    folder_flags: dict[str, str] | None = (
+        imap_session.get("folder_flags") if reuse_session and imap_session is not None else None
+    )
+    role_cache: dict[str, str] = (
+        imap_session.setdefault("role_cache", {}) if reuse_session and imap_session is not None else {}
+    )
+    fetch_chunk = _fetch_chunk_size()
+
+    def _ensure_folder(folder: str) -> None:
+        nonlocal imap_client, selected_folder
+        if selected_folder == folder:
+            return
+        try:
+            _select_folder(imap_client, folder, mailbox_provider)
+            selected_folder = folder
+        except (imaplib.IMAP4.abort, OSError, EOFError):
+            if not reuse_session:
+                raise
+            try:
+                imap_client.logout()
+            except Exception:
+                pass
+            imap_client = _open_mailbox_client(
+                address,
+                app_password,
+                timeout=YAHOO_IMPORT_TIMEOUT,
+                oauth=oauth,
+                mailbox_provider=mailbox_provider,
+            )
+            if imap_session is not None:
+                imap_session["client"] = imap_client
+            _select_folder(imap_client, folder, mailbox_provider)
+            selected_folder = folder
 
     def _role_for(folder: str) -> str:
         nonlocal folder_flags
@@ -578,7 +729,8 @@ def sync_yahoo_page(
 
     timing = {"imap_s": 0.0, "db_s": 0.0}
     prefetched: dict[tuple[str, str], ImapMessage] = {}
-    pending_rows: list[tuple[str, dict[str, Any]]] = []
+    staged_items: list[tuple[str, str, str, str, str, str, dict[str, Any]]] = []
+    pending_rows: list[tuple[str, bool, dict[str, Any]]] = []
     pending_attachments: dict[str, list[Any]] = {}
     thread_cache: dict[str, dict[str, Any]] = {}
     use_gate = gate.gate_active(exclude)
@@ -596,8 +748,7 @@ def sync_yahoo_page(
             t0 = time.monotonic()
             for folder, uids in by_folder.items():
                 try:
-                    _select_folder(imap_client, folder, mailbox_provider)
-                    selected_folder = folder
+                    _ensure_folder(folder)
                     # P5: la etiqueta de rol (SENT) llega a la compuerta; un enviado
                     # nunca se descarta por exclusiones pensadas para recibidos.
                     folder_decisions = _imap_gate_decisions(
@@ -633,20 +784,16 @@ def sync_yahoo_page(
                         error_details.append(gate.error_detail(external_message_id, decision))
                     continue
             try:
-                if selected_folder != folder:
-                    _select_folder(imap_client, folder, mailbox_provider)
-                    selected_folder = folder
+                _ensure_folder(folder)
                 if (folder, uid) not in prefetched:
-                    # Lote perezoso de hasta 20 UIDs (acota memoria con adjuntos grandes).
+                    # Lote perezoso de hasta fetch_chunk UIDs (acota memoria con adjuntos grandes).
                     pending = by_folder.get(folder, [])
                     position = pending.index(uid) if uid in pending else -1
-                    chunk = pending[position : position + YAHOO_FETCH_CHUNK] if position >= 0 else []
+                    chunk = pending[position : position + fetch_chunk] if position >= 0 else []
                     if chunk:
                         t0 = time.monotonic()
                         try:
-                            if selected_folder != folder:
-                                _select_folder(imap_client, folder, mailbox_provider)
-                                selected_folder = folder
+                            _ensure_folder(folder)
                             for got_uid, value in _fetch_uid_batch(imap_client, chunk).items():
                                 prefetched[(folder, got_uid)] = value
                         except Exception:
@@ -655,9 +802,7 @@ def sync_yahoo_page(
                 cached = prefetched.pop((folder, uid), None)
                 if cached is None:
                     t0 = time.monotonic()
-                    if selected_folder != folder:
-                        _select_folder(imap_client, folder, mailbox_provider)
-                        selected_folder = folder
+                    _ensure_folder(folder)
                     cached = _fetch_uid_message(
                         imap_client,
                         uid,
@@ -707,56 +852,52 @@ def sync_yahoo_page(
                 direction = "outbound" if folder_role == "sent" else "inbound"
                 # HTML-only mail: store readable text, not the subject.
                 body_text, snippet = import_body(body_text, body_html, subject)
-                t_db = time.monotonic()
+                no_engine = folder_role in NO_ENGINE_FOLDER_ROLES
                 thread_key = _external_thread_id(parsed, external_message_id)
-                thread = thread_cache.get(thread_key) or _get_or_create_thread(
-                    client=client_db,
-                    account_id=account_id,
-                    external_thread_id=thread_key,
-                    subject=subject,
-                    participants=participants,
-                    last_message_at=received_at_iso or _to_iso(_utc_now()) or "",
-                    provider=mailbox_provider,
-                )
-                thread_cache[thread_key] = thread
                 pending_attachments[external_message_id] = attachment_metas
-                pending_rows.append((external_message_id, {
-                            "thread_id": str(thread["id"]),
-                            "account_id": account_id,
-                            "provider": mailbox_provider,
-                            "external_message_id": external_message_id,
-                            "sender": sender,
-                            "recipients": recipients,
-                            "cc": cc,
-                            "bcc": bcc,
-                            "subject": subject,
-                            "body_text": body_text,
-                            "body_html": body_html,
-                            "received_at": received_at_iso,
-                            "has_attachments": has_attachments,
-                            "labels": labels,
-                            "is_unread": is_unread,
-                            "snippet": snippet,
-                            "direction": direction,
-                            "internet_message_id": (
-                                _decode_header_value(parsed.get("Message-ID")).strip()
-                                or None
-                            ),
-                            "in_reply_to": (
-                                _decode_header_value(parsed.get("In-Reply-To")).strip()
-                                or None
-                            ),
-                            "references_header": [
-                                item.strip()
-                                for item in _decode_header_value(
-                                    parsed.get("References")
-                                ).split()
-                                if item.strip()
-                            ],
-                            "case_processed": False,
-                            "ai_processed": False,
-                        }))
-                timing["db_s"] += time.monotonic() - t_db
+                staged_items.append((
+                    external_message_id,
+                    folder_role,
+                    thread_key,
+                    subject,
+                    participants,
+                    received_at_iso or _to_iso(_utc_now()) or "",
+                    {
+                        "account_id": account_id,
+                        "provider": mailbox_provider,
+                        "external_message_id": external_message_id,
+                        "sender": sender,
+                        "recipients": recipients,
+                        "cc": cc,
+                        "bcc": bcc,
+                        "subject": subject,
+                        "body_text": body_text,
+                        "body_html": body_html,
+                        "received_at": received_at_iso,
+                        "has_attachments": has_attachments,
+                        "labels": labels,
+                        "is_unread": is_unread,
+                        "snippet": snippet,
+                        "direction": direction,
+                        "internet_message_id": (
+                            _decode_header_value(parsed.get("Message-ID")).strip()
+                            or None
+                        ),
+                        "in_reply_to": (
+                            _decode_header_value(parsed.get("In-Reply-To")).strip()
+                            or None
+                        ),
+                        "references_header": [
+                            item.strip()
+                            for item in _decode_header_value(
+                                parsed.get("References")
+                            ).split()
+                            if item.strip()
+                        ],
+                        "case_processed": no_engine,
+                        "ai_processed": False,
+                    },
+                ))
             except Exception as error:
                 error_text = str(error).lower()
                 if (
@@ -775,30 +916,72 @@ def sync_yahoo_page(
                         }
                     )
     finally:
-        try:
-            imap_client.logout()
-        except Exception:
-            pass
+        if reuse_session and imap_session is not None:
+            imap_session["selected_folder"] = selected_folder
+            if folder_flags is not None:
+                imap_session["folder_flags"] = folder_flags
+        elif owns_client:
+            try:
+                imap_client.logout()
+            except Exception:
+                pass
     gate.log_gate_errors(mailbox_provider, gate_errors)
+
+    # F2: precarga de hilos existentes en 1 consulta por página y escritura por lote.
+    if staged_items:
+        t_db = time.monotonic()
+        thread_cache.update(
+            _batch_existing_threads(
+                client_db,
+                account_id,
+                [item[2] for item in staged_items],
+            )
+        )
+        for external_message_id, folder_role, thread_key, subject, participants, last_at, row in staged_items:
+            try:
+                thread = thread_cache.get(thread_key)
+                if thread is None:
+                    thread = _get_or_create_thread(
+                        client=client_db,
+                        account_id=account_id,
+                        external_thread_id=thread_key,
+                        subject=subject,
+                        participants=participants,
+                        last_message_at=last_at,
+                        provider=mailbox_provider,
+                    )
+                    thread_cache[thread_key] = thread
+                row["thread_id"] = str(thread["id"])
+                pending_rows.append((external_message_id, folder_role in NO_ENGINE_FOLDER_ROLES, row))
+            except Exception as error:
+                errors += 1
+                if len(error_details) < 20:
+                    error_details.append({"message_id": external_message_id, "error": str(error)})
+        timing["db_s"] += time.monotonic() - t_db
 
     # Escritura por lote: un INSERT para la página; si falla, fila por fila.
     if pending_rows:
         t_db = time.monotonic()
         try:
-            response = client_db.table("communication_messages").insert([row for _, row in pending_rows]).execute()
+            response = client_db.table("communication_messages").insert([row for _, _, row in pending_rows]).execute()
             created = getattr(response, "data", None) or []
             if not isinstance(created, list) or len(created) != len(pending_rows):
                 raise RuntimeError("Supabase no confirmó el lote de mensajes Yahoo.")
             inserted += len(created)
-            inserted_message_ids.extend(str(item["id"]) for item in created)
-            for (external_message_id, _row), item in zip(pending_rows, created):
+            for (external_message_id, no_engine, _row), item in zip(pending_rows, created):
+                msg_id = str(item["id"])
+                if no_engine:
+                    no_engine_inserted += 1
+                    no_engine_message_ids.append(msg_id)
+                else:
+                    inserted_message_ids.append(msg_id)
                 # Solo metadatos de adjuntos (nombre, tipo, tamaño); nunca bytes.
                 created_external = str(item.get("external_message_id") or external_message_id)
                 persist_attachment_metadata(
-                    client_db, str(item["id"]), pending_attachments.get(created_external) or []
+                    client_db, msg_id, pending_attachments.get(created_external) or []
                 )
         except Exception:
-            for external_message_id, row in pending_rows:
+            for external_message_id, no_engine, row in pending_rows:
                 try:
                     response = client_db.table("communication_messages").insert(row).execute()
                     created = getattr(response, "data", None)
@@ -808,9 +991,14 @@ def sync_yahoo_page(
                     if not created_row:
                         raise RuntimeError("Supabase no confirmó la creación del mensaje Yahoo.")
                     inserted += 1
-                    inserted_message_ids.append(str(created_row["id"]))
+                    msg_id = str(created_row["id"])
+                    if no_engine:
+                        no_engine_inserted += 1
+                        no_engine_message_ids.append(msg_id)
+                    else:
+                        inserted_message_ids.append(msg_id)
                     persist_attachment_metadata(
-                        client_db, str(created_row["id"]), pending_attachments.get(external_message_id) or []
+                        client_db, msg_id, pending_attachments.get(external_message_id) or []
                     )
                 except Exception as error:
                     error_text = str(error).lower()
@@ -832,6 +1020,8 @@ def sync_yahoo_page(
         "page_found": len(page_refs),
         "inserted": inserted,
         "inserted_message_ids": inserted_message_ids,
+        "no_engine_inserted": no_engine_inserted,
+        "no_engine_message_ids": no_engine_message_ids,
         "duplicates": duplicates,
         "skipped_excluded": skipped_excluded,
         "errors": errors,
