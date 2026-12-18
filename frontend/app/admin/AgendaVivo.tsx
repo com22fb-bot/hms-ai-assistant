@@ -11,14 +11,16 @@ import {
   HECHOS_SECTION,
   SECTION_ORDER,
   TONE,
+  applyOptimisticStatus,
   buildAgendaV2,
   cargoLine,
   fmtDay,
   liveDateCdmx,
   newItemPayload,
+  nextToggleEstado,
   notePatch,
   paidPatch,
-  statusPatch,
+  sectionTone,
   type AgendaCard,
   type Cargo,
   type Filters,
@@ -35,17 +37,50 @@ const ESTADO_TONE: Record<PedidoEstado, string> = { pendiente: TONE.pendiente, e
 const CARGO_TONE: Record<Cargo["status"], string> = { Pagado: TONE.hecho, Vencido: TONE.pendiente, "Vence hoy": TONE.pendiente, Próximo: TONE.esperando };
 const ESTADO_ICON: Record<PedidoEstado, string> = { pendiente: "○", en_curso: "◐", hecho: "✓" };
 
-function Card({ c, onOpen }: { c: AgendaCard; onOpen: (id: string) => void }) {
+function Card({
+  c,
+  blockColor,
+  saving,
+  onOpen,
+  onToggle,
+}: {
+  c: AgendaCard;
+  blockColor: string;
+  saving: boolean;
+  onOpen: (id: string) => void;
+  onToggle: (id: string) => void;
+}) {
+  const borderColor = c.estado === "hecho" ? TONE.hecho : c.estado === "en_curso" ? TONE.en_curso : blockColor;
+  const done = c.estado === "hecho";
   return (
-    <article id={"ag-item-" + c.id} className="dx-ag__card" style={tone(ESTADO_TONE[c.estado])} data-estado={c.estado}>
+    <article
+      id={"ag-item-" + c.id}
+      className="dx-ag__card"
+      style={tone(borderColor)}
+      data-estado={c.estado}
+      data-saving={saving || undefined}
+      data-readonly={c.isBitacora || undefined}
+    >
+      {!c.isBitacora && (
+        <label className="dx-ag__check-wrap" title={done ? "Marcar como pendiente" : "Marcar como hecho"}>
+          <input
+            type="checkbox"
+            className="dx-ag__checkbox"
+            checked={done}
+            disabled={saving}
+            onChange={() => onToggle(c.id)}
+            aria-label={(done ? "Marcar como pendiente: " : "Marcar como hecho: ") + c.title}
+          />
+        </label>
+      )}
       <button type="button" className="dx-ag__card-btn" onClick={() => onOpen(c.id)} aria-label={"Abrir detalle: " + c.title}>
-        <span className="dx-ag__pill">{ESTADO_ICON[c.estado]} {ESTADO_PILL[c.estado]}</span>
+        <span className="dx-ag__pill" style={tone(ESTADO_TONE[c.estado])}>{ESTADO_ICON[c.estado]} {ESTADO_PILL[c.estado]}</span>
         <strong className="dx-ag__card-title">{c.number != null ? c.number + ". " : ""}{c.title}</strong>
         {c.responsable && <span className="dx-ag__who" data-hector={c.responsable.includes("Héctor")}>Responsable: {c.responsable}</span>}
         {c.summary && <span className="dx-ag__summary">{c.summary}</span>}
         <span className="dx-ag__foot">
           {c.evidence.map((e) => <span key={e.url} className="dx-ag__badge">{e.label}</span>)}
-          <span>Actualizado {formatCdmx(c.updatedAt).slice(0, 16)}</span>
+          <span>{saving ? "Guardando…" : "Actualizado " + formatCdmx(c.updatedAt).slice(0, 16)}</span>
         </span>
       </button>
     </article>
@@ -134,10 +169,20 @@ function Drawer({ c, busy, error, onClose, onStatus, onNote }: {
   );
 }
 
-const EMPTY_NEW: NewItemInput = { title: "", summary: "", section: SECTION_ORDER[0], responsable: "Asistente", priority: 3, estado: "pendiente", targetDate: "", evidenceUrl: "" };
-
-function NewItemModal({ busy, error, onClose, onSave }: { busy: boolean; error: string | null; onClose: () => void; onSave: (v: NewItemInput) => void }) {
-  const [v, setV] = useState<NewItemInput>(EMPTY_NEW);
+function NewItemModal({ sections, busy, error, onClose, onSave }: {
+  sections: string[]; busy: boolean; error: string | null; onClose: () => void; onSave: (v: NewItemInput) => void;
+}) {
+  const options = sections.length > 0 ? sections : [...SECTION_ORDER];
+  const [v, setV] = useState<NewItemInput>({
+    title: "",
+    summary: "",
+    section: options[0] ?? SECTION_ORDER[0],
+    responsable: "Asistente",
+    priority: 2,
+    estado: "pendiente",
+    targetDate: "",
+    evidenceUrl: "",
+  });
   const set = <K extends keyof NewItemInput>(k: K, val: NewItemInput[K]) => setV((p) => ({ ...p, [k]: val }));
   const submit = (e: FormEvent) => { e.preventDefault(); onSave(v); };
   return (
@@ -147,7 +192,7 @@ function NewItemModal({ busy, error, onClose, onSave }: { busy: boolean; error: 
         <label>Título<input required minLength={3} maxLength={200} value={v.title} onChange={(e) => set("title", e.target.value)} /></label>
         <label>Resumen<textarea rows={3} maxLength={2000} value={v.summary} onChange={(e) => set("summary", e.target.value)} placeholder="Sin correos, contraseñas ni tokens" /></label>
         <div className="dx-ag__row">
-          <label>Sección<select value={v.section} onChange={(e) => set("section", e.target.value)}>{SECTION_ORDER.map((s) => <option key={s}>{s}</option>)}</select></label>
+          <label>Sección<select value={v.section} onChange={(e) => set("section", e.target.value)}>{options.map((s) => <option key={s}>{s}</option>)}</select></label>
           <label>Responsable<select value={v.responsable} onChange={(e) => set("responsable", e.target.value as NewItemInput["responsable"])}><option>Asistente</option><option>Héctor</option><option>Héctor + Asistente</option></select></label>
         </div>
         <div className="dx-ag__row">
@@ -180,6 +225,8 @@ export function AgendaVivo({ preview }: { preview?: AgendaRow[] } = {}) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [savingIds, setSavingIds] = useState<Record<string, boolean>>({});
+  const [lastToggle, setLastToggle] = useState<{ id: string; title: string; estado: PedidoEstado } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [confirmPaid, setConfirmPaid] = useState<string | null>(null);
   const [cargoOpen, setCargoOpen] = useState<string | null>(null);
@@ -257,10 +304,52 @@ export function AgendaVivo({ preview }: { preview?: AgendaRow[] } = {}) {
     }
   };
 
-  const onStatus = (id: string, estado: PedidoEstado) => {
-    const row = rowById(id);
-    if (row) void persist(id, statusPatch(row, estado, new Date().toISOString()));
+  const applyStatus = async (id: string, estado: PedidoEstado, showUndo = false) => {
+    const res = applyOptimisticStatus(rows ?? [], id, estado, new Date().toISOString());
+    if (!res) return false;
+    setActionError(null);
+    setRows(res.nextRows);
+    if (showUndo) setLastToggle({ id, title: res.prevRow.title, estado });
+    if (preview) return true;
+    setSavingIds((prev) => ({ ...prev, [id]: true }));
+    setBusy(true);
+    try {
+      const { data, error } = await supabase.from("admin_events").update(res.patch).eq("id", id).select("*").single();
+      if (error || !data) {
+        setRows((prev) => (prev ?? []).map((r) => (r.id === id ? res.prevRow : r)));
+        if (showUndo) setLastToggle(null);
+        setActionError("No se pudo guardar el estado. Revisa tu conexión o sesión de administrador.");
+        return false;
+      }
+      setRows((prev) => mergeRows(prev ?? [], [data as AgendaRow]));
+      return true;
+    } catch {
+      setRows((prev) => (prev ?? []).map((r) => (r.id === id ? res.prevRow : r)));
+      if (showUndo) setLastToggle(null);
+      setActionError("Error de red al guardar el estado. Se restauró el valor anterior.");
+      return false;
+    } finally {
+      setSavingIds((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      setBusy(false);
+    }
   };
+
+  const onStatus = (id: string, estado: PedidoEstado) => {
+    void applyStatus(id, estado, false);
+  };
+
+  const onToggle = (id: string) => {
+    const card = allCards.find((c) => c.id === id);
+    const row = rowById(id);
+    if (!row) return;
+    const currentEstado: PedidoEstado = card?.estado ?? (row.status === "resuelto" ? "hecho" : "pendiente");
+    void applyStatus(id, nextToggleEstado(currentEstado), true);
+  };
+
   const onNote = async (id: string, text: string) => {
     const row = rowById(id);
     if (!row) return false;
@@ -271,13 +360,13 @@ export function AgendaVivo({ preview }: { preview?: AgendaRow[] } = {}) {
   const onPaid = async (id: string) => {
     const row = rowById(id);
     if (!row) return;
-    const { data } = await supabase.auth.getUser();
-    if (await persist(id, paidPatch(row, new Date().toISOString(), data.user?.id ?? null))) setConfirmPaid(null);
+    const { data: sess } = preview ? { data: { session: null } } : await supabase.auth.getSession();
+    if (await persist(id, paidPatch(row, new Date().toISOString(), sess.session?.user?.id ?? null))) setConfirmPaid(null);
   };
-  const onCreate = async (v: NewItemInput) => {
-    const nowIso = new Date().toISOString();
-    const r = newItemPayload(v, nowIso, crypto.randomUUID().slice(0, 12));
+  const onCreate = async (input: NewItemInput) => {
+    const r = newItemPayload(input, new Date().toISOString(), crypto.randomUUID().slice(0, 8));
     if ("error" in r) { setActionError(r.error); return; }
+    if (preview) { setRows((prev) => [...(prev ?? []), { id: "local-" + Date.now(), occurred_at: new Date().toISOString(), ...r.row } as AgendaRow]); setCreating(false); return; }
     setBusy(true);
     setActionError(null);
     try {
@@ -306,6 +395,8 @@ export function AgendaVivo({ preview }: { preview?: AgendaRow[] } = {}) {
 
   const connLabel = conn === "en_vivo" ? "Actualizado en vivo" : conn === "actualizando" ? "Actualizando…" : conn === "reconectando" ? "Reconectando…" : "Conectando…";
   const sectionNamesList = view.sections.map((s) => s.name);
+  const openSectionNames = sectionNamesList.filter((s) => s !== HECHOS_SECTION);
+  const visibleSections = view.sections.filter((s) => s.items.length > 0);
 
   return (
     <section className="dx-pay dx-ag" aria-label="Agenda de salida a producción">
@@ -399,14 +490,27 @@ export function AgendaVivo({ preview }: { preview?: AgendaRow[] } = {}) {
       </div>
 
       {actionError && !open && !creating && <p className="dx-ag__error" role="alert">{actionError}</p>}
+      {lastToggle && (
+        <div className="dx-ag__toast" role="status">
+          <span>{lastToggle.estado === "hecho" ? "✓ Marcado como hecho:" : "○ Reabierto como pendiente:"} <strong>{lastToggle.title}</strong></span>
+          <button
+            type="button"
+            className="dx-ag__btn dx-ag__btn--sm dx-ag__btn--ghost"
+            disabled={Boolean(savingIds[lastToggle.id])}
+            onClick={() => void applyStatus(lastToggle.id, nextToggleEstado(lastToggle.estado), false).then((ok) => ok && setLastToggle(null))}
+          >
+            Deshacer
+          </button>
+          <button type="button" className="dx-ag__icon dx-ag__icon--sm" onClick={() => setLastToggle(null)} aria-label="Cerrar aviso"><X size={14} /></button>
+        </div>
+      )}
       {filtered && view.visibleItems === 0 && <p className="dx-ag__muted">Nada coincide con la búsqueda o los filtros.</p>}
       {view.totalItems === 0 && <p className="dx-ag__muted">Aún no hay puntos de agenda sincronizados.</p>}
 
-      {view.sections.map((s) => {
-        if (s.items.length === 0 && (filtered || s.name === HECHOS_SECTION || view.totalItems === 0)) return null;
+      {visibleSections.map((s, idx) => {
         const isHechos = s.name === HECHOS_SECTION;
         const isCollapsed = collapsed[s.name] ?? false;
-        const color = isHechos ? TONE.hecho : s.name === SECTION_ORDER[0] ? TONE.pendiente : s.name === SECTION_ORDER[1] ? TONE.esperando : s.name === SECTION_ORDER[3] ? TONE.en_curso : TONE.mint;
+        const color = sectionTone(s.name, idx);
         return (
           <section key={s.name} className="dx-ag__section">
             <h3 className="dx-ag__h" style={tone(color)}>
@@ -415,9 +519,20 @@ export function AgendaVivo({ preview }: { preview?: AgendaRow[] } = {}) {
                 <ChevronDown size={18} className="dx-ag__chev" data-open={!isCollapsed} aria-hidden />
               </button>
             </h3>
-            {!isCollapsed && (s.items.length === 0 ? <p className="dx-ag__muted">Sin puntos abiertos en esta sección.</p> : (
-              <div className="dx-ag__cards">{s.items.map((c) => <Card key={c.id} c={c} onOpen={(id) => openItem(id)} />)}</div>
-            ))}
+            {!isCollapsed && (
+              <div className="dx-ag__cards">
+                {s.items.map((c) => (
+                  <Card
+                    key={c.id}
+                    c={c}
+                    blockColor={color}
+                    saving={Boolean(savingIds[c.id])}
+                    onOpen={(id) => openItem(id)}
+                    onToggle={onToggle}
+                  />
+                ))}
+              </div>
+            )}
           </section>
         );
       })}
@@ -425,14 +540,25 @@ export function AgendaVivo({ preview }: { preview?: AgendaRow[] } = {}) {
       {showBitacora && (
         <section className="dx-ag__section">
           <h3 className="dx-ag__h" style={tone(TONE.neutro)}><span><i aria-hidden /> Bitácora técnica <small>({view.bitacora.length})</small></span></h3>
-          <div className="dx-ag__cards">{view.bitacora.map((c) => <Card key={c.id} c={c} onOpen={(id) => openItem(id)} />)}</div>
+          <div className="dx-ag__cards">
+            {view.bitacora.map((c) => (
+              <Card
+                key={c.id}
+                c={c}
+                blockColor={TONE.neutro}
+                saving={false}
+                onOpen={(id) => openItem(id)}
+                onToggle={onToggle}
+              />
+            ))}
+          </div>
         </section>
       )}
 
       <footer className="dx-ag__footer">Para: LSCA Héctor M. Salcido Roacho · Donexto</footer>
 
       {open && <Drawer c={open} busy={busy} error={actionError} onClose={() => setOpenId(null)} onStatus={(e) => onStatus(open.id, e)} onNote={(t) => onNote(open.id, t)} />}
-      {creating && <NewItemModal busy={busy} error={actionError} onClose={() => setCreating(false)} onSave={(v) => void onCreate(v)} />}
+      {creating && <NewItemModal sections={openSectionNames} busy={busy} error={actionError} onClose={() => setCreating(false)} onSave={(v) => void onCreate(v)} />}
     </section>
   );
 }

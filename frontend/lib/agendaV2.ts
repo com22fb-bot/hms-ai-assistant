@@ -1,6 +1,7 @@
 // Agenda de salida a producción v2 (/admin › Agenda en vivo). Lógica pura, probada en agendaV2.test.ts.
 // Misma jerarquía que la agenda en imágenes (agenda_diaria_grafica.py): KPIs, cargos, "Lo que te toca a ti"
-// y tarjetas por sección. Los datos vienen de public.admin_events (metadata.kind = agenda_item | cargo).
+// y tarjetas por bloque dinámico con casillas clicables. Los datos vienen de public.admin_events
+// (metadata.kind = agenda_item | cargo).
 import { estadoOf, type HistorialItem, type PedidoEstado } from "./bitacoraEstado.ts";
 import { DONUT_COLORS, SEVERITY_COLOR } from "./paymentsAgenda.ts";
 import { cdmxDayKey, safeEvidenceUrl, type AgendaRow } from "./agendaVivo.ts";
@@ -13,17 +14,22 @@ export const TONE = {
   esperando: SEVERITY_COLOR.naranja,
   kpiPendientes: SEVERITY_COLOR.naranja,
   mint: DONUT_COLORS[0],
+  morado: DONUT_COLORS[3],
   neutro: SEVERITY_COLOR.luego,
 } as const;
 
 export const ESTADO_PILL: Record<PedidoEstado, string> = { pendiente: "pendiente", en_curso: "en curso", hecho: "hecho" };
 export const SECTION_ORDER = [
-  "Bloquea salida a producción",
-  "Lanzamiento en tiendas",
-  "Mercadotecnia",
-  "Administración / cargos / tokens",
+  "Bloque 1 — Seguridad y operación crítica",
+  "Bloque 2 — Correo (Yahoo) y bajada",
+  "Bloque 3 — Motor de clasificación (motor legacy; BRAIN_V1 apagado)",
+  "Bloque 4 — Tablero (Hoy) y producto",
+  "Bloque 5 — Lanzamiento en tiendas",
+  "Bloque 6 — Mercadotecnia",
+  "Bloque 7 — Administración y mantenimiento al arrancar producción",
+  "Bloque 8 — Pospuesto (hasta presupuesto / expansión)",
 ] as const;
-export const HECHOS_SECTION = "Hechos / Cerrados";
+export const HECHOS_SECTION = "Ya cerrados (referencia)";
 export const OTRAS_SECTION = "Otros pendientes";
 
 export type Responsable = "Héctor" | "Asistente" | "Héctor + Asistente" | "";
@@ -33,6 +39,7 @@ export type AgendaCard = {
   id: string;
   externalId: string | null;
   number: number | null;
+  sortOrder: number | null;
   title: string;
   summary: string;
   estado: PedidoEstado;
@@ -107,10 +114,12 @@ export function toCard(row: AgendaRow): AgendaCard {
   const notas = Array.isArray(m.notas) ? (m.notas as Note[]).filter((n) => n && typeof n.text === "string") : [];
   const isBitacora = rowKind(row) !== "agenda_item";
   const num = typeof m.item_number === "number" && Number.isFinite(m.item_number) ? (m.item_number as number) : null;
+  const sortOrder = typeof row.sort_order === "number" && Number.isFinite(row.sort_order) ? row.sort_order : null;
   return {
     id: row.id,
     externalId: (row as { external_id?: string | null }).external_id ?? null,
     number: num,
+    sortOrder,
     title: row.title,
     summary: row.detail ?? "",
     estado,
@@ -191,7 +200,7 @@ export function matchesCard(c: AgendaCard, f: Filters): boolean {
   return q.split(/\s+/).every((w) => hay.includes(w));
 }
 
-/** Los hechos van todos a "Hechos / Cerrados"; los abiertos se quedan en su sección. */
+/** Los hechos van todos a "Ya cerrados (referencia)"; los abiertos se quedan en su bloque. */
 export const sectionOf = (c: AgendaCard) => (c.estado === "hecho" ? HECHOS_SECTION : c.section);
 
 const ESTADO_RANK: Record<PedidoEstado, number> = { en_curso: 0, pendiente: 1, hecho: 2 };
@@ -200,7 +209,7 @@ export function compareCards(a: AgendaCard, b: AgendaCard): number {
     return Date.parse(b.completedAt ?? b.updatedAt) - Date.parse(a.completedAt ?? a.updatedAt) || a.id.localeCompare(b.id);
   }
   return (
-    (a.number ?? 1e9) - (b.number ?? 1e9) ||
+    (a.number ?? a.sortOrder ?? 1e9) - (b.number ?? b.sortOrder ?? 1e9) ||
     ESTADO_RANK[a.estado] - ESTADO_RANK[b.estado] ||
     a.priority - b.priority ||
     Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
@@ -208,12 +217,41 @@ export function compareCards(a: AgendaCard, b: AgendaCard): number {
   );
 }
 
+/**
+ * Bloques dinámicos presentes en public.admin_events (sin encabezados vacíos heredados),
+ * ordenados por sort_order / número de pendiente (Bloque 1..8), más "Ya cerrados (referencia)" al final.
+ */
 export function sectionNames(cards: AgendaCard[]): string[] {
-  const extra = [...new Set(cards.filter((c) => c.estado !== "hecho").map((c) => c.section))].filter(
-    (s) => !(SECTION_ORDER as readonly string[]).includes(s),
-  );
-  extra.sort((a, b) => a.localeCompare(b, "es"));
-  return [...SECTION_ORDER, ...extra, HECHOS_SECTION];
+  const minRank = new Map<string, number>();
+  for (const c of cards) {
+    if (c.estado === "hecho") continue;
+    const rank = c.sortOrder ?? c.number ?? Number.POSITIVE_INFINITY;
+    const prev = minRank.get(c.section);
+    if (prev === undefined || rank < prev) minRank.set(c.section, rank);
+  }
+  const active = [...minRank.keys()].sort((a, b) => {
+    const diff = (minRank.get(a) ?? Number.POSITIVE_INFINITY) - (minRank.get(b) ?? Number.POSITIVE_INFINITY);
+    return diff !== 0 ? diff : a.localeCompare(b, "es", { numeric: true });
+  });
+  if (cards.some((c) => c.estado === "hecho")) active.push(HECHOS_SECTION);
+  return active;
+}
+
+const SECTION_FALLBACK_TONES = [TONE.pendiente, TONE.esperando, TONE.en_curso, TONE.mint, TONE.morado, TONE.neutro] as const;
+
+/** Color de acento del bloque (solo tokens existentes de SEVERITY_COLOR / DONUT_COLORS). */
+export function sectionTone(sectionName: string, index = 0): string {
+  if (sectionName === HECHOS_SECTION) return TONE.hecho;
+  const s = fold(sectionName);
+  if (/^bloque\s*1\b|seguridad|bloquea/.test(s)) return TONE.pendiente;
+  if (/^bloque\s*2\b|correo|bajada/.test(s)) return TONE.esperando;
+  if (/^bloque\s*3\b|motor|clasificacion/.test(s)) return TONE.en_curso;
+  if (/^bloque\s*4\b|tablero|producto/.test(s)) return TONE.mint;
+  if (/^bloque\s*5\b|tienda/.test(s)) return TONE.esperando;
+  if (/^bloque\s*6\b|mercadotecnia/.test(s)) return TONE.morado;
+  if (/^bloque\s*7\b|administracion|mantenimiento/.test(s)) return TONE.en_curso;
+  if (/^bloque\s*8\b|pospuesto/.test(s)) return TONE.neutro;
+  return SECTION_FALLBACK_TONES[Math.abs(index) % SECTION_FALLBACK_TONES.length];
 }
 
 export type Section = { name: string; items: AgendaCard[]; open: number };
@@ -317,6 +355,11 @@ export function newItemPayload(input: NewItemInput, nowIso: string, nonce: strin
 
 type Row = AgendaRow & { metadata?: Meta | null };
 
+/** Alterna entre hecho y pendiente al hacer clic en la casilla de una tarjeta. */
+export function nextToggleEstado(estado: PedidoEstado): PedidoEstado {
+  return estado === "hecho" ? "pendiente" : "hecho";
+}
+
 export function statusPatch(row: Row, estado: PedidoEstado, nowIso: string) {
   const hist = Array.isArray(row.meta?.historial) ? [...(row.meta!.historial as HistorialItem[])] : [];
   if (!hist.length || hist[hist.length - 1]?.estado !== estado) hist.push({ estado, at: nowIso });
@@ -327,6 +370,19 @@ export function statusPatch(row: Row, estado: PedidoEstado, nowIso: string) {
     completed_at: done ? row.completed_at ?? nowIso : null,
     meta: { ...(row.meta ?? {}), estado, historial: hist },
     metadata: { ...md(row), ui_updated_at: nowIso },
+  };
+}
+
+/** Aplica el cambio de estado optimista sobre la lista en memoria y devuelve el parche y la fila previa para revertir si falla la red. */
+export function applyOptimisticStatus(rows: AgendaRow[], id: string, estado: PedidoEstado, nowIso: string) {
+  const prevRow = rows.find((r) => r.id === id);
+  if (!prevRow) return null;
+  const patch = statusPatch(prevRow, estado, nowIso);
+  const optimisticRow: AgendaRow = { ...prevRow, ...patch, updated_at: nowIso } as AgendaRow;
+  return {
+    nextRows: rows.map((r) => (r.id === id ? optimisticRow : r)),
+    patch,
+    prevRow,
   };
 }
 

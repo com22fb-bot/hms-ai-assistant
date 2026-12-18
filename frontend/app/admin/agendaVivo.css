@@ -16,9 +16,12 @@
 .dx-ag__muted { color: var(--p-muted); font-size: 0.88rem; margin: 0; }
 .dx-ag__error { margin: 0; padding: 0.55rem 0.8rem; border-radius: 10px; border: 1px solid var(--p-line); background: var(--p-inner); color: var(--p-text); font-size: 0.88rem; }
 .dx-ag__error::before { content: "⚠ "; }
+.dx-ag__toast { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; padding: 0.55rem 0.8rem; border-radius: 12px; border: 1px solid var(--p-line); border-left: 4px solid var(--p-teal); background: var(--p-card); color: var(--p-text); font-size: 0.88rem; }
+.dx-ag__toast span { flex: 1 1 14rem; min-width: 0; }
 
 .dx-ag__icon { display: inline-grid; place-items: center; min-width: 44px; min-height: 44px; border-radius: 12px; border: 1px solid var(--p-line); background: var(--p-card); color: var(--p-soft); cursor: pointer; }
 .dx-ag__icon:hover { color: var(--p-text); border-color: var(--p-teal); }
+.dx-ag__icon--sm { min-width: 32px; min-height: 32px; border-radius: 8px; }
 
 /* KPIs con barra superior de color */
 .dx-ag__kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.9rem; }
@@ -37,6 +40,7 @@
 .dx-pay.dx-ag input, .dx-pay.dx-ag select, .dx-pay.dx-ag textarea { min-height: 44px; padding: 0.5rem 0.75rem; border-radius: 12px; border: 1px solid var(--p-line); background: var(--p-card); color: var(--p-text); font: inherit; }
 .dx-pay.dx-ag textarea { min-height: 70px; resize: vertical; }
 .dx-pay.dx-ag input[type="checkbox"] { min-height: 0; width: 18px; height: 18px; accent-color: var(--p-teal); }
+.dx-pay.dx-ag input[type="checkbox"].dx-ag__checkbox { width: 20px; height: 20px; padding: 0; border-radius: 6px; cursor: pointer; }
 .dx-ag__search { flex: 1 1 16rem; min-width: 0; }
 .dx-ag__check { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 44px; font-size: 0.85rem; color: var(--p-soft); cursor: pointer; }
 .dx-ag__btn { --tone: var(--p-teal); display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem; min-height: 44px; padding: 0.45rem 0.9rem; border-radius: 12px; border: 1px solid var(--tone); background: color-mix(in srgb, var(--tone) 18%, transparent); color: var(--p-text); font: inherit; font-weight: 600; cursor: pointer; }
@@ -69,14 +73,18 @@
 .dx-ag__mine button:hover { background: var(--p-inner); }
 .dx-ag__mine i { width: 16px; height: 16px; margin-top: 0.2rem; border-radius: 50%; border: 3px solid var(--tone); flex: none; }
 
-/* Secciones y tarjetas */
+/* Secciones y tarjetas oscuras con casilla clicable */
 .dx-ag__section { display: grid; gap: 0.6rem; }
 .dx-ag__cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 0.8rem; }
-.dx-ag__card { position: relative; border-radius: 18px; background: var(--p-card); transition: transform 0.15s ease, box-shadow 0.15s ease; }
+.dx-ag__card { position: relative; display: flex; align-items: flex-start; border-radius: 18px; border: 1px solid var(--p-line); background: var(--p-card); transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease; }
 .dx-ag__card::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 6px; border-radius: 6px; background: var(--tone); }
 .dx-ag__card:hover { transform: translateY(-2px); box-shadow: 0 10px 28px color-mix(in srgb, var(--p-bg) 80%, transparent); }
-.dx-ag__card[data-estado="hecho"] { opacity: 0.92; }
-.dx-ag__card-btn { display: grid; gap: 0.35rem; width: 100%; padding: 1rem 1rem 0.9rem 1.4rem; border: 0; border-radius: 18px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.dx-ag__card[data-estado="hecho"] { opacity: 0.88; }
+.dx-ag__card[data-estado="hecho"] .dx-ag__card-title { text-decoration: line-through; color: var(--p-soft); }
+.dx-ag__card[data-saving="true"] { opacity: 0.7; }
+.dx-ag__check-wrap { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 0.8rem 0 0 0.7rem; cursor: pointer; flex: none; }
+.dx-ag__card-btn { flex: 1; min-width: 0; display: grid; gap: 0.35rem; width: 100%; padding: 1rem 1rem 0.9rem 0.45rem; border: 0; border-radius: 18px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.dx-ag__card[data-readonly="true"] .dx-ag__card-btn { padding-left: 1.4rem; }
 .dx-ag__pill { justify-self: end; padding: 0.15rem 0.6rem; border-radius: 999px; background: color-mix(in srgb, var(--tone) 18%, transparent); color: var(--tone); font-size: 0.78rem; font-weight: 700; }
 .dx-ag__card-title { font-size: 1.08rem; line-height: 1.3; color: var(--p-text); }
 .dx-ag__who { font-size: 0.85rem; color: var(--p-soft); }
