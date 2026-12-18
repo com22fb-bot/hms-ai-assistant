@@ -28,6 +28,18 @@ def history_start(current: datetime, history_days: int | None) -> datetime:
         return HISTORY_EPOCH
     return current - timedelta(days=int(history_days or INITIAL_HISTORY_DAYS))
 EXCLUDED_QUERY = "-in:spam -in:trash -in:drafts"
+SPAM_TRASH_QUERY = "(in:spam OR in:trash) -in:drafts"
+
+
+def build_spam_trash_query(
+    start: datetime,
+    current: datetime,
+    *,
+    unlimited: bool = False,
+) -> str:
+    """F1: consulta Gmail de solo lectura para spam y papelera (sin borradores)."""
+    after = "" if unlimited else f"after:{int(start.timestamp())} "
+    return f"{after}before:{int(current.timestamp())} {SPAM_TRASH_QUERY}".strip()
 
 
 def _service(credentials: Credentials) -> Any:
@@ -134,8 +146,10 @@ def initial_import_snapshot(
     )
     unique_ids = sorted(set(ids))
 
+    spam_trash_q = build_spam_trash_query(start, current, unlimited=is_unlimited_history(days))
     return {
         "query": query,
+        "spam_trash_query": spam_trash_q,
         "eligible_messages": len(unique_ids),
         "snapshot_at_utc": current.isoformat(),
         "period_start_utc": start.isoformat(),

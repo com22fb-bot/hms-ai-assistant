@@ -35,7 +35,9 @@ logger = logging.getLogger(__name__)
 MEXICO_CITY = ZoneInfo("America/Mexico_City")
 MONTHLY_HISTORY_DAYS = 90
 ANNUAL_HISTORY_DAYS = 183
-# Cuentas protegidas: todo el historial, sin límite de fecha (decisión de Héctor, 23-oct-2026).
+# K1: cuentas protegidas/dueño usan 6 meses atrás (180 días) por defecto;
+# reversible a ilimitado (-1) vía PROTECTED_HISTORY_DAYS=-1.
+OWNER_HISTORY_DAYS = 180
 UNLIMITED_HISTORY_DAYS = -1
 TRIAL_GRACE_DAYS = 7
 LAPSED_GRACE_DAYS = 30
@@ -70,6 +72,35 @@ def protected_emails() -> set[str]:
     )
     found = {part.strip().lower() for part in raw.split(",") if part.strip()}
     return found | set(ALWAYS_PROTECTED)
+
+
+def extended_history_emails() -> set[str]:
+    """K1: correos con ventana extendida (6 meses), configurables por entorno.
+
+    Incluye cuentas protegidas (ADMIN_EMAILS, ACCOUNT_CLEANUP_PROTECTED_EMAILS,
+    ALWAYS_PROTECTED) más HISTORY_EXTENDED_EMAILS para no hardcodear correos
+    personales adicionales en código.
+    """
+    extra_raw = os.getenv("HISTORY_EXTENDED_EMAILS", "")
+    extra = {part.strip().lower() for part in extra_raw.split(",") if part.strip()}
+    return protected_emails() | extra
+
+
+def protected_history_days() -> int:
+    """K1: días de historial para cuentas protegidas/dueño (default 180 = 6 meses).
+
+    Configurable vía PROTECTED_HISTORY_DAYS; valor negativo (-1) revierte a sin límite.
+    """
+    raw = os.getenv("PROTECTED_HISTORY_DAYS", "").strip()
+    if not raw:
+        return OWNER_HISTORY_DAYS
+    try:
+        parsed = int(raw)
+    except ValueError:
+        return OWNER_HISTORY_DAYS
+    if parsed < 0:
+        return UNLIMITED_HISTORY_DAYS
+    return max(1, parsed)
 
 
 # ------------------------------------------------------------------ ventana
@@ -121,10 +152,11 @@ def _history_override_days(client: Any, workspace_id: str) -> int | None:
 
 
 def history_days_for_workspace(client: Any, workspace_id: str) -> int:
-    """Días de historial para la importación inicial de un buzón.
+    """Días de historial para la importación inicial de un buzón (K1).
 
-    Cuentas protegidas (dueño/pruebas) descargan todo el historial (sin límite). Si no hay plan
-    registrado, se usa la del plan mensual (90 días). Ante un error, 90 días.
+    Cuentas protegidas/dueño (o en HISTORY_EXTENDED_EMAILS) usan 6 meses (180 días,
+    reversible a -1 vía PROTECTED_HISTORY_DAYS=-1). Usuarios nuevos o sin plan
+    usan 90 días; plan anual activo usa 183 días. Ante un error, 90 días.
     """
     override = _history_override_days(client, workspace_id)
     if override is not None:
@@ -137,8 +169,8 @@ def history_days_for_workspace(client: Any, workspace_id: str) -> int:
         if not profile_ids:
             return MONTHLY_HISTORY_DAYS
         profiles = _rows(client.table("profiles").select("id,email").in_("id", profile_ids).execute())
-        if any(str(p.get("email") or "").lower() in protected_emails() for p in profiles):
-            return UNLIMITED_HISTORY_DAYS
+        if any(str(p.get("email") or "").lower() in extended_history_emails() for p in profiles):
+            return protected_history_days()
         plans = _rows(
             client.table("account_plans").select("plan_code,status").in_("user_id", profile_ids).execute()
         )
@@ -160,8 +192,8 @@ def plan_status_for_workspace(client: Any, workspace_id: str, now: datetime | No
         profile_ids = [str(row["profile_id"]) for row in members if row.get("profile_id")]
         if profile_ids:
             profiles = _rows(client.table("profiles").select("id,email").in_("id", profile_ids).execute())
-            if any(str(p.get("email") or "").lower() in protected_emails() for p in profiles):
-                return {"state": "owner", "plan_code": "annual", "days_left": None, "history_days": UNLIMITED_HISTORY_DAYS}
+            if any(str(p.get("email") or "").lower() in extended_history_emails() for p in profiles):
+                return {"state": "owner", "plan_code": "annual", "days_left": None, "history_days": protected_history_days()}
             plans = _rows(
                 client.table("account_plans").select("plan_code,status,trial_ends_at,period_ends_at")
                 .in_("user_id", profile_ids).execute()

@@ -313,6 +313,7 @@ SPAM_ALIASES = {
     "bulk mail",
     "junk",
     "junk mail",
+    "junk email",
     "spam",
     "correo no deseado",
     "indésirables",
@@ -354,6 +355,18 @@ def imap_search_date(value: datetime) -> str:
         tzinfo=timezone.utc
     )
     return f"{current.day:02d}-{IMAP_MONTHS[current.month - 1]}-{current.year}"
+
+
+def is_nonselectable_imap_folder(flags: str = "") -> bool:
+    r"""F1: carpetas contenedoras IMAP (\Noselect / \NonExistent) no se abren."""
+    lowered = f" {(flags or '').lower()} "
+    return "\\noselect" in lowered or "\\nonexistent" in lowered
+
+
+def is_all_mail_imap_folder(flags: str = "") -> bool:
+    r"""F1: carpeta virtual \All (p. ej. [Gmail]/All Mail) para evitar duplicar carpetas reales."""
+    lowered = f" {(flags or '').lower()} "
+    return " \\all " in lowered
 
 
 def classify_yahoo_folder(name: str, flags: str = "") -> str:

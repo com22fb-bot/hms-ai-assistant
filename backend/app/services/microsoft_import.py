@@ -17,6 +17,13 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.services.gmail_full_sync import _existing_message_ids
+from app.services.yahoo_imap import classify_yahoo_folder
+from app.services.yahoo_import import (
+    NO_ENGINE_FOLDER_ROLES,
+    _batch_existing_threads,
+    import_all_folders_enabled,
+    import_spam_trash_no_engine_enabled,
+)
 from app.services.gmail_import_inventory import (
     INITIAL_HISTORY_DAYS,
     LOCAL_TIMEZONE,
@@ -253,6 +260,34 @@ def _list_folder_ids(
     return ids
 
 
+_GRAPH_WELL_KNOWN_ROLES: dict[str, str] = {
+    "inbox": "inbox",
+    "sentitems": "sent",
+    "drafts": "draft",
+    "junkemail": "spam",
+    "deleteditems": "trash",
+}
+
+
+def _list_mail_folders(account: dict[str, Any]) -> list[tuple[str, str]]:
+    """F1: lista todas las carpetas de Outlook/Graph en solo lectura."""
+    folders: list[tuple[str, str]] = []
+    url = f"{MICROSOFT_GRAPH_BASE}/me/mailFolders"
+    params: dict[str, str] | None = {"$select": "id,displayName", "$top": "100"}
+    while url:
+        payload = _graph_get_with_refresh(account, url, params=params)
+        params = None
+        for row in payload.get("value") or []:
+            if not isinstance(row, dict) or not row.get("id"):
+                continue
+            folder_id = str(row["id"])
+            display = str(row.get("displayName") or folder_id)
+            role = _GRAPH_WELL_KNOWN_ROLES.get(display.strip().lower()) or classify_yahoo_folder(display)
+            folders.append((folder_id, role))
+        url = str(payload.get("@odata.nextLink") or "")
+    return folders
+
+
 def microsoft_initial_snapshot(
     account: dict[str, Any],
     *,
@@ -260,20 +295,70 @@ def microsoft_initial_snapshot(
     history_days: int | None = None,
 ) -> dict[str, Any]:
     start, current = _history_window(cutoff_at, history_days)
-    inbox_ids = _list_folder_ids(account, "inbox", start)
-    sent_ids = _list_folder_ids(account, "sentitems", start)
+    inbox_ids: list[str] = []
+    sent_ids: list[str] = []
+    other_refs: list[str] = []
+    spam_ids: list[str] = []
+    trash_ids: list[str] = []
+    drafts = 0
+
     try:
-        drafts = len(_list_folder_ids(account, "drafts", start))
+        discovered = _list_mail_folders(account)
     except MicrosoftImportError:
-        drafts = 0
-    try:
-        spam = len(_list_folder_ids(account, "junkemail", start))
-    except MicrosoftImportError:
-        spam = 0
-    try:
-        trash = len(_list_folder_ids(account, "deleteditems", start))
-    except MicrosoftImportError:
-        trash = 0
+        discovered = []
+
+    if discovered:
+        for folder_id, role in discovered:
+            if role == "draft":
+                try:
+                    drafts += len(_list_folder_ids(account, folder_id, start))
+                except MicrosoftImportError:
+                    pass
+                continue
+            if role == "other" and not import_all_folders_enabled():
+                continue
+            if role in NO_ENGINE_FOLDER_ROLES and not import_spam_trash_no_engine_enabled():
+                try:
+                    ids = _list_folder_ids(account, folder_id, start)
+                    if role == "spam":
+                        spam_ids.extend(ids)
+                    else:
+                        trash_ids.extend(ids)
+                except MicrosoftImportError:
+                    pass
+                continue
+            try:
+                ids = _list_folder_ids(account, folder_id, start)
+            except MicrosoftImportError:
+                continue
+            if role == "inbox":
+                inbox_ids.extend(ids)
+            elif role == "sent":
+                sent_ids.extend(ids)
+            elif role == "spam":
+                spam_ids.extend(ids)
+            elif role == "trash":
+                trash_ids.extend(ids)
+            else:
+                other_refs.extend(encode_microsoft_ref("other", item) for item in ids)
+    else:
+        inbox_ids = _list_folder_ids(account, "inbox", start)
+        sent_ids = _list_folder_ids(account, "sentitems", start)
+        try:
+            drafts = len(_list_folder_ids(account, "drafts", start))
+        except MicrosoftImportError:
+            drafts = 0
+        try:
+            spam_ids = _list_folder_ids(account, "junkemail", start)
+        except MicrosoftImportError:
+            spam_ids = []
+        try:
+            trash_ids = _list_folder_ids(account, "deleteditems", start)
+        except MicrosoftImportError:
+            trash_ids = []
+
+    spam = len(spam_ids)
+    trash = len(trash_ids)
 
     unread = 0
     try:
@@ -293,11 +378,18 @@ def microsoft_initial_snapshot(
     except (MicrosoftImportError, TypeError, ValueError):
         unread = 0
 
-    refs = [
-        encode_microsoft_ref("inbox", item) for item in inbox_ids
-    ] + [
-        encode_microsoft_ref("sent", item) for item in sent_ids
-    ]
+    spam_trash_refs = (
+        [encode_microsoft_ref("spam", item) for item in spam_ids]
+        + [encode_microsoft_ref("trash", item) for item in trash_ids]
+        if import_spam_trash_no_engine_enabled()
+        else []
+    )
+    refs = (
+        [encode_microsoft_ref("inbox", item) for item in inbox_ids]
+        + [encode_microsoft_ref("sent", item) for item in sent_ids]
+        + other_refs
+        + spam_trash_refs
+    )
     unique_eligible = list(dict.fromkeys(refs))
     return {
         "query": (
@@ -316,6 +408,8 @@ def microsoft_initial_snapshot(
         "breakdown": {
             "received": len(inbox_ids),
             "sent": len(sent_ids),
+            "other_folders": len(other_refs),
+            "spam_trash_no_engine": len(spam_trash_refs),
             "unread": unread,
         },
         "excluded": {
@@ -367,14 +461,42 @@ def microsoft_incremental_refs(
     *,
     since: datetime,
 ) -> list[str]:
+    try:
+        discovered = _list_mail_folders(account)
+    except MicrosoftImportError:
+        discovered = []
+    if discovered:
+        normal: list[str] = []
+        spam_trash: list[str] = []
+        for folder_id, role in discovered:
+            if role == "draft":
+                continue
+            if role == "other" and not import_all_folders_enabled():
+                continue
+            if role in NO_ENGINE_FOLDER_ROLES and not import_spam_trash_no_engine_enabled():
+                continue
+            try:
+                ids = _list_folder_ids(account, folder_id, since)
+            except MicrosoftImportError:
+                continue
+            target = spam_trash if role in NO_ENGINE_FOLDER_ROLES else normal
+            ref_folder = role if role in {"inbox", "sent", "spam", "trash"} else "other"
+            target.extend(encode_microsoft_ref(ref_folder, item) for item in ids)
+        return list(dict.fromkeys(normal + spam_trash))
+
     inbox_ids = _list_folder_ids(account, "inbox", since)
     sent_ids = _list_folder_ids(account, "sentitems", since)
-    return list(
-        dict.fromkeys(
-            [encode_microsoft_ref("inbox", item) for item in inbox_ids]
-            + [encode_microsoft_ref("sent", item) for item in sent_ids]
-        )
+    refs = (
+        [encode_microsoft_ref("inbox", item) for item in inbox_ids]
+        + [encode_microsoft_ref("sent", item) for item in sent_ids]
     )
+    if import_spam_trash_no_engine_enabled():
+        for well_known, role in (("junkemail", "spam"), ("deleteditems", "trash")):
+            try:
+                refs.extend(encode_microsoft_ref(role, item) for item in _list_folder_ids(account, well_known, since))
+            except MicrosoftImportError:
+                continue
+    return list(dict.fromkeys(refs))
 
 
 def _body_parts(payload: dict[str, Any]) -> tuple[str, str]:
@@ -456,10 +578,12 @@ def sync_microsoft_page(
     storage = OAuthStorage()
     client_db = storage.client
     inserted = 0
+    no_engine_inserted = 0
     skipped_excluded = 0
     duplicates = 0
     errors = 0
     inserted_message_ids: list[str] = []
+    no_engine_message_ids: list[str] = []
     error_details: list[dict[str, str]] = []
 
     if not page_refs:
@@ -473,6 +597,8 @@ def sync_microsoft_page(
             "page_found": 0,
             "inserted": 0,
             "inserted_message_ids": [],
+            "no_engine_inserted": 0,
+            "no_engine_message_ids": [],
             "duplicates": 0,
             "errors": 0,
             "error_details": [],
@@ -495,6 +621,7 @@ def sync_microsoft_page(
     use_gate = gate.gate_active(exclude)
     gate_errors = 0
     attachment_metadata_errors = 0
+    staged_items: list[tuple[str, str, bool, str, str, str, str, dict[str, Any], list[Any]]] = []
 
     for ref in page_refs:
         folder, message_id = decode_microsoft_ref(ref)
@@ -572,64 +699,47 @@ def sync_microsoft_page(
                 else bool(payload.get("hasAttachments"))
             )
             labels = ["MICROSOFT", folder.upper()]
-            direction = "outbound" if folder == "sent" else "inbound"
-            conversation = str(payload.get("conversationId") or external_message_id)
+            folder_role = folder.lower() if folder.lower() in {"inbox", "sent", "spam", "trash", "other"} else classify_yahoo_folder(folder)
+            no_engine = folder_role in NO_ENGINE_FOLDER_ROLES
+            direction = "outbound" if folder_role == "sent" else "inbound"
+            conversation = str(payload.get("conversationId") or external_message_id)[:500]
             reply_to, reply_references = graph_reply_headers(payload)
-            thread = _get_or_create_thread(
-                client=client_db,
-                account_id=account_id,
-                external_thread_id=conversation[:500],
-                subject=subject,
-                participants=participants,
-                last_message_at=received_at_iso or _to_iso(_utc_now()) or "",
-                provider="microsoft",
-            )
-            insert_response = (
-                client_db.table("communication_messages")
-                .insert(
-                    {
-                        "thread_id": str(thread["id"]),
-                        "account_id": account_id,
-                        "provider": "microsoft",
-                        "external_message_id": external_message_id,
-                        "sender": sender,
-                        "recipients": recipients,
-                        "cc": cc,
-                        "bcc": bcc,
-                        "subject": subject,
-                        "body_text": body_text,
-                        "body_html": body_html,
-                        "received_at": received_at_iso,
-                        "has_attachments": has_attachments,
-                        "labels": labels,
-                        "is_unread": not bool(payload.get("isRead")),
-                        "snippet": snippet,
-                        "direction": direction,
-                        "internet_message_id": (
-                            str(payload.get("internetMessageId") or "").strip()
-                            or None
-                        ),
-                        "in_reply_to": reply_to,
-                        "references_header": reply_references,
-                        "case_processed": False,
-                        "ai_processed": False,
-                    }
-                )
-                .execute()
-            )
-            created = getattr(insert_response, "data", None)
-            created_row = None
-            if isinstance(created, list) and created:
-                created_row = created[0]
-            elif isinstance(created, dict):
-                created_row = created
-            if not created_row:
-                raise RuntimeError(
-                    "Supabase no confirmó la creación del mensaje Outlook."
-                )
-            inserted += 1
-            inserted_message_ids.append(str(created_row["id"]))
-            persist_attachment_metadata(client_db, str(created_row["id"]), attachment_metas)
+            staged_items.append((
+                ref,
+                external_message_id,
+                no_engine,
+                conversation,
+                subject,
+                participants,
+                received_at_iso or _to_iso(_utc_now()) or "",
+                {
+                    "account_id": account_id,
+                    "provider": "microsoft",
+                    "external_message_id": external_message_id,
+                    "sender": sender,
+                    "recipients": recipients,
+                    "cc": cc,
+                    "bcc": bcc,
+                    "subject": subject,
+                    "body_text": body_text,
+                    "body_html": body_html,
+                    "received_at": received_at_iso,
+                    "has_attachments": has_attachments,
+                    "labels": labels,
+                    "is_unread": not bool(payload.get("isRead")),
+                    "snippet": snippet,
+                    "direction": direction,
+                    "internet_message_id": (
+                        str(payload.get("internetMessageId") or "").strip()
+                        or None
+                    ),
+                    "in_reply_to": reply_to,
+                    "references_header": reply_references,
+                    "case_processed": no_engine,
+                    "ai_processed": False,
+                },
+                attachment_metas,
+            ))
         except Exception as error:
             errors += 1
             error_details.append(
@@ -638,6 +748,75 @@ def sync_microsoft_page(
                     "error": str(error)[:240],
                 }
             )
+
+    # F2: precarga de hilos en 1 consulta y escritura por lote con fallback fila por fila.
+    pending_rows: list[tuple[str, str, bool, dict[str, Any], list[Any]]] = []
+    if staged_items:
+        thread_cache = _batch_existing_threads(
+            client_db, account_id, [item[3] for item in staged_items]
+        )
+        for ref, external_message_id, no_engine, conversation, subject, participants, last_at, row, metas in staged_items:
+            try:
+                thread = thread_cache.get(conversation)
+                if thread is None:
+                    thread = _get_or_create_thread(
+                        client=client_db,
+                        account_id=account_id,
+                        external_thread_id=conversation,
+                        subject=subject,
+                        participants=participants,
+                        last_message_at=last_at,
+                        provider="microsoft",
+                    )
+                    thread_cache[conversation] = thread
+                row["thread_id"] = str(thread["id"])
+                pending_rows.append((ref, external_message_id, no_engine, row, metas))
+            except Exception as error:
+                errors += 1
+                error_details.append({"ref": ref, "error": str(error)[:240]})
+
+    if pending_rows:
+        try:
+            insert_response = (
+                client_db.table("communication_messages")
+                .insert([item[3] for item in pending_rows])
+                .execute()
+            )
+            created = getattr(insert_response, "data", None) or []
+            if not isinstance(created, list) or len(created) != len(pending_rows):
+                raise RuntimeError("Supabase no confirmó el lote de mensajes Outlook.")
+            inserted += len(created)
+            for (_ref, _ext_id, no_engine, _row, metas), item in zip(pending_rows, created):
+                msg_id = str(item["id"])
+                if no_engine:
+                    no_engine_inserted += 1
+                    no_engine_message_ids.append(msg_id)
+                else:
+                    inserted_message_ids.append(msg_id)
+                persist_attachment_metadata(client_db, msg_id, metas)
+        except Exception:
+            for ref, _ext_id, no_engine, row, metas in pending_rows:
+                try:
+                    insert_response = client_db.table("communication_messages").insert(row).execute()
+                    created = getattr(insert_response, "data", None)
+                    created_row = (
+                        created[0]
+                        if isinstance(created, list) and created
+                        else (created if isinstance(created, dict) else None)
+                    )
+                    if not created_row:
+                        raise RuntimeError("Supabase no confirmó la creación del mensaje Outlook.")
+                    inserted += 1
+                    msg_id = str(created_row["id"])
+                    if no_engine:
+                        no_engine_inserted += 1
+                        no_engine_message_ids.append(msg_id)
+                    else:
+                        inserted_message_ids.append(msg_id)
+                    persist_attachment_metadata(client_db, msg_id, metas)
+                except Exception as error:
+                    errors += 1
+                    error_details.append({"ref": ref, "error": str(error)[:240]})
 
     gate.log_gate_errors("microsoft", gate_errors)
     completed_at = _utc_now()
@@ -650,6 +829,8 @@ def sync_microsoft_page(
         "page_found": len(page_refs),
         "inserted": inserted,
         "inserted_message_ids": inserted_message_ids,
+        "no_engine_inserted": no_engine_inserted,
+        "no_engine_message_ids": no_engine_message_ids,
         "duplicates": duplicates,
         "skipped_excluded": skipped_excluded,
         "attachment_metadata_errors": attachment_metadata_errors,

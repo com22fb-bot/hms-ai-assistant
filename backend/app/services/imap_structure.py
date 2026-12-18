@@ -364,3 +364,95 @@ def build_message(client: Any, uid: str, response: dict[str, Any]) -> ImapMessag
         body_html=_decode_text(html, data.get(html.section) if html else None),
         attachments=metas,
     )
+
+
+def fetch_sections_batch(
+    client: Any,
+    uid_sections: dict[str, list[str]],
+) -> dict[str, dict[str, bytes]]:
+    """F2: descarga partes de texto por lote agrupando UIDs con las mismas secciones.
+
+    Usa únicamente BODY.PEEK (solo lectura, sin descargar adjuntos) y reduce N
+    roundtrips IMAP (uno por correo) a 1 roundtrip por firma de secciones.
+    Los UIDs ausentes o ambiguos se omiten para que quien llama recupere uno a uno.
+    """
+    out: dict[str, dict[str, bytes]] = {}
+    groups: dict[tuple[str, ...], list[str]] = {}
+    for uid, sections in uid_sections.items():
+        if not sections:
+            out[uid] = {}
+            continue
+        groups.setdefault(tuple(sections), []).append(uid)
+
+    for section_tuple, group_uids in groups.items():
+        spec = "(UID " + " ".join(f"BODY.PEEK[{section}]" for section in section_tuple) + ")"
+        try:
+            status, fetched = client.uid("FETCH", ",".join(group_uids), spec)
+        except Exception:
+            continue
+        if status != "OK" or not fetched:
+            continue
+        wanted = set(group_uids)
+        seen: set[str] = set()
+        batch_out: dict[str, dict[str, bytes]] = {}
+        for response in parse_fetch_responses(fetched):
+            uid = _uid_of(response)
+            if uid not in wanted:
+                continue
+            if uid in seen:
+                batch_out.pop(uid, None)
+                continue
+            seen.add(uid)
+            parts: dict[str, bytes] = {}
+            for section in section_tuple:
+                value = response.get(f"BODY[{section}]")
+                if isinstance(value, bytes):
+                    parts[section] = bytes(value)
+            if len(parts) == len(section_tuple):
+                batch_out[uid] = parts
+        out.update(batch_out)
+    return out
+
+
+def build_messages_batch(
+    client: Any,
+    responses: dict[str, dict[str, Any]],
+) -> dict[str, ImapMessage]:
+    """F2: construye un lote de ImapMessage con fetch agrupado de secciones de texto."""
+    planned: dict[str, tuple[bytes, str, Leaf | None, Leaf | None, list[AttachmentMeta]]] = {}
+    uid_sections: dict[str, list[str]] = {}
+    for uid, response in responses.items():
+        header = response.get("BODY[HEADER]")
+        if not isinstance(header, bytes):
+            continue
+        try:
+            plain, html, metas = plan(response.get("BODYSTRUCTURE"))
+        except ImapStructureError:
+            continue
+        plain, html = (
+            leaf if leaf is not None and (leaf.size is None or leaf.size <= TEXT_PART_MAX_BYTES) else None
+            for leaf in (plain, html)
+        )
+        sections = [leaf.section for leaf in (plain, html) if leaf is not None]
+        flags = response.get("FLAGS")
+        flags_text = " ".join(_text(flag) for flag in flags) if isinstance(flags, list) else ""
+        planned[uid] = (bytes(header), flags_text, plain, html, metas)
+        uid_sections[uid] = sections
+
+    if not planned:
+        return {}
+
+    fetched_parts = fetch_sections_batch(client, uid_sections)
+    out: dict[str, ImapMessage] = {}
+    for uid, (header, flags_text, plain, html, metas) in planned.items():
+        data = fetched_parts.get(uid)
+        if data is None:
+            continue
+        out[uid] = ImapMessage(
+            headers=email.message_from_bytes(header),
+            flags=flags_text,
+            body_text=_decode_text(plain, data.get(plain.section) if plain else None),
+            body_html=_decode_text(html, data.get(html.section) if html else None),
+            attachments=metas,
+        )
+    return out

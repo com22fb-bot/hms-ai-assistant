@@ -84,6 +84,34 @@ def _existing_message_ids(
     }
 
 
+NO_ENGINE_GMAIL_LABELS = frozenset({"SPAM", "TRASH"})
+
+
+def _batch_existing_threads_gmail(
+    client: Any,
+    account_id: str,
+    external_thread_ids: list[str],
+) -> dict[str, dict[str, Any]]:
+    unique = list(dict.fromkeys(k for k in external_thread_ids if k))
+    if not unique:
+        return {}
+    try:
+        response = (
+            client.table("communication_threads")
+            .select("*")
+            .eq("account_id", account_id)
+            .in_("external_thread_id", unique)
+            .execute()
+        )
+        return {
+            str(row["external_thread_id"]): row
+            for row in _rows(response)
+            if row.get("external_thread_id") and row.get("id")
+        }
+    except Exception:
+        return {}
+
+
 def sync_gmail_page(
     *,
     credentials: Credentials,
@@ -92,6 +120,7 @@ def sync_gmail_page(
     query: str | None = None,
     account_id: str | None = None,
     exclude: list[str] | None = None,
+    include_spam_trash: bool = False,
 ) -> dict[str, Any]:
     """
     Sincroniza una página de Gmail.
@@ -133,11 +162,13 @@ def sync_gmail_page(
     started_at = _utc_now()
 
     inserted = 0
+    no_engine_inserted = 0
     skipped_excluded = 0
     duplicates = 0
     errors = 0
     error_details: list[dict[str, str]] = []
     inserted_message_ids: list[str] = []
+    no_engine_message_ids: list[str] = []
 
     try:
         gmail_service = build(
@@ -157,6 +188,9 @@ def sync_gmail_page(
 
         if query and query.strip():
             parameters["q"] = query.strip()
+
+        if include_spam_trash:
+            parameters["includeSpamTrash"] = True
 
         list_response = (
             gmail_service.users()
@@ -192,6 +226,7 @@ def sync_gmail_page(
         ]
 
         next_page_token = list_response.get("nextPageToken")
+        staged_items: list[tuple[str, bool, str, str, str, str, dict[str, Any], list[Any]]] = []
 
         for reference in pending_references:
             external_message_id = str(reference["id"])
@@ -298,21 +333,8 @@ def sync_gmail_page(
                     dict.fromkeys(participant_values)
                 )
 
-                thread = _get_or_create_thread(
-                    client=client,
-                    account_id=account_id,
-                    external_thread_id=external_thread_id,
-                    subject=subject,
-                    participants=participants,
-                    last_message_at=(
-                        received_at_iso
-                        or _to_iso(_utc_now())
-                        or ""
-                    ),
-                )
-
+                no_engine = any(lbl.upper() in NO_ENGINE_GMAIL_LABELS for lbl in labels)
                 message_payload = {
-                    "thread_id": str(thread["id"]),
                     "account_id": account_id,
                     "provider": "google",
                     "external_message_id": external_message_id,
@@ -346,28 +368,19 @@ def sync_gmail_page(
                     "references_header": _references_list(
                         _get_header(headers, "References")
                     ),
-                    "case_processed": False,
+                    "case_processed": no_engine,
                     "ai_processed": False,
                 }
-
-                insert_response = (
-                    client.table("communication_messages")
-                    .insert(message_payload)
-                    .execute()
-                )
-
-                created_message = _first_row(insert_response)
-                if not created_message:
-                    raise RuntimeError(
-                        "Supabase no confirmó la creación "
-                        "del mensaje."
-                    )
-
-                inserted += 1
-                inserted_message_ids.append(str(created_message["id"]))
-                persist_attachment_metadata(
-                    client, str(created_message["id"]), attachment_metas
-                )
+                staged_items.append((
+                    external_message_id,
+                    no_engine,
+                    external_thread_id,
+                    subject,
+                    participants,
+                    received_at_iso or _to_iso(_utc_now()) or "",
+                    message_payload,
+                    attachment_metas,
+                ))
 
             except Exception as error:
                 error_text = str(error).lower()
@@ -389,6 +402,83 @@ def sync_gmail_page(
                             "error": str(error),
                         }
                     )
+
+        # F2: precarga de hilos en 1 consulta y escritura por lote con fallback fila por fila.
+        pending_rows: list[tuple[str, bool, dict[str, Any], list[Any]]] = []
+        if staged_items:
+            thread_cache = _batch_existing_threads_gmail(
+                client, account_id, [item[2] for item in staged_items]
+            )
+            for external_message_id, no_engine, ext_thread_id, subject, participants, last_at, payload_row, metas in staged_items:
+                try:
+                    thread = thread_cache.get(ext_thread_id)
+                    if thread is None:
+                        thread = _get_or_create_thread(
+                            client=client,
+                            account_id=account_id,
+                            external_thread_id=ext_thread_id,
+                            subject=subject,
+                            participants=participants,
+                            last_message_at=last_at,
+                        )
+                        thread_cache[ext_thread_id] = thread
+                    payload_row["thread_id"] = str(thread["id"])
+                    pending_rows.append((external_message_id, no_engine, payload_row, metas))
+                except Exception as error:
+                    errors += 1
+                    if len(error_details) < 20:
+                        error_details.append({"message_id": external_message_id, "error": str(error)})
+
+        if pending_rows:
+            try:
+                insert_response = (
+                    client.table("communication_messages")
+                    .insert([item[2] for item in pending_rows])
+                    .execute()
+                )
+                created = getattr(insert_response, "data", None) or []
+                if not isinstance(created, list) or len(created) != len(pending_rows):
+                    raise RuntimeError("Supabase no confirmó el lote de mensajes.")
+                inserted += len(created)
+                for (_ext_id, no_engine, _row, metas), item in zip(pending_rows, created):
+                    msg_id = str(item["id"])
+                    if no_engine:
+                        no_engine_inserted += 1
+                        no_engine_message_ids.append(msg_id)
+                    else:
+                        inserted_message_ids.append(msg_id)
+                    persist_attachment_metadata(client, msg_id, metas)
+            except Exception:
+                for external_message_id, no_engine, payload_row, metas in pending_rows:
+                    try:
+                        insert_response = (
+                            client.table("communication_messages")
+                            .insert(payload_row)
+                            .execute()
+                        )
+                        created_message = _first_row(insert_response)
+                        if not created_message:
+                            raise RuntimeError("Supabase no confirmó la creación del mensaje.")
+                        inserted += 1
+                        msg_id = str(created_message["id"])
+                        if no_engine:
+                            no_engine_inserted += 1
+                            no_engine_message_ids.append(msg_id)
+                        else:
+                            inserted_message_ids.append(msg_id)
+                        persist_attachment_metadata(client, msg_id, metas)
+                    except Exception as error:
+                        error_text = str(error).lower()
+                        if (
+                            "duplicate key" in error_text
+                            or "unique constraint" in error_text
+                            or "23505" in error_text
+                        ):
+                            duplicates += 1
+                            continue
+                        errors += 1
+                        if len(error_details) < 20:
+                            error_details.append({"message_id": external_message_id, "error": str(error)})
 
         gate.log_gate_errors("google", gate_errors)
         completed_at = _utc_now()
@@ -416,6 +506,8 @@ def sync_gmail_page(
             "page_found": len(references),
             "inserted": inserted,
             "inserted_message_ids": inserted_message_ids,
+            "no_engine_inserted": no_engine_inserted,
+            "no_engine_message_ids": no_engine_message_ids,
             "duplicates": duplicates,
             "skipped_excluded": skipped_excluded,
             "errors": errors,
