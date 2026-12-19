@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 import os
 import re
+import threading
+import weakref
 from datetime import datetime, timezone
 import logging
-from typing import Any
+from typing import Any, Iterator
 
 from fastapi import HTTPException
 
@@ -18,6 +21,46 @@ from app.utils.html_text import strip_css_noise
 
 
 _INFORMATIVE_TRIAGE = frozenset({"informational", "notice", "review", "automated"})
+
+_THREAD_LOCKS_GUARD = threading.Lock()
+_THREAD_LOCKS: "weakref.WeakValueDictionary[tuple[str, str], threading.RLock]" = weakref.WeakValueDictionary()
+
+
+@contextmanager
+def thread_case_lock(account_id: str, thread_id: str | None) -> Iterator[None]:
+    """M2 (CONC-01): serializa en proceso la creación/vinculación de casos del mismo hilo."""
+    if not thread_id:
+        yield
+        return
+    key = (str(account_id), str(thread_id))
+    with _THREAD_LOCKS_GUARD:
+        lock = _THREAD_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _THREAD_LOCKS[key] = lock
+    with lock:
+        yield
+
+
+def is_thread_case_unique_violation(error: BaseException) -> bool:
+    """Detecta colisión 23505 en uq_intelligent_cases_open_account_thread."""
+    code = str(getattr(error, "code", "") or getattr(error, "pgcode", "") or "")
+    text = f"{code} {error}".lower()
+    if "uq_intelligent_cases_open_account_thread" in text:
+        return True
+    return ("23505" in text or "duplicate key" in text) and "primary_thread_id" in text
+
+
+def _case_sort_key(case: dict[str, Any]) -> tuple[int, float, str]:
+    """M4: orden total determinista (last_activity_at DESC, id ASC)."""
+    moment = parse_timestamp(case.get("last_activity_at"))
+    if moment is None:
+        return (1, 0.0, str(case.get("id") or ""))
+    return (0, -moment.timestamp(), str(case.get("id") or ""))
+
+
+def _sort_case_candidates(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(candidates, key=_case_sort_key)
 
 _OPEN_STATUSES = [
     "new",
@@ -498,10 +541,11 @@ def _find_case_by_event_key(
             .gte("last_activity_at", lower)
             .lte("opened_at", upper)
             .order("last_activity_at", desc=True)
+            .order("id", desc=False)
             .limit(20)
             .execute()
         )
-        for candidate in candidates:
+        for candidate in _sort_case_candidates(candidates):
             if str(candidate.get(scope_column) or "") != str(scope_value or ""):
                 continue
             last = parse_timestamp(candidate.get("last_activity_at"))
@@ -557,11 +601,17 @@ def _find_case_for_message(
             .eq("primary_thread_id", thread_id)
             .in_("status", _OPEN_STATUSES)
             .order("last_activity_at", desc=True)
+            .order("id", desc=False)
             .limit(1)
             .execute()
         )
-        found = _first_row(response)
-        if found and str(found.get("account_id") or "") == str(account_id):
+        matches = [
+            row
+            for row in _rows(response)
+            if str(row.get("account_id") or "") == str(account_id)
+        ]
+        found = _sort_case_candidates(matches)[0] if matches else None
+        if found:
             return _tag(found, "thread")
 
     if reply_ids:
@@ -614,10 +664,11 @@ def _find_case_for_message(
             .eq("normalized_subject", normalized_subject)
             .in_("status", _OPEN_STATUSES)
             .order("last_activity_at", desc=True)
+            .order("id", desc=False)
             .limit(20)
             .execute()
         )
-        for candidate in candidates:
+        for candidate in _sort_case_candidates(candidates):
             if str(candidate.get(scope_column) or "") != str(scope_value or ""):
                 continue
             if _has_corroborating_evidence(candidate, sender_email, evidence_text):
@@ -733,16 +784,22 @@ def _find_case_by_reply_ids(
     case_ids = list(dict.fromkeys(str(row["case_id"]) for row in links if row.get("case_id")))
     if not case_ids:
         return None
-    found = _first_row(
-        client.table("intelligent_cases")
-        .select("*")
-        .eq(scope_column, scope_value)
-        .in_("id", case_ids)
-        .in_("status", _OPEN_STATUSES)
-        .order("last_activity_at", desc=True)
-        .limit(1)
-        .execute()
-    )
+    reply_matches = [
+        row
+        for row in _rows(
+            client.table("intelligent_cases")
+            .select("*")
+            .eq(scope_column, scope_value)
+            .in_("id", case_ids)
+            .in_("status", _OPEN_STATUSES)
+            .order("last_activity_at", desc=True)
+            .order("id", desc=False)
+            .limit(1)
+            .execute()
+        )
+        if str(row.get(scope_column) or "") == str(scope_value or "")
+    ]
+    found = _sort_case_candidates(reply_matches)[0] if reply_matches else None
     if not found or str(found.get(scope_column) or "") != str(scope_value or ""):
         return None
     if found.get("status") not in _OPEN_STATUSES:
@@ -1000,6 +1057,27 @@ def process_message(
     triage_category: str | None = None,
     escalate: bool = True,
 ) -> tuple[str, str]:
+    thread_id = str(message.get("thread_id")) if message.get("thread_id") else None
+    with thread_case_lock(account_id, thread_id):
+        return _process_message_unlocked(
+            client=client,
+            workspace_id=workspace_id,
+            account_id=account_id,
+            message=message,
+            triage_category=triage_category,
+            escalate=escalate,
+        )
+
+
+def _process_message_unlocked(
+    *,
+    client: Any,
+    workspace_id: str,
+    account_id: str,
+    message: dict[str, Any],
+    triage_category: str | None = None,
+    escalate: bool = True,
+) -> tuple[str, str]:
     message_id = str(message["id"])
     allowed, linked_case_id = _scope_guard(
         client=client,
@@ -1113,13 +1191,15 @@ def process_message(
             else None
         )
 
-        response = (
-            client.table("intelligent_cases")
-            .insert(
-                {
-                    "workspace_id": workspace_id,
-                    "account_id": account_id,
-                    "primary_thread_id": message.get("thread_id"),
+        case: dict[str, Any] | None = None
+        try:
+            response = (
+                client.table("intelligent_cases")
+                .insert(
+                    {
+                        "workspace_id": workspace_id,
+                        "account_id": account_id,
+                        "primary_thread_id": message.get("thread_id"),
                     "title": subject,
                     "normalized_subject": normalized_subject,
                     "case_type": case_type,
@@ -1167,12 +1247,37 @@ def process_message(
                     },
                 }
             )
-            .execute()
-        )
-
-        case = _first_row(response)
+                .execute()
+            )
+            case = _first_row(response)
+        except Exception as error:
+            if message.get("thread_id") and is_thread_case_unique_violation(error):
+                logger.info(
+                    "conc01_thread_insert_conflict message_id=%s thread_id=%s; reintentando vínculo",
+                    message_id,
+                    message.get("thread_id"),
+                )
+                return _process_message_unlocked(
+                    client=client,
+                    workspace_id=workspace_id,
+                    account_id=account_id,
+                    message=message,
+                    triage_category=triage_category,
+                    escalate=escalate,
+                )
+            logger.warning(
+                "process_message write failed stage=insert_case message_id=%s err=%s: %s",
+                message_id,
+                type(error).__name__,
+                error,
+            )
+            raise
 
         if not case:
+            logger.warning(
+                "process_message write failed stage=insert_case_empty message_id=%s",
+                message_id,
+            )
             raise RuntimeError(
                 "Supabase no confirmó la creación del caso."
             )
@@ -1350,19 +1455,29 @@ def process_message(
 
     case_id = str(case["id"])
 
-    (
-        client.table("case_messages")
-        .insert(
-            {
-                "case_id": case_id,
-                "message_id": message_id,
-                "relation_type": "evidence",
-                "is_primary": created,
-                "linked_at": received_at,
-            }
+    try:
+        (
+            client.table("case_messages")
+            .insert(
+                {
+                    "case_id": case_id,
+                    "message_id": message_id,
+                    "relation_type": "evidence",
+                    "is_primary": created,
+                    "linked_at": received_at,
+                }
+            )
+            .execute()
         )
-        .execute()
-    )
+    except Exception as error:
+        logger.warning(
+            "process_message write failed stage=insert_case_message case_id=%s message_id=%s err=%s: %s",
+            case_id,
+            message_id,
+            type(error).__name__,
+            error,
+        )
+        raise
 
     if sender_email:
         _upsert_participant(

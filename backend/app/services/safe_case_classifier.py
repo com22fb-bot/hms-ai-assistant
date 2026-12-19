@@ -1067,12 +1067,14 @@ def _with_pending_parents(
     present = {str(m.get("id")) for m in messages}
     # Solo el padre DIRECTO (In-Reply-To): una cadena References larga podría
     # desplazar al padre fuera del límite (revisión Bugbot #229).
-    wanted: list[str] = [
-        str(message.get("in_reply_to"))
-        for message in messages
-        if _message_direction(message) == "outbound"
-        and str(message.get("in_reply_to") or "").strip()
-    ]
+    wanted: list[str] = sorted(
+        {
+            str(message.get("in_reply_to")).strip()
+            for message in messages
+            if _message_direction(message) == "outbound"
+            and str(message.get("in_reply_to") or "").strip()
+        }
+    )
     if not wanted:
         return messages
     try:
@@ -1098,6 +1100,55 @@ def _with_pending_parents(
     return messages + extra
 
 
+def _with_pending_thread_siblings(
+    client: Any,
+    account_id: str,
+    messages: list[dict[str, Any]],
+    *,
+    received_after: str | None = None,
+) -> list[dict[str, Any]]:
+    """M4: completa hilos del lote con otros mensajes pendientes del mismo hilo/cuenta.
+
+    Evita que un hilo se parta entre dos lotes distintos (p. ej. mensaje nuevo en
+    lote 1 y mensaje original más antiguo en lote 2), lo que hacía depender el
+    número de casos del tamaño de lote o del orden de corte.
+    """
+    from app.services.case_engine import _rows
+
+    present = {str(m.get("id")) for m in messages}
+    thread_ids = sorted(
+        {
+            str(m.get("thread_id")).strip()
+            for m in messages
+            if str(m.get("thread_id") or "").strip()
+        }
+    )
+    if not thread_ids:
+        return messages
+    try:
+        query = (
+            client.table("communication_messages")
+            .select(_PENDING_SELECT)
+            .eq("account_id", account_id)
+            .eq("case_processed", False)
+            .in_("thread_id", thread_ids)
+        )
+        if received_after:
+            query = query.gte("received_at", received_after)
+        siblings = _rows(query.limit(max(len(thread_ids) * 10, 100)).execute())
+    except Exception:
+        return messages
+    extra = [
+        row
+        for row in siblings
+        if row.get("id")
+        and str(row["id"]) not in present
+        and str(row.get("account_id") or "") == str(account_id)
+        and not row.get("case_processed")
+    ]
+    return messages + extra
+
+
 def classify_pending_messages(
     *,
     account_id: str,
@@ -1105,14 +1156,17 @@ def classify_pending_messages(
     limit: int = 100,
     message_ids: list[str] | None = None,
     received_after: str | None = None,
+    oldest_first: bool = False,
 ) -> dict[str, Any]:
     from app.services.case_engine import (
         _find_case_for_message,
         _rows,
         _sender_parts,
+        is_thread_case_unique_violation,
         message_reply_ids,
         normalize_subject,
         process_message,
+        thread_case_lock,
     )
     from app.services.conc01_fenced_writes import (
         BufferedClient,
@@ -1180,10 +1234,19 @@ def classify_pending_messages(
         # producción); L10: el lote seleccionado se PROCESA en orden
         # cronológico ascendente y determinista (fecha, id), igual que el
         # DRY-RUN, para que la respuesta se vea después de su mensaje padre.
-        response = query.order("received_at", desc=True).limit(safe_limit).execute()
+        response = (
+            query.order("received_at", desc=not oldest_first)
+            .order("id", desc=False)
+            .limit(safe_limit)
+            .execute()
+        )
         messages = _with_pending_parents(
             client, account_id, _rows(response), received_after=received_after
         )
+        if message_ids is None:
+            messages = _with_pending_thread_siblings(
+                client, account_id, messages, received_after=received_after
+            )
         messages = sorted(messages, key=_chronological_key)
 
     from app.services.brain_v1 import brain_v1_enabled
@@ -1213,82 +1276,103 @@ def classify_pending_messages(
             # Otro trabajador lo tiene (o ya quedó procesado): no se cuenta dos veces.
             skipped_claimed += 1
             continue
-        # CONC-01 R2: todas las escrituras de este mensaje se acumulan y se aplican
-        # en UNA transacción (RPC) que bloquea la fila y valida el testigo.
-        wclient = BufferedClient(client)
+        # CONC-01 R2 + M2: lock por hilo en proceso + RPC atómica con reintento
+        # único ante colisión 23505 (otro trabajador creó el caso del mismo hilo).
+        msg_thread_id = str(message.get("thread_id")) if message.get("thread_id") else None
         try:
-            normalized_subject = normalize_subject(
-                str(message.get("subject") or "")
-            )
-            existing_case = _find_case_for_message(
-                client=client,
-                account_id=account_id,
-                thread_id=(
-                    str(message.get("thread_id"))
-                    if message.get("thread_id")
-                    else None
-                ),
-                normalized_subject=normalized_subject,
-                workspace_id=workspace_id,
-                reply_ids=message_reply_ids(message),
-                sender_email=_sender_parts(message.get("sender"))[1],
-                evidence_text=f"{message.get('subject') or ''}\n{message.get('body_text') or message.get('snippet') or ''}",
-                own_reply_parent=(
-                    message.get("in_reply_to")
-                    if _message_direction(message) == "outbound"
-                    else None
-                ),
-            )
-            category, score, reason, actionable = classify_message(
-                message,
-                existing_case=existing_case,
-                own_addresses=own_addresses,
-            )
-
-            if actionable:
-                _, result = process_message(
-                    client=wclient,
-                    workspace_id=workspace_id,
-                    account_id=account_id,
-                    message=message,
-                    triage_category=category,
-                    # D4: una nota propia es evidencia; no es un recordatorio
-                    # del tercero ni escala riesgo/prioridad (revisión PR #222).
-                    escalate=reason != OWN_CASE_EVIDENCE_REASON,
-                )
-                if result == "rejected":
-                    raise RuntimeError("process_message rechazó el mensaje por alcance")
-                (
-                    wclient.table("communication_messages")
-                    .update(
-                        {
-                            "triage_category": category,
-                            "actionability_score": score,
-                            "triage_reason": reason,
-                            "triaged_at": _now_iso(),
-                        }
+            with thread_case_lock(account_id, msg_thread_id):
+                for attempt in range(2):
+                    wclient = BufferedClient(client)
+                    normalized_subject = normalize_subject(
+                        str(message.get("subject") or "")
                     )
-                    .eq("id", str(message["id"]))
-                    .execute()
-                )
-                if result == "created":
-                    created_cases += 1
-                elif result == "already_linked":
-                    linked_cases += 1
-                else:
-                    linked_cases += 1
-            else:
-                _mark_without_case(
-                    client=wclient,
-                    message=message,
-                    category=category,
-                    score=score,
-                    reason=reason,
-                )
-                without_case += 1
+                    existing_case = _find_case_for_message(
+                        client=client,
+                        account_id=account_id,
+                        thread_id=msg_thread_id,
+                        normalized_subject=normalized_subject,
+                        workspace_id=workspace_id,
+                        reply_ids=message_reply_ids(message),
+                        sender_email=_sender_parts(message.get("sender"))[1],
+                        evidence_text=f"{message.get('subject') or ''}\n{message.get('body_text') or message.get('snippet') or ''}",
+                        own_reply_parent=(
+                            message.get("in_reply_to")
+                            if _message_direction(message) == "outbound"
+                            else None
+                        ),
+                    )
+                    category, score, reason, actionable = classify_message(
+                        message,
+                        existing_case=existing_case,
+                        own_addresses=own_addresses,
+                    )
+                    outcome = "without_case"
+                    if actionable:
+                        _, result = process_message(
+                            client=wclient,
+                            workspace_id=workspace_id,
+                            account_id=account_id,
+                            message=message,
+                            triage_category=category,
+                            # D4: una nota propia es evidencia; no es un recordatorio
+                            # del tercero ni escala riesgo/prioridad (revisión PR #222).
+                            escalate=reason != OWN_CASE_EVIDENCE_REASON,
+                        )
+                        if result == "rejected":
+                            raise RuntimeError("process_message rechazó el mensaje por alcance")
+                        (
+                            wclient.table("communication_messages")
+                            .update(
+                                {
+                                    "triage_category": category,
+                                    "actionability_score": score,
+                                    "triage_reason": reason,
+                                    "triaged_at": _now_iso(),
+                                }
+                            )
+                            .eq("id", str(message["id"]))
+                            .execute()
+                        )
+                        outcome = "created" if result == "created" else "linked"
+                    else:
+                        _mark_without_case(
+                            client=wclient,
+                            message=message,
+                            category=category,
+                            score=score,
+                            reason=reason,
+                        )
 
-            commit_fenced(client, str(message["id"]), claim_token, wclient.ops,
-                          workspace_id=workspace_id, account_id=account_id)
+                    try:
+                        commit_fenced(
+                            client,
+                            str(message["id"]),
+                            claim_token,
+                            wclient.ops,
+                            workspace_id=workspace_id,
+                            account_id=account_id,
+                        )
+                    except Exception as commit_error:
+                        if (
+                            attempt == 0
+                            and msg_thread_id
+                            and is_thread_case_unique_violation(commit_error)
+                        ):
+                            logger.info(
+                                "conc01_thread_dedupe_retry message=%s thread=%s",
+                                message.get("id"),
+                                msg_thread_id,
+                            )
+                            continue
+                        raise
+
+                    if outcome == "created":
+                        created_cases += 1
+                    elif outcome == "linked":
+                        linked_cases += 1
+                    else:
+                        without_case += 1
+                    break
 
             categories[category] += 1
             processed += 1
@@ -1301,6 +1385,12 @@ def classify_pending_messages(
             errors += 1
             error_text = str(error)[:1200]
             now = _now_iso()
+            logger.warning(
+                "classify_pending_messages failed message=%s err=%s: %s",
+                message.get("id"),
+                type(error).__name__,
+                error_text,
+            )
 
             # Un error aislado no detiene la reclasificación. CONC-01: el primer
             # fallo deja el mensaje pendiente y visible ("retry_pending") para
