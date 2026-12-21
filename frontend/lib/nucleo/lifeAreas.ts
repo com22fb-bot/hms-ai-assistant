@@ -356,6 +356,8 @@ export type InboxCase = {
   source_count: number;
   /** Backend mail insight of the case's primary email (read-only, computed on the fly). */
   insight?: MailInsight | null;
+  /** Metadatos del caso (incluye deactivated=true de 9.12). */
+  metadata?: Record<string, unknown> | null;
 };
 
 export type InboxThread = {
@@ -402,6 +404,8 @@ export type LifeItem = {
   kind?: string;
   /** Backend insight (main idea + exact quotes). Its area/kind win over keywords. */
   insight?: MailInsight | null;
+  /** 9.12: caso desactivado/silenciado manualmente por el usuario (reversible). */
+  deactivated?: boolean;
   /** Avisos del mismo evento unidos en este (grouping.ts). */
   groupCount?: number;
   groupIds?: string[];
@@ -471,6 +475,7 @@ export function buildLifeItems(
       reconciled: false,
       requestedAction: item.requested_action,
       sourceCount: item.source_count,
+      deactivated: Boolean(raw.metadata && raw.metadata.deactivated === true),
       senderEmail: item.requester_email,
       preview: insight?.preview || item.summary,
       insight,

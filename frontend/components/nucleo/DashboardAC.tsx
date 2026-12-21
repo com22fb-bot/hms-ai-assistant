@@ -6,7 +6,7 @@
  * lista → detalle (Abrir) → Hecho / Posponer.
  */
 import { useState } from "react";
-import { CalendarDays, Check, ChevronLeft, ChevronRight, Clock, Sparkles, Volume2, X } from "lucide-react";
+import { Ban, CalendarDays, Check, ChevronLeft, ChevronRight, Clock, RefreshCw, Sparkles, Volume2, X } from "lucide-react";
 
 import type { DashKey } from "@/lib/nucleo/dashboardCopy";
 import {
@@ -43,6 +43,7 @@ type RowActions = {
   onOpen: (item: LifeItem) => void;
   onDone: (item: LifeItem) => void;
   onSnooze: (item: LifeItem, hours: number) => void;
+  onDismiss?: (item: LifeItem) => void;
 };
 
 const THEME_KEY: Record<ThemeId, DashKey> = {
@@ -95,6 +96,11 @@ export function DashRow(props: RowActions & { item: LifeItem; extra?: string }) 
               </span>
             ) : null}
           </span>
+          {props.onDismiss ? (
+            <button type="button" className="btn sm" data-testid="dx-dismiss" onClick={() => props.onDismiss?.(item)}>
+              <Ban className="i sm" aria-hidden />{t("dismissCase")}
+            </button>
+          ) : null}
         </span>
       ) : null}
     </li>
@@ -139,6 +145,8 @@ export function TodayAC(props: RowActions & {
   onSuggestion: (suggestion: Suggestion) => void;
   onDismissSuggestion: (id: string) => void;
   onConnect: () => void;
+  onRefreshMail?: () => void;
+  refreshBusy?: boolean;
 }) {
   const { t, briefing } = props;
   const groups = actionInbox(props.items, new Date(props.now), props.snoozed);
@@ -162,9 +170,24 @@ export function TodayAC(props: RowActions & {
       <section className="card cc-action dx-brief" aria-labelledby="dx-brief-h" data-help-key="briefing" data-testid="dx-briefing">
         <header>
           <h2 id="dx-brief-h"><Sparkles className="i" aria-hidden />{props.greeting}</h2>
-          {props.readAloud ? (
-            <button type="button" className="btn sm" onClick={() => props.onSpeak(lines.join(" "))}><Volume2 className="i sm" aria-hidden />{t("briefListen")}</button>
-          ) : null}
+          <div className="dx-brief-acts">
+            {props.onRefreshMail ? (
+              <button
+                type="button"
+                className="btn sm"
+                data-testid="dx-refresh-mail"
+                data-help-key="refresh-mail"
+                disabled={Boolean(props.refreshBusy)}
+                onClick={props.onRefreshMail}
+              >
+                <RefreshCw className={props.refreshBusy ? "i sm app-spin" : "i sm"} aria-hidden />
+                {props.refreshBusy ? t("refreshingMail") : t("refreshMail")}
+              </button>
+            ) : null}
+            {props.readAloud ? (
+              <button type="button" className="btn sm" onClick={() => props.onSpeak(lines.join(" "))}><Volume2 className="i sm" aria-hidden />{t("briefListen")}</button>
+            ) : null}
+          </div>
         </header>
         <p className="dx-brief-main">{lines[0]}</p>
         {lines.length > 1 ? <ul className="dx-brief-list">{lines.slice(1).map((line) => <li key={line}>{line}</li>)}</ul> : null}

@@ -5,7 +5,7 @@
  * never use it for these everyday actions.
  */
 
-export type CaseAction = "done" | "reopen" | "snooze" | "unsnooze";
+export type CaseAction = "done" | "reopen" | "snooze" | "unsnooze" | "dismiss" | "deactivate" | "reactivate";
 
 export type CaseActionErrorKey =
   | "caseErrLocked"

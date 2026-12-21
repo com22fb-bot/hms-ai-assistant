@@ -1,10 +1,15 @@
 "use client";
 
-import { AlertTriangle, LoaderCircle, Square } from "lucide-react";
+import { AlertTriangle, LoaderCircle, Square, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { hmsJson } from "@/lib/hmsApi";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
+import {
+  closeImportPanel,
+  IMPORT_PANEL_AUTO_CLOSE_MS,
+  nextImportPanelState,
+} from "@/lib/nucleo/importPanelState";
 
 /** Estado REAL de la importación guiada, leído del job en el servidor (nada simulado). */
 type Status = {
@@ -48,6 +53,7 @@ const TXT = {
     failed: "La descarga falló.",
     lastError: "Último error: {e}",
     errors: "{n} incidencias",
+    close: "Cerrar",
   },
   en: {
     title: "Downloading your mail",
@@ -68,6 +74,7 @@ const TXT = {
     failed: "The download failed.",
     lastError: "Last error: {e}",
     errors: "{n} issues",
+    close: "Close",
   },
 };
 
@@ -89,6 +96,23 @@ export function ImportStatusPanel({ onFinished }: { onFinished?: () => void }) {
   const [stopping, setStopping] = useState(false);
   const [visible, setVisible] = useState(false);
   const wasActive = useRef(false);
+  const manuallyClosed = useRef(false);
+  const autoCloseTimer = useRef<number | undefined>(undefined);
+
+  const clearAutoClose = useCallback(() => {
+    if (autoCloseTimer.current !== undefined) {
+      window.clearTimeout(autoCloseTimer.current);
+      autoCloseTimer.current = undefined;
+    }
+  }, []);
+
+  const handleClose = useCallback(() => {
+    clearAutoClose();
+    const closed = closeImportPanel();
+    wasActive.current = closed.wasActive;
+    manuallyClosed.current = closed.manuallyClosed;
+    setVisible(closed.visible);
+  }, [clearAutoClose]);
 
   const load = useCallback(async () => {
     try {
@@ -96,19 +120,33 @@ export function ImportStatusPanel({ onFinished }: { onFinished?: () => void }) {
       setOffline(false);
       setStatus(data);
       const active = Boolean(data.active);
+      const next = nextImportPanelState(
+        { visible, wasActive: wasActive.current, manuallyClosed: manuallyClosed.current },
+        { active, jobStatus: data.job_status },
+      );
+      wasActive.current = next.wasActive;
+      manuallyClosed.current = next.manuallyClosed;
+      setVisible(next.visible);
       if (active) {
-        wasActive.current = true;
-        setVisible(true);
-      } else if (wasActive.current) {
-        wasActive.current = false;
+        clearAutoClose();
+      } else if (next.justFinished) {
         onFinished?.();
+        if (next.shouldScheduleAutoClose) {
+          clearAutoClose();
+          autoCloseTimer.current = window.setTimeout(() => {
+            setVisible(false);
+            autoCloseTimer.current = undefined;
+          }, IMPORT_PANEL_AUTO_CLOSE_MS);
+        }
       }
       return active;
     } catch {
       setOffline(true);
       return wasActive.current;
     }
-  }, [onFinished]);
+  }, [clearAutoClose, onFinished, visible]);
+
+  useEffect(() => () => clearAutoClose(), [clearAutoClose]);
 
   useEffect(() => {
     let stop = false;
@@ -164,7 +202,11 @@ export function ImportStatusPanel({ onFinished }: { onFinished?: () => void }) {
             {stopping ? <LoaderCircle className="app-spin" size={16} /> : <Square size={16} />}
             {" "}{stopping ? t.stopping : t.stop}
           </button>
-        ) : null}
+        ) : (
+          <button type="button" data-testid="import-status-close" aria-label={t.close} onClick={handleClose}>
+            <X size={16} aria-hidden />
+          </button>
+        )}
       </header>
 
       {p ? (

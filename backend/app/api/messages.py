@@ -2,9 +2,12 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Query
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from app.security.identity import require_request_context
+from app.security.rate_limit import allow_request
+from app.services.email_translation import translate_stored_message
 from app.services.message_repository import (
     get_stored_conversation,
     get_stored_message,
@@ -28,6 +31,10 @@ router = APIRouter(prefix="/messages", tags=["Stored Messages"])
 class FavoriteRequest(BaseModel):
     enabled: bool = True
     match_type: Literal["sender", "subject", "sender_subject"] = "sender"
+
+
+class TranslateMessageRequest(BaseModel):
+    target_language: str = Field(default="es", min_length=2, max_length=12)
 
 
 class ClassificationRuleRequest(BaseModel):
@@ -163,3 +170,27 @@ def stored_conversation(message_id: str) -> dict[str, Any]:
 @router.get("/stored/{message_id}")
 def stored_message(message_id: str) -> dict[str, Any]:
     return get_stored_message(message_id)
+
+
+@router.post("/stored/{message_id}/translate")
+def translate_message(
+    message_id: str,
+    payload: TranslateMessageRequest,
+) -> dict[str, Any]:
+    context = require_request_context()
+    user_id = str(getattr(getattr(context, "user", None), "id", "") or "")
+    key = f"msg-translate:{user_id}:{getattr(context, 'workspace_id', '')}"
+    if not allow_request(key, max_requests=30, window_seconds=60):
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "status": "rate_limited",
+                "message": "Demasiadas traducciones seguidas. Espera un momento.",
+                "retry_after_seconds": 60,
+            },
+            headers={"Retry-After": "60"},
+        )
+    return translate_stored_message(
+        message_id=message_id,
+        target_language=payload.target_language,
+    )

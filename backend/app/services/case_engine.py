@@ -712,6 +712,34 @@ def _find_case_for_message(
     return None
 
 
+def _has_deactivated_case_for_thread(
+    *,
+    client: Any,
+    account_id: str,
+    workspace_id: str | None,
+    thread_id: str | None,
+) -> bool:
+    """9.12 (Paquete E): un caso desactivado manualmente no debe volver a abrirse solo."""
+    if not thread_id:
+        return False
+    scope_column, scope_value = (
+        ("workspace_id", workspace_id) if workspace_id else ("account_id", account_id)
+    )
+    rows = _rows(
+        client.table("intelligent_cases")
+        .select("id,status,metadata,primary_thread_id")
+        .eq(scope_column, scope_value)
+        .eq("primary_thread_id", str(thread_id))
+        .eq("status", "archived")
+        .limit(5)
+        .execute()
+    )
+    return any(
+        isinstance(row.get("metadata"), dict) and row["metadata"].get("deactivated") is True
+        for row in rows
+    )
+
+
 def _find_resolved_case_for_reopen(
     *,
     client: Any,
@@ -741,6 +769,8 @@ def _find_resolved_case_for_reopen(
     msg_dt = parse_timestamp(received_at)
     for candidate in _sort_case_candidates(candidates):
         if str(candidate.get(scope_column) or "") != str(scope_value or ""):
+            continue
+        if isinstance(candidate.get("metadata"), dict) and candidate["metadata"].get("deactivated") is True:
             continue
         if thread_id and str(candidate.get("primary_thread_id") or "") == str(thread_id):
             return _tag(candidate, "thread_reopen")
@@ -1240,6 +1270,23 @@ def _process_message_unlocked(
         orphan = existing_case is not None
     else:
         orphan = False
+
+    # 25. 9.12: si el usuario desactivo manualmente el caso de este hilo,
+    # no se abre ni se reactiva automaticamente hasta que el usuario lo reactive.
+    if existing_case is None and _has_deactivated_case_for_thread(
+        client=client,
+        account_id=account_id,
+        workspace_id=workspace_id,
+        thread_id=str(message.get("thread_id")) if message.get("thread_id") else None,
+    ):
+        (
+            client.table("communication_messages")
+            .update({"case_processed": True, "processed_at": _to_iso(None)})
+            .eq("id", message_id)
+            .eq("case_processed", False)
+            .execute()
+        )
+        return None, "deactivated_case"
 
     # 17. M3: un rechazo/cobro fallido reabre un caso cerrado recientemente del mismo asunto
     reopened_case = False

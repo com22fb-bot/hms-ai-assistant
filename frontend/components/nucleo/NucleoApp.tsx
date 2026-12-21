@@ -4,7 +4,9 @@ import { Inter } from "next/font/google";
 import {
   AlertTriangle,
   ArrowUp,
+  Ban,
   Bell,
+  BellOff,
   CalendarDays,
   Check,
   ChevronRight,
@@ -77,6 +79,7 @@ import { itemMatchesRules } from "@/lib/nucleo/rules";
 import { playAlertTone, speakText, stopSpeaking, vibrateDevice } from "@/lib/nucleo/speech";
 import { supabase } from "@/lib/supabase";
 
+import { AttachmentList } from "@/components/nucleo/AttachmentList";
 import { CommandCenter, areaLabel } from "@/components/nucleo/CommandCenter";
 import { AgendaPanel, CategoriesAC, SectionAC, TodayAC } from "@/components/nucleo/DashboardAC";
 import {
@@ -759,11 +762,17 @@ export function NucleoApp(props: NucleoAppProps) {
     recognition.start();
   }
 
-  function setItemStatus(id: string, status: string) {
+  function setItemStatus(id: string, status: string, deactivated?: boolean) {
     // A grouped row stands for every repeated notice: update all of them.
     const ids = new Set(items.find((row) => row.id === id)?.groupIds ?? [id]);
     ids.add(id);
-    setItems((current) => current.map((row) => ids.has(row.id) ? { ...row, status } : row));
+    setItems((current) =>
+      current.map((row) =>
+        ids.has(row.id)
+          ? { ...row, status, ...(deactivated !== undefined ? { deactivated } : {}) }
+          : row,
+      ),
+    );
   }
 
   function setSnoozePref(id: string, until: string | null) {
@@ -813,6 +822,68 @@ export function NucleoApp(props: NucleoAppProps) {
     }
     setItemStatus(item.id, previous);
     setCaseNote({ tone: "error", text: `${t("caseErrReopen")} ${t(result.key)}`, action: { label: t("caseRetry"), run: () => void reopenCase(item) } });
+  }
+
+  async function dismissCase(item: LifeItem) {
+    const previous = item.status;
+    setItemStatus(item.id, "resolved");
+    if (!(item.groupCaseIds?.length || item.caseId)) {
+      updatePrefs({ ...prefs, doneItems: markDoneIds(prefs.doneItems, [item.id, ...(item.groupIds ?? [])]) });
+    }
+    const result = await sendCaseAction(item, "dismiss");
+    if (result.ok) {
+      setCaseNote({
+        tone: "ok",
+        text: t("caseDismissed"),
+        action: { label: t("caseUndo"), run: () => void reopenCase({ ...item, status: "resolved" }) },
+      });
+      return;
+    }
+    setItemStatus(item.id, previous);
+    setCaseNote({
+      tone: "error",
+      text: `${t("caseErrDismiss")} ${t(result.key)}`,
+      action: { label: t("caseRetry"), run: () => void dismissCase(item) },
+    });
+  }
+
+  async function deactivateCase(item: LifeItem) {
+    const previous = item.status;
+    const prevDeactivated = Boolean(item.deactivated);
+    setItemStatus(item.id, "archived", true);
+    const result = await sendCaseAction(item, "deactivate");
+    if (result.ok) {
+      setCaseNote({
+        tone: "ok",
+        text: t("caseDeactivated"),
+        action: { label: t("caseUndo"), run: () => void reactivateCase({ ...item, status: "archived", deactivated: true }) },
+      });
+      return;
+    }
+    setItemStatus(item.id, previous, prevDeactivated);
+    setCaseNote({
+      tone: "error",
+      text: `${t("caseErrDeactivate")} ${t(result.key)}`,
+      action: { label: t("caseRetry"), run: () => void deactivateCase(item) },
+    });
+  }
+
+  async function reactivateCase(item: LifeItem) {
+    const previous = item.status;
+    const prevDeactivated = Boolean(item.deactivated);
+    setItemStatus(item.id, "in_progress", false);
+    const result = await sendCaseAction(item, "reactivate");
+    if (result.ok) {
+      if (result.status) setItemStatus(item.id, result.status, false);
+      setCaseNote({ tone: "ok", text: t("caseReactivated") });
+      return;
+    }
+    setItemStatus(item.id, previous, prevDeactivated);
+    setCaseNote({
+      tone: "error",
+      text: `${t("caseErrReactivate")} ${t(result.key)}`,
+      action: { label: t("caseRetry"), run: () => void reactivateCase(item) },
+    });
   }
 
   async function snooze(item: LifeItem, hours: number) {
@@ -999,6 +1070,7 @@ export function NucleoApp(props: NucleoAppProps) {
     onOpen: openItem,
     onDone: (item: LifeItem) => void markDone(item),
     onSnooze: (item: LifeItem, hours: number) => void snooze(item, hours),
+    onDismiss: (item: LifeItem) => void dismissCase(item),
   };
   const dashContent =
     view === "categories" ? (
@@ -1040,6 +1112,8 @@ export function NucleoApp(props: NucleoAppProps) {
         onSuggestion={(suggestion) => void runSuggestion(suggestion)}
         onDismissSuggestion={(id) => setDismissedSug((current) => [...current, id])}
         onConnect={props.onConnect}
+        onRefreshMail={props.onRefreshMail}
+        refreshBusy={props.mailSync?.phase === "running"}
       />
     );
 
@@ -1254,6 +1328,9 @@ export function NucleoApp(props: NucleoAppProps) {
               onBack={() => setCaseId(null)}
               onDone={(item) => void markDone(item)}
               onReopen={(item) => void reopenCase(item)}
+              onDismiss={(item) => void dismissCase(item)}
+              onDeactivate={(item) => void deactivateCase(item)}
+              onReactivate={(item) => void reactivateCase(item)}
               onOpenMail={props.onOpenInbox}
               onCaption={setCaption}
             />
@@ -1694,12 +1771,16 @@ function CaseDetail(props: {
   onBack: () => void;
   onDone: (item: LifeItem) => void;
   onReopen: (item: LifeItem) => void;
+  onDismiss: (item: LifeItem) => void;
+  onDeactivate: (item: LifeItem) => void;
+  onReactivate: (item: LifeItem) => void;
   onOpenMail: (messageId?: string | null) => void;
   onCaption: (text: string) => void;
 }) {
   const [detail, setDetail] = useState<{
     summary?: string | null;
     requested_action?: string | null;
+    metadata?: Record<string, unknown> | null;
     events?: Array<{ id: string; title: string; description: string | null; created_at: string }>;
     messages?: Array<{ id: string; subject?: string; sender?: string; snippet?: string; received_at?: string; is_primary?: boolean | null }>;
     insight?: MailInsight | null;
@@ -1720,6 +1801,7 @@ function CaseDetail(props: {
   const quotes = insightExcerpts(insight);
   const quoteMessageId = detail?.messages?.find((message) => message.is_primary)?.id ?? detail?.messages?.[0]?.id ?? props.item?.messageId ?? null;
   const line = props.item?.line || insightLine(insight, props.language) || stripCssNoise(detail?.summary) || "";
+  const isDeactivated = Boolean(props.item?.deactivated || detail?.metadata?.deactivated === true);
   return (
     <div className="case-view">
       <header className="topbar case-top">
@@ -1729,10 +1811,21 @@ function CaseDetail(props: {
         </div>
         <div className="bar-actions">
           <span className="ro-pill"><Lock className="i sm" />{props.t("caseReadOnly")}</span>
-          {props.item && isClosedStatus(props.item.status) ? (
-            <button type="button" className="btn" data-testid="case-reopen" onClick={() => props.onReopen(props.item as LifeItem)}><RotateCcw className="i" />{props.t("caseReopen")}</button>
+          {props.item && isDeactivated ? (
+            <button type="button" className="btn primary" data-testid="case-reactivate" onClick={() => props.onReactivate(props.item as LifeItem)}>
+              <RotateCcw className="i" />{props.t("caseReactivate")}
+            </button>
+          ) : props.item && isClosedStatus(props.item.status) ? (
+            <>
+              <button type="button" className="btn" data-testid="case-reopen" onClick={() => props.onReopen(props.item as LifeItem)}><RotateCcw className="i" />{props.t("caseReopen")}</button>
+              <button type="button" className="btn" data-testid="case-deactivate" onClick={() => props.onDeactivate(props.item as LifeItem)}><BellOff className="i" />{props.t("caseDeactivate")}</button>
+            </>
           ) : props.item ? (
-            <button type="button" className="btn" data-testid="case-done" onClick={() => props.onDone(props.item as LifeItem)}><Check className="i" />{props.t("done")}</button>
+            <>
+              <button type="button" className="btn" data-testid="case-done" onClick={() => props.onDone(props.item as LifeItem)}><Check className="i" />{props.t("done")}</button>
+              <button type="button" className="btn" data-testid="case-dismiss" onClick={() => props.onDismiss(props.item as LifeItem)}><Ban className="i" />{props.t("caseDismiss")}</button>
+              <button type="button" className="btn" data-testid="case-deactivate" onClick={() => props.onDeactivate(props.item as LifeItem)}><BellOff className="i" />{props.t("caseDeactivate")}</button>
+            </>
           ) : null}
         </div>
       </header>
@@ -1741,6 +1834,7 @@ function CaseDetail(props: {
           <div className="chips">
             {props.item ? <span className={`chip ${areaChip(props.item.area)}`}>{areaLabel(props.t, props.item.area)}</span> : null}
             {props.item?.reconciled ? <span className="pill ok">{props.t("reconciled")}</span> : null}
+            {isDeactivated ? <span className="pill" data-testid="case-deactivated-badge">{props.t("caseDeactivatedBadge")}</span> : null}
           </div>
           <div className="ai-label"><Spark />{props.t("caseOneLine")}</div>
           <div className="case-line">
@@ -1775,6 +1869,7 @@ function CaseDetail(props: {
             </div>
           </section>
         ) : null}
+        {quoteMessageId ? <AttachmentList messageId={quoteMessageId} preview={props.preview} /> : null}
         <section className="card">
           <div className="card-h"><h3>{props.t("caseEvents")}</h3></div>
           <div className="tl">
