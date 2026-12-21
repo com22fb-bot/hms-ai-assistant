@@ -9,6 +9,25 @@ from typing import Any
 
 from postgrest.types import ReturnMethod
 
+from app.services.motor_paquete_d import (
+    build_outbound_reply_index,
+    classify_motor_family,
+    classify_outbound_k3,
+    collect_sent_recipients,
+    k5_ai_assist_enabled,
+    k6_trusted_senders_enabled,
+    load_explicit_trusted_senders,
+    load_sent_recipients_from_db,
+    matches_trusted_sender,
+    order_post_sync_messages,
+    outbound_has_later_reply,
+    post_sync_order_enabled,
+    propose_ai_candidate,
+    is_suppressed_by_user_learning,
+    m3_matter_grouping_enabled,
+    is_payment_closing_receipt,
+    should_rescue_spam_message,
+)
 from app.services.payment_signals import payment_failed
 from app.services.classification_catalog import (
     SECURITY_NOTICE_TERMS,
@@ -608,6 +627,10 @@ def classify_message(
     existing_case: dict[str, Any] | None,
     own_addresses: set[str] | None = None,
     unknown_sender_review: bool = False,
+    explicit_trusted_senders: set[str] | None = None,
+    auto_trusted_senders: set[str] | None = None,
+    known_case_senders: set[str] | None = None,
+    has_later_reply: bool = False,
 ) -> tuple[str, int, str, bool]:
     """Clasificación legacy. unknown_sender_review=True conserva la regla previa
     a D2 (cualquier remitente con dirección válida → revisión); solo la usa
@@ -623,12 +646,25 @@ def classify_message(
 
     if "DRAFT" in labels:
         return ("informational", 0, "Borrador excluido del flujo operativo.", False)
-    if "SPAM" in labels or "TRASH" in labels:
-        return ("informational", 0, "Mensaje excluido por su ubicación en el proveedor.", False)
+    if "SPAM" in labels or "JUNK" in labels:
+        if not should_rescue_spam_message(
+            message,
+            existing_case=existing_case,
+            explicit_trusted=explicit_trusted_senders,
+            auto_trusted=auto_trusted_senders,
+            known_case_senders=known_case_senders,
+        ):
+            return ("informational", 0, "Mensaje excluido por su ubicación en el proveedor.", False)
+    elif "TRASH" in labels:
+        if not (post_sync_order_enabled() and existing_case is not None):
+            return ("informational", 0, "Mensaje excluido por su ubicación en el proveedor.", False)
     if direction == "outbound" and not self_delivered:
-        if existing_case is not None:
-            return ("waiting_external", 75, "Respuesta enviada dentro de un caso existente.", True)
-        return ("informational", 15, "Mensaje enviado sin un caso abierto previo.", False)
+        return classify_outbound_k3(
+            message,
+            existing_case=existing_case,
+            has_later_reply=has_later_reply,
+            own_addresses=own_addresses,
+        )
 
     # H4 (issue #195): un mensaje de otra dirección propia confirmada (otro
     # buzón conectado del mismo usuario) no es de un tercero externo.
@@ -702,6 +738,16 @@ def classify_message(
             True,
         )
 
+    # 19. 9.6 / 9.7: remitente confiable/especial marcado explícitamente por el usuario
+    # abre caso por sí solo aunque no cumpla heurística genérica.
+    if k6_trusted_senders_enabled() and matches_trusted_sender(sender, explicit_trusted_senders):
+        return (
+            "action_required",
+            85,
+            "Remitente confiable o especial configurado por el usuario (9.6/9.7): abre caso automáticamente.",
+            True,
+        )
+
     known = _classify_known_vertical(sender, short_text, existing_case)
     if known is not None:
         return known
@@ -717,6 +763,14 @@ def classify_message(
         return ("social", 5, "Mensaje de red social; no genera un caso operativo.", False)
     if "CATEGORY_PROMOTIONS" in labels or _sender_is_promotional(sender):
         return ("promotional", 5, "Publicidad, campaña, vacante masiva o boletín comercial.", False)
+    # 21. Motor por familias (facturas/pagos, renovaciones, eventos) cuando no
+    # fue resuelto por reglas de mayor precedencia (seguridad, cobro fallido, recibo).
+    if not unknown_sender_review and existing_case is None:
+        family_hit = classify_motor_family(short_text=short_text, labels=labels, receipt=receipt)
+        if family_hit is not None:
+            _fam, fam_cat, fam_score, fam_reason, fam_actionable = family_hit
+            return (fam_cat, fam_score, fam_reason, fam_actionable)
+
     if _text_has_any(short_text, NOTICE_TERMS):
         return ("notice", 70, "Aviso importante para revisión, sin convertirlo automáticamente en caso.", False)
     if "CATEGORY_FORUMS" in labels:
@@ -743,7 +797,21 @@ def classify_message(
         if linked[0] == "action_required":
             return linked
         return (linked[0], linked[1], "Continuación de un caso abierto: " + linked[2], True)
-    return _classify_by_content(message, subject, short_text, labels, self_delivered, unknown_sender_review)
+    result = _classify_by_content(message, subject, short_text, labels, self_delivered, unknown_sender_review)
+    # 19. K6: destinatario previo de Enviados con pregunta/hilo humano no se pierde como ruido informativo
+    if (
+        result[0] == "informational"
+        and k6_trusted_senders_enabled()
+        and matches_trusted_sender(sender, auto_trusted_senders)
+        and (_has_question(short_text) or bool(message.get("in_reply_to")))
+    ):
+        return (
+            "review",
+            max(result[1], 45),
+            "Remitente confiable por Enviados previos (K6): requiere revisión humana.",
+            False,
+        )
+    return result
 
 
 def _classify_by_content(
@@ -1214,6 +1282,11 @@ def classify_pending_messages(
 
     if message_ids is not None and not message_ids:
         messages: list[dict[str, Any]] = []
+        explicit_trusted = set()
+        auto_trusted = set()
+        known_case_senders = set()
+        inbound_by_thread = {}
+        replied_msg_ids = set()
     else:
         query = (
             client.table("communication_messages")
@@ -1247,7 +1320,41 @@ def classify_pending_messages(
             messages = _with_pending_thread_siblings(
                 client, account_id, messages, received_after=received_after
             )
-        messages = sorted(messages, key=_chronological_key)
+        # 19. K6 + 9.6/9.7: cargar remitentes confiables (enviados + explícitos)
+        explicit_trusted = load_explicit_trusted_senders(
+            client, account_id=account_id, workspace_id=workspace_id
+        )
+        auto_trusted = collect_sent_recipients(messages, own_addresses=own_addresses) | load_sent_recipients_from_db(
+            client, account_id, own_addresses=own_addresses
+        )
+        known_case_threads: set[str] = set()
+        known_case_senders: set[str] = set()
+        try:
+            open_cases = _rows(
+                client.table("intelligent_cases")
+                .select("primary_thread_id,requester_email,status")
+                .eq("workspace_id", workspace_id)
+                .in_("status", ["new", "in_progress", "waiting"])
+                .limit(200)
+                .execute()
+            )
+            for oc in open_cases:
+                if oc.get("primary_thread_id"):
+                    known_case_threads.add(str(oc["primary_thread_id"]))
+                if oc.get("requester_email"):
+                    known_case_senders.add(normalize_address(oc["requester_email"]))
+        except Exception:
+            pass
+
+        inbound_by_thread, replied_msg_ids = build_outbound_reply_index(messages)
+        messages = order_post_sync_messages(
+            messages,
+            known_case_threads=known_case_threads,
+            known_case_senders=known_case_senders,
+            explicit_trusted=explicit_trusted,
+            auto_trusted=auto_trusted,
+            chronological_key_fn=_chronological_key,
+        )
 
     from app.services.brain_v1 import brain_v1_enabled
 
@@ -1266,6 +1373,7 @@ def classify_pending_messages(
     without_case = 0
     errors = 0
     categories: Counter[str] = Counter()
+    ai_suggestions: list[dict[str, Any]] = []
     error_details: list[dict[str, str]] = []
 
     skipped_claimed = 0
@@ -1301,12 +1409,58 @@ def classify_pending_messages(
                             else None
                         ),
                     )
+                    has_reply = (
+                        outbound_has_later_reply(
+                            message,
+                            inbound_by_thread=inbound_by_thread,
+                            replied_msg_ids=replied_msg_ids,
+                        )
+                        if _message_direction(message) == "outbound"
+                        else False
+                    )
                     category, score, reason, actionable = classify_message(
                         message,
                         existing_case=existing_case,
                         own_addresses=own_addresses,
+                        explicit_trusted_senders=explicit_trusted,
+                        auto_trusted_senders=auto_trusted,
+                        known_case_senders=known_case_senders,
+                        has_later_reply=has_reply,
                     )
                     outcome = "without_case"
+                    # 17. M3 (Paquete D): un comprobante de pago (paid / zero_balance)
+                    # ligado a un caso abierto se procesa como evidencia para cerrarlo,
+                    # aunque su triaje sea informativo (notice).
+                    if (
+                        not actionable
+                        and existing_case is not None
+                        and m3_matter_grouping_enabled()
+                        and "DRAFT" not in {str(x).upper() for x in (message.get("labels") or [])}
+                        and is_payment_closing_receipt(
+                            receipt_kind(
+                                f"{message.get('subject') or ''}\n{message.get('body_text') or message.get('snippet') or ''}"
+                            )
+                        )
+                    ):
+                        actionable = True
+                    # 23. K5 (Paquete D): si el usuario cancelo/descarto antes este
+                    # remitente+asunto (o el remitente 2+ veces), no se abre caso nuevo.
+                    # Las alertas de seguridad nunca se suprimen.
+                    if (
+                        actionable
+                        and existing_case is None
+                        and k5_ai_assist_enabled()
+                        and "seguridad" not in str(reason or "").lower()
+                        and is_suppressed_by_user_learning(
+                            client,
+                            workspace_id=workspace_id,
+                            sender_email=message.get("sender"),
+                            subject=message.get("subject"),
+                        )
+                    ):
+                        actionable = False
+                        category = "review"
+                        reason = "Suprimido por aprendizaje del usuario (K5: cancelar ensena)."
                     if actionable:
                         _, result = process_message(
                             client=wclient,
@@ -1372,6 +1526,14 @@ def classify_pending_messages(
                         linked_cases += 1
                     else:
                         without_case += 1
+                        if k5_ai_assist_enabled() and category in {"review", "informational"}:
+                            suggestion = propose_ai_candidate(
+                                message,
+                                client=client,
+                                workspace_id=workspace_id,
+                            )
+                            if suggestion is not None:
+                                ai_suggestions.append(suggestion)
                     break
 
             categories[category] += 1
@@ -1457,4 +1619,6 @@ def classify_pending_messages(
         "lost_claims": lost_claims,
         "categories": dict(categories),
         "error_details": error_details,
+        "ai_suggestions_count": len(ai_suggestions),
+        "ai_suggestions": ai_suggestions,
     }
