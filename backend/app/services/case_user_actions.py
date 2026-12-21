@@ -26,9 +26,9 @@ from app.services.event_engine import create_case_event
 from app.services.oauth_storage import OAuthStorage
 
 
-UserCaseAction = Literal["done", "reopen", "snooze", "unsnooze"]
+UserCaseAction = Literal["done", "reopen", "snooze", "unsnooze", "dismiss"]
 
-USER_ACTIONS: tuple[str, ...] = ("done", "reopen", "snooze", "unsnooze")
+USER_ACTIONS: tuple[str, ...] = ("done", "reopen", "snooze", "unsnooze", "dismiss")
 MAX_SNOOZE = timedelta(days=90)
 # Fields a user action may ever write. Anything else is a programming error.
 ALLOWED_FIELDS = frozenset({"status", "resolved_at", "waiting_on", "metadata"})
@@ -40,6 +40,7 @@ _TITLES = {
     "reopen": "Reabierto por el usuario",
     "snooze": "Pospuesto por el usuario",
     "unsnooze": "Recordatorio quitado por el usuario",
+    "dismiss": "Descartado o cancelado por el usuario",
 }
 
 
@@ -68,6 +69,11 @@ def build_user_action_patch(
     metadata = dict(current.get("metadata") or {})
     status = str(current.get("status") or "new")
     patch: dict[str, Any] = {}
+
+    if action == "dismiss":
+        # 23. K5 (Paquete D): cancelar/descartar cierra el caso igual que "done";
+        # ademas registra aprendizaje (ver apply_user_action).
+        action = "done"
 
     if action == "done":
         if status not in _CLOSED:
@@ -144,6 +150,24 @@ def apply_user_action(
     )
     updated_rows = getattr(updated, "data", None) or []
     row = updated_rows[0] if isinstance(updated_rows, list) and updated_rows else {**current, **patch}
+
+    if action == "dismiss":
+        # 23. K5: cancelar ensena. Best-effort y reversible (is_active=false).
+        try:
+            from app.services.motor_paquete_d import k5_ai_assist_enabled, record_user_dismiss_feedback
+
+            if k5_ai_assist_enabled():
+                record_user_dismiss_feedback(
+                    client,
+                    workspace_id=str(account["workspace_id"]),
+                    account_id=account_id,
+                    case_id=case_id,
+                    sender_email=current.get("requester_email"),
+                    subject=current.get("title"),
+                    feedback_type="cancel",
+                )
+        except Exception:
+            pass
 
     create_case_event(
         client=client,

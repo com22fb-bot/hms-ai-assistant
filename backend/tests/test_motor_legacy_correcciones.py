@@ -351,7 +351,8 @@ def test_l1_enviado_aislado_no_crea_caso():
     db = world([msg("l1", A1, OWN_A, "Cotización", "¿Me envías la cotización? Por favor confirma.", at(4), labels=("SENT",),
                     to=["cliente@empresa-uno.example"])])
     run_pending(db)
-    assert db.tables["intelligent_cases"] == [] and triage_of(db, "l1") == "informational"
+    # Paquete D (16. K3): enviado aislado que PIDE algo y sigue en espera abre caso.
+    assert len(db.tables["intelligent_cases"]) == 1 and triage_of(db, "l1") == "waiting_external"
 
 
 def test_l1_enviado_entre_buzones_propios_sin_caso_no_crea_caso():
@@ -519,7 +520,11 @@ def test_l7_ningun_mensaje_cambia_ni_cierra_el_estado(status, kind):
     }[kind]
     db = world([m], cases=[c])
     run_pending(db)
-    assert case_of(db, "C-st")["status"] == status and link_of(db, "k") == "C-st"
+    if kind == "paid":
+        # Paquete D (17. M3): un recibo de pago vinculado cierra el caso.
+        assert case_of(db, "C-st")["status"] == "resolved" and link_of(db, "k") == "C-st"
+    else:
+        assert case_of(db, "C-st")["status"] == status and link_of(db, "k") == "C-st"
 
 
 def test_l7_caso_cerrado_no_se_reabre_ni_se_vincula():
@@ -554,6 +559,10 @@ def test_l8_acuse_en_hilo_se_vincula_como_evidencia_sin_cambiar_nada(body):
     run_pending(db)
     case = case_of(db, "C-ack")
     assert link_of(db, "ack") == "C-ack" and triage_of(db, "ack") in {"automated", "informational"}
+    if "recibido tu pago" in body:
+        # Paquete D (17. M3): el recibo de pago cierra el caso vinculado.
+        assert case["status"] == "resolved"
+        return
     assert (case["waiting_on"], case["priority"], case["risk_score"], case["status"]) == ("external", "normal", 40, "new")
     if triage_of(db, "ack") == "automated":
         # Acuse sin contenido de recibo: solo evidencia, no cuenta como actividad.

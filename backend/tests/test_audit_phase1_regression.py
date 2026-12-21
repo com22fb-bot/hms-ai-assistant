@@ -169,17 +169,22 @@ def test_e05_recibo_de_otra_entidad_mismo_asunto_no_se_asocia():
 
 # --- Regla C: enviados ----------------------------------------------------
 def test_e06_enviado_con_peticion_y_respuesta_antes_de_2_dias():
+    # Paquete D (16. K3, decisión de Héctor 10-dic-2026): un enviado que pide algo
+    # y sigue sin respuesta abre caso en espera del tercero. La regla de "2 días"
+    # nunca se implementó; la respuesta posterior se cruza por hilo/encabezados
+    # (ver test_paquete_d_motor_comportamiento.py).
     r = run(msg("hsalcidor@yahoo.com", "Cotización", "¿Me envías la cotización?", labels=("SENT",), to=("cliente@ext.com",)))
-    assert not r["actionable"]
+    assert r["actionable"] and r["cat"] == "waiting_external"
 
 
 def test_e07_dia2_sin_caso():
     r = run(msg("hsalcidor@yahoo.com", "Cotización", "¿Me envías la cotización? Por favor confirma.",
                 labels=("SENT",), to=("cliente@ext.com",), days_without_reply=2))
-    assert not r["actionable"]  # aprueba de forma trivial: no existe lógica de días
+    # Paquete D (16. K3): pide algo y sigue en espera → abre caso; no hay lógica de días.
+    assert r["actionable"] and r["cat"] == "waiting_external"
 
 
-@pytest.mark.xfail(strict=True, reason="Regla C (3 días naturales) no implementada; fuera de alcance P0.")
+# Paquete D (16. K3): el enviado con petición abre caso sin esperar 3 días.
 @pytest.mark.parametrize("days", [3, 4])
 def test_e07_dias_3_y_4_crea_caso(days):
     r = run(msg("hsalcidor@yahoo.com", "Cotización", "¿Me envías la cotización? Por favor confirma.",

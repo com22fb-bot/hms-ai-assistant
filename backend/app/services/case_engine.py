@@ -16,6 +16,13 @@ from app.services.event_engine import create_case_event
 from app.services.learning_engine import register_pattern
 from app.security.identity import require_google_account
 from app.services.oauth_storage import OAuthStorage
+from app.services.motor_paquete_d import (
+    is_payment_closing_receipt,
+    m3_matter_grouping_enabled,
+    matter_corroborates_case,
+)
+from app.services.payment_signals import payment_failed as _paquete_d_payment_failed
+from app.services.rfc_headers import extract_rfc_reply_ids
 from app.services.sender_identity import parse_sender
 from app.utils.html_text import strip_css_noise
 
@@ -674,6 +681,79 @@ def _find_case_for_message(
             if _has_corroborating_evidence(candidate, sender_email, evidence_text):
                 return _tag(candidate, "subject_corroborated")
 
+    # 17. M3: agrupar el mismo asunto real aunque cambie el título del correo
+    # (ej. Banco Azteca: "Cargo rechazado" -> "Comprobante de pago exitoso").
+    if m3_matter_grouping_enabled() and sender_email and evidence_text:
+        matter_candidates = _rows(
+            client.table("intelligent_cases")
+            .select("*")
+            .eq(scope_column, scope_value)
+            .in_("status", _OPEN_STATUSES)
+            .order("last_activity_at", desc=True)
+            .order("id", desc=False)
+            .limit(40)
+            .execute()
+        )
+        msg_dt = parse_timestamp(received_at)
+        for candidate in _sort_case_candidates(matter_candidates):
+            if str(candidate.get(scope_column) or "") != str(scope_value or ""):
+                continue
+            if matter_corroborates_case(
+                candidate,
+                sender_email=sender_email,
+                evidence_text=evidence_text,
+                received_at=msg_dt,
+                case_activity_at=parse_timestamp(
+                    candidate.get("last_activity_at") or candidate.get("opened_at")
+                ),
+            ):
+                return _tag(candidate, "matter_corroborated")
+
+    return None
+
+
+def _find_resolved_case_for_reopen(
+    *,
+    client: Any,
+    account_id: str,
+    workspace_id: str | None,
+    thread_id: str | None,
+    sender_email: str | None,
+    evidence_text: str,
+    received_at: str | None,
+) -> dict[str, Any] | None:
+    """M3: busca un caso cerrado recientemente del mismo asunto para reabrirlo ante un cobro rechazado."""
+    if not m3_matter_grouping_enabled():
+        return None
+    scope_column, scope_value = (
+        ("workspace_id", workspace_id) if workspace_id else ("account_id", account_id)
+    )
+    candidates = _rows(
+        client.table("intelligent_cases")
+        .select("*")
+        .eq(scope_column, scope_value)
+        .eq("status", "resolved")
+        .order("last_activity_at", desc=True)
+        .order("id", desc=False)
+        .limit(30)
+        .execute()
+    )
+    msg_dt = parse_timestamp(received_at)
+    for candidate in _sort_case_candidates(candidates):
+        if str(candidate.get(scope_column) or "") != str(scope_value or ""):
+            continue
+        if thread_id and str(candidate.get("primary_thread_id") or "") == str(thread_id):
+            return _tag(candidate, "thread_reopen")
+        if matter_corroborates_case(
+            candidate,
+            sender_email=sender_email,
+            evidence_text=evidence_text,
+            received_at=msg_dt,
+            case_activity_at=parse_timestamp(
+                candidate.get("last_activity_at") or candidate.get("opened_at")
+            ),
+        ):
+            return _tag(candidate, "matter_reopen")
     return None
 
 
@@ -808,13 +888,10 @@ def _find_case_by_reply_ids(
 
 
 def message_reply_ids(message: dict[str, Any]) -> list[str]:
-    ids: list[str] = []
-    if message.get("in_reply_to"):
-        ids.append(str(message["in_reply_to"]))
-    refs = message.get("references_header") or []
-    if isinstance(refs, str):
-        refs = refs.split()
-    ids.extend(str(item) for item in refs if item)
+    ids = extract_rfc_reply_ids(message)
+    raw_irt = message.get("in_reply_to")
+    if raw_irt and str(raw_irt).strip() not in ids:
+        ids.append(str(raw_irt).strip())
     return ids
 
 
@@ -1164,6 +1241,24 @@ def _process_message_unlocked(
     else:
         orphan = False
 
+    # 17. M3: un rechazo/cobro fallido reabre un caso cerrado recientemente del mismo asunto
+    reopened_case = False
+    if existing_case is None and _paquete_d_payment_failed(text):
+        from app.services.safe_case_classifier import receipt_kind as _scc_receipt_kind
+        if not is_payment_closing_receipt(_scc_receipt_kind(text)):
+            resolved_match = _find_resolved_case_for_reopen(
+                client=client,
+                account_id=account_id,
+                workspace_id=workspace_id,
+                thread_id=message.get("thread_id"),
+                sender_email=sender_email,
+                evidence_text=text,
+                received_at=message.get("received_at"),
+            )
+            if resolved_match is not None:
+                existing_case = resolved_match
+                reopened_case = True
+
     created = existing_case is None or orphan
     # P4: un reintento del MISMO cobro fallido unido por clave de evento es
     # evidencia del caso abierto: no cuenta como recordatorio, no escala ni
@@ -1350,9 +1445,22 @@ def _process_message_unlocked(
                 ),
             })
 
-        # P0.2: un mensaje informativo vinculado (recibo, cancelación, aviso)
-        # es evidencia; no cambia de quién se espera la acción.
-        if triage_category in _INFORMATIVE_TRIAGE:
+        # 17. M3: recibo/confirmación de pago (paid / zero_balance) cierra el caso;
+        # una cancelación NO cierra el caso. Un cobro fallido reabre un caso resuelto.
+        from app.services.safe_case_classifier import receipt_kind as _scc_receipt_kind
+        closing_receipt = (
+            m3_matter_grouping_enabled()
+            and is_payment_closing_receipt(_scc_receipt_kind(text))
+            and not _paquete_d_payment_failed(text)
+        )
+        if reopened_case:
+            updates["status"] = "in_progress"
+            updates["waiting_on"] = "internal"
+        elif closing_receipt:
+            updates["status"] = "resolved"
+            updates["resolved_at"] = _to_iso(None)
+            updates["waiting_on"] = "none"
+        elif triage_category in _INFORMATIVE_TRIAGE:
             pass
         elif direction == "outbound":
             updates["waiting_on"] = "external"
@@ -1385,7 +1493,21 @@ def _process_message_unlocked(
                 activity_update = activity_update.eq("last_activity_at", case.get("last_activity_at"))
             activity_update.execute()
 
-        if is_reminder:
+        if reopened_case:
+            event_type = "case_reopened"
+            event_title = "Caso reabierto por cobro rechazado"
+            event_description = (
+                "Se recibió un nuevo rechazo o cobro fallido del mismo asunto; el caso se reabre (M3)."
+            )
+            event_level = max(level, 2)
+        elif closing_receipt:
+            event_type = "payment_confirmed"
+            event_title = "Pago confirmado — caso cerrado"
+            event_description = (
+                "Se recibió comprobante o confirmación de pago del mismo asunto; el caso se cierra (M3)."
+            )
+            event_level = 1
+        elif is_reminder:
             event_type = "reminder_received"
             event_title = "Recordatorio recibido"
             event_description = (

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from app.services import exclusion_gate as gate
+from app.services.rfc_headers import apply_standardized_rfc_fields, record_imported_contacts
 from app.services.attachment_meta import (
     GRAPH_ATTACHMENT_SELECT,
     graph_attachment_metas,
@@ -775,6 +776,9 @@ def sync_microsoft_page(
                 errors += 1
                 error_details.append({"ref": ref, "error": str(error)[:240]})
 
+    # 22. 9.5 (Paquete D): campos RFC estandarizados, solo con RFC_STANDARDIZED_COLUMNS_ENABLED.
+    for _pd_item in pending_rows:
+        apply_standardized_rfc_fields(_pd_item[3])
     if pending_rows:
         try:
             insert_response = (
@@ -819,6 +823,25 @@ def sync_microsoft_page(
                     error_details.append({"ref": ref, "error": str(error)[:240]})
 
     gate.log_gate_errors("microsoft", gate_errors)
+
+    # 22. P2 F2 / P5 (Paquete D): registro de contactos conectado a la importacion,
+    # detras de CONTACTS_V1_ENABLED + CONTACTS_IMPORT_HOOK_ENABLED (apagadas). Best-effort.
+    _pd_new_ids = list(inserted_message_ids) + list(no_engine_message_ids)
+    if _pd_new_ids:
+        try:
+            from app.services.rfc_headers import contacts_import_hook_enabled
+            if contacts_import_hook_enabled():
+                _pd_rows = getattr(
+                    client_db.table("communication_messages").select("*").in_("id", _pd_new_ids).execute(), "data", None
+                ) or []
+                record_imported_contacts(
+                    client_db,
+                    workspace_id=account.get("workspace_id"),
+                    account=account,
+                    rows=_pd_rows if isinstance(_pd_rows, list) else [],
+                )
+        except Exception:
+            pass
     completed_at = _utc_now()
     return {
         "status": "ok",

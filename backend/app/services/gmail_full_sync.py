@@ -8,6 +8,7 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
 from app.services import exclusion_gate as gate
+from app.services.rfc_headers import apply_standardized_rfc_fields, record_imported_contacts
 from app.services.attachment_meta import (
     gmail_attachment_metas,
     has_attachments as unified_has_attachments,
@@ -429,6 +430,9 @@ def sync_gmail_page(
                     if len(error_details) < 20:
                         error_details.append({"message_id": external_message_id, "error": str(error)})
 
+        # 22. 9.5 (Paquete D): campos RFC estandarizados, solo con RFC_STANDARDIZED_COLUMNS_ENABLED.
+        for _pd_item in pending_rows:
+            apply_standardized_rfc_fields(_pd_item[2])
         if pending_rows:
             try:
                 insert_response = (
@@ -481,6 +485,25 @@ def sync_gmail_page(
                             error_details.append({"message_id": external_message_id, "error": str(error)})
 
         gate.log_gate_errors("google", gate_errors)
+
+        # 22. P2 F2 / P5 (Paquete D): registro de contactos conectado a la importacion,
+        # detras de CONTACTS_V1_ENABLED + CONTACTS_IMPORT_HOOK_ENABLED (apagadas). Best-effort.
+        _pd_new_ids = list(inserted_message_ids) + list(no_engine_message_ids)
+        if _pd_new_ids:
+            try:
+                from app.services.rfc_headers import contacts_import_hook_enabled
+                if contacts_import_hook_enabled():
+                    _pd_rows = getattr(
+                        client.table("communication_messages").select("*").in_("id", _pd_new_ids).execute(), "data", None
+                    ) or []
+                    record_imported_contacts(
+                        client,
+                        workspace_id=account.get("workspace_id"),
+                        account=account,
+                        rows=_pd_rows if isinstance(_pd_rows, list) else [],
+                    )
+            except Exception:
+                pass
         completed_at = _utc_now()
 
         if not next_page_token:

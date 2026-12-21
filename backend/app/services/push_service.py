@@ -470,6 +470,10 @@ def notify_actionable_messages(
         .execute()
     )
     sent_notifications = 0
+    # 20. K4 (Paquete D): un solo aviso por asunto (caso); otro solo si el caso cambia.
+    from app.services.motor_paquete_d import k4_alert_keys_for_messages
+
+    k4_keys = k4_alert_keys_for_messages(client, [str(m["id"]) for m in messages])
     for message in messages:
         message_id = str(message["id"])
         subject = str(message.get("subject") or "Correo que requiere atención")
@@ -488,7 +492,7 @@ def notify_actionable_messages(
                 notification_type="action_required",
                 title=subject,
                 body=f"{sender}. {snippet}"[:1000],
-                dedupe_key=f"action-required:{message_id}",
+                dedupe_key=k4_keys.get(message_id) or f"action-required:{message_id}",
                 message_id=message_id,
                 url=f"/?mail={message_id}",
                 send_push=True,
