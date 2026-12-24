@@ -9,6 +9,44 @@ from __future__ import annotations
 
 import re
 
+# Paquete G2: notificaciones de PR/CI/issues de GitHub (cursor[bot], github-actions[bot],
+# dependabot[bot], asuntos con [owner/repo]) nunca son cobros reales ni pausas de servicio.
+# No excluye billing@github.com ni alertas reales de seguridad ([GitHub] sin "/").
+_GITHUB_BOT_SENDER_RE = re.compile(
+    r"\b(?:cursor|github-actions|dependabot|renovate|codecov)\[bot\]",
+    re.IGNORECASE,
+)
+_GITHUB_REPO_TAG_RE = re.compile(r"\[[\w.-]+/[\w.-]+\]")
+_GITHUB_DEV_SUBJECT_RE = re.compile(
+    r"\b(?:pr\s*#\d+|pull\s+request|issue\s*#\d+|run\s+failed:|workflow\s+run)\b",
+    re.IGNORECASE,
+)
+
+
+def is_github_dev_notification(
+    text: str | None = None,
+    *,
+    sender: str | None = None,
+    subject: str | None = None,
+) -> bool:
+    """Verdadero para notificaciones de PR/CI/issues/bots de GitHub (excluye billing/seguridad)."""
+    sender_str = str(sender or "").strip()
+    sender_low = sender_str.lower()
+    if "billing@github.com" in sender_low:
+        return False
+    if _GITHUB_BOT_SENDER_RE.search(sender_str):
+        return True
+    first_line = str(subject if subject is not None else (str(text or "").split("\n", 1)[0])).strip()
+    if first_line and _GITHUB_REPO_TAG_RE.search(first_line):
+        return True
+    if "notifications@github.com" in sender_low and (
+        _GITHUB_DEV_SUBJECT_RE.search(first_line)
+        or _GITHUB_DEV_SUBJECT_RE.search(str(text or "")[:300])
+    ):
+        return True
+    return False
+
+
 _PAYMENT_FAILED_RE = re.compile(
     r"\bpayment\b[^\n]{0,60}?\b(?:was\s+|has\s+)?(?:unsuccessful|failed|declined)\b|"
     r"\b(?:card|tarjeta)\b[^\n]{0,30}?\b(?:was\s+)?(?:declined|rechazada|declinada)\b|"
@@ -29,18 +67,24 @@ _PAYMENT_FAILED_RE = re.compile(
     r"\berror\s+(?:de|en\s+el)\s+pago\b|\bpayment\s+error\b|\bproblem\s+billing\b|"
     r"\bunpaid\s+invoice\b|\bfactura\s+impagada\b|\bpaused\s+due\s+to\s+(?:an?\s+)?unpaid\b|"
     r"\b(?:se\s+)?(?:suspendi[oó]|paus[oó])\s+(?:tu|su|la)\s+(?:suscripci[oó]n|membres[ií]a)\b|"
+    r"\b(?:tu|su|la)\s+(?:suscripci[oó]n|membres[ií]a)(?:\s+de\s+[^\n]{1,40})?\s+(?:se\s+|ha\s+sido\s+|fue\s+|est[aá]\s+)?(?:pausad[oa]|paus[oó]|suspendid[oa]|suspendi[oó])\b|"
     r"\b(?:your\s+)?(?:subscription|membership|projects?|account)\s+(?:has\s+been\s+|was\s+|were\s+|is\s+)?(?:paused|suspended)\b[^\n]{0,60}\b(?:payment|billing|invoice|unpaid|pago|cobro|factura)\b",
     re.IGNORECASE,
 )
 
-# Paquete G: servicio por pausarse/suspenderse o prueba por vencer/terminada.
+# Paquete G + G2: servicio por pausarse/suspenderse, membresía pausada o prueba por vencer/expirada.
 _SERVICE_PAUSE_OR_TRIAL_RE = re.compile(
     r"\b(?:project|proyecto|servicio|service|cuenta|account)\b[^\n]{0,70}\b"
     r"(?:is\s+going\s+to\s+be\s+paused|will\s+be\s+paused|ser[aá]\s+pausad[oa]|"
     r"will\s+be\s+suspended|ser[aá]\s+suspendid[oa])\b|"
-    r"\b(?:your\s+)?(?:free\s+)?trial\s+(?:ends\s+soon|expires\s+(?:today|tomorrow|soon|in\s+\d+\s+days?)|has\s+ended)\b|"
+    r"\b(?:your\s+)?(?:free\s+)?trial(?:\s+plan)?\s+(?:ends\s+soon|is\s+ending\s+soon|"
+    r"expires\s+(?:today|tomorrow|soon|in\s+\d+\s+days?)|has\s+(?:ended|expired)|expired|ended)\b|"
+    r"\btrial\s+plan\s+alert\b[\s\S]{0,200}?\b(?:expir\w*|ended|ends?\s+soon|limit|credit|upgrade|pause\w*|suspend\w*|termin\w*|venc\w*)\b|"
     r"\b(?:tu|la)\s+(?:versi[oó]n\s+de\s+)?prueba\b[^\n]{0,50}\b"
-    r"(?:termina\s+en\s+\d+\s+d[ií]as?|termin[oó]|lleg[oó]\s+a\s+su\s+fin|vence\s+(?:hoy|ma[nñ]ana|pronto))\b|"
+    r"(?:termina\s+en\s+\d+\s+d[ií]as?|termin[oó]|expir[oó]|lleg[oó]\s+a\s+su\s+fin|vence\s+(?:hoy|ma[nñ]ana|pronto))\b|"
+    r"\b(?:your\s+)?(?:[\w]+\s+){0,2}(?:subscription|membership)\s+(?:has\s+been\s+|was\s+|is\s+)?(?:paused|suspended)\b|"
+    r"\b(?:se\s+)?(?:suspendi[oó]|paus[oó])\s+(?:tu|su|la)\s+(?:suscripci[oó]n|membres[ií]a)\b|"
+    r"\b(?:tu|su|la)\s+(?:suscripci[oó]n|membres[ií]a)(?:\s+de\s+[^\n]{1,40})?\s+(?:se\s+|ha\s+sido\s+|fue\s+|est[aá]\s+)?(?:pausad[oa]|paus[oó]|suspendid[oa]|suspendi[oó])\b|"
     r"\bse\s+cancel[oó]\s+tu\s+membres[ií]a\b[^\n]{0,60}\brestabl[eé]cela\b",
     re.IGNORECASE,
 )
@@ -54,13 +98,27 @@ _PROMO_GUARD_RE = re.compile(
 )
 
 
-def payment_failed(text: str | None) -> bool:
+def payment_failed(
+    text: str | None,
+    *,
+    sender: str | None = None,
+    subject: str | None = None,
+) -> bool:
+    if is_github_dev_notification(text, sender=sender, subject=subject):
+        return False
     value = str(text or "")
     return bool(_PAYMENT_FAILED_RE.search(value)) and not _PROMO_GUARD_RE.search(value)
 
 
-def service_pause_or_trial_alert(text: str | None) -> bool:
-    """Paquete G: servicio por pausarse/suspenderse o prueba por vencer/terminada."""
+def service_pause_or_trial_alert(
+    text: str | None,
+    *,
+    sender: str | None = None,
+    subject: str | None = None,
+) -> bool:
+    """Paquete G + G2: servicio por pausarse/suspenderse, membresía pausada o prueba por vencer/expirada."""
+    if is_github_dev_notification(text, sender=sender, subject=subject):
+        return False
     value = str(text or "")
     return bool(_SERVICE_PAUSE_OR_TRIAL_RE.search(value)) and not _PROMO_GUARD_RE.search(value)
 
