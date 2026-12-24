@@ -170,8 +170,8 @@ def test_gmail_distinto_con_misma_marca_y_monto_no_cierra_en_pipeline():
 
 
 def test_marca_desde_dominio_ignora_cuerpo_y_dominios_genericos():
-    assert mpd.extract_sender_domain_brand("Promo <ofertas@tienda-rara.example>") == "tienda-rara"
-    assert mpd.extract_sender_domain_brand("Banco Azteca <falso@sitio-cualquiera.example>") == "sitio-cualquiera"
+    assert mpd.extract_sender_domain_brand("Promo <ofertas@tienda-rara.example>") == "tienda-rara.example"
+    assert mpd.extract_sender_domain_brand("Banco Azteca <falso@sitio-cualquiera.example>") == "sitio-cualquiera.example"
     for generic in ("a@gmail.com", "a@yahoo.com.mx", "a@outlook.es", "a@hotmail.com", "a@live.com",
                     "a@icloud.com", "a@proton.me", "a@protonmail.com", "a@mail.gmail.com"):
         assert mpd.extract_sender_domain_brand(generic) == "", generic
@@ -243,3 +243,42 @@ def test_bandera_m3_apagada_sigue_desactivando_la_agrupacion(monkeypatch):
     run_pending(db)
     azteca = _case_by_requester(db, "notificaciones@bazdigital.example")
     assert azteca["status"] != "resolved"
+
+
+# ---------------------------------------------------------------------------
+# Revisión del PR #260: sufijos de segundo nivel (.co.uk) y dominios parecidos
+# ---------------------------------------------------------------------------
+def test_sufijos_de_segundo_nivel_no_colapsan_dominios_distintos():
+    assert mpd.extract_sender_domain_brand("a@banco.co.uk") == "banco.co.uk"
+    assert mpd.extract_sender_domain_brand("a@tienda.co.uk") == "tienda.co.uk"
+    assert mpd.extract_sender_domain_brand("a@avisos.gov.uk") == "avisos.gov.uk"
+    case = case_row("C-uk", thread="t-uk", title="Pago pendiente", requester="cobros@banco.co.uk")
+    case["summary"] = "Pago pendiente. Referencia 778899 por $250.00"
+    assert mpd.matter_corroborates_case(
+        case, sender_email="ofertas@tienda.co.uk",
+        evidence_text="Pago recibido. Referencia 778899 por $250.00",
+        received_at=None, case_activity_at=None,
+    ) is False
+    assert mpd.matter_corroborates_case(
+        case, sender_email="avisos@banco.co.uk",
+        evidence_text="Pago recibido. Referencia 778899 por $250.00",
+        received_at=None, case_activity_at=None,
+    ) is True
+
+
+@pytest.mark.parametrize("parecido", ["cobros@paypal.xyz", "cobros@paypal.tk", "avisos@azteca.com",
+                                      "avisos@stripe.net", "avisos@amazon.xyz"])
+def test_dominio_parecido_en_otro_tld_no_cuenta_como_la_marca(parecido):
+    brand = parecido.split("@")[1].split(".")[0]
+    canonical = {"azteca": "bancoazteca"}.get(brand, brand)
+    assert mpd.extract_sender_domain_brand(parecido) != canonical
+
+
+def test_paypal_parecido_no_cierra_caso_de_paypal_oficial():
+    case = case_row("C-pp", thread="t-pp", title="Pago pendiente", requester="service@paypal.com")
+    case["summary"] = "Pago pendiente. Referencia 556677 por $320.00"
+    body = "PayPal: Pago recibido. Referencia 556677 por $320.00"
+    assert mpd.matter_corroborates_case(case, sender_email="cobros@paypal.xyz", evidence_text=body,
+                                        received_at=None, case_activity_at=None) is False
+    assert mpd.matter_corroborates_case(case, sender_email="avisos@paypal.com.mx", evidence_text=body,
+                                        received_at=None, case_activity_at=None) is True

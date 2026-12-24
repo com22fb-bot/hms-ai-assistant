@@ -387,27 +387,109 @@ def is_generic_mail_domain(domain: str | None) -> bool:
     return False
 
 
+# Seguridad M3 (revisión del PR #260): sufijos públicos de segundo nivel, para no
+# tomar "co"/"gov"/"com" como si fueran la marca (p. ej. banco.co.uk vs tienda.co.uk).
+_SECOND_LEVEL_SUFFIXES = frozenset({
+    "com", "org", "net", "gob", "gov", "edu", "co", "ac", "gob", "mil", "gob",
+    "ne", "or", "go", "nom", "gen", "ltd", "plc", "me",
+})
+
+
+def _registrable_domain(domain: str) -> tuple[str, str]:
+    """Devuelve (dominio registrable, etiqueta de marca) de un dominio de correo."""
+    parts = [p for p in domain.split(".") if p]
+    if len(parts) < 2:
+        return "", ""
+    if len(parts) >= 3 and len(parts[-1]) == 2 and parts[-2] in _SECOND_LEVEL_SUFFIXES:
+        return ".".join(parts[-3:]), parts[-3].lower()
+    return ".".join(parts[-2:]), parts[-2].lower()
+
+
+# Seguridad M3 (revisión del PR #260): dominios oficiales conocidos por marca.
+# Una marca solo se reconoce desde estos dominios registrables (o desde los
+# dominios sintéticos reservados *.example que usan las pruebas), nunca desde un
+# dominio parecido en otro TLD (paypal.xyz, azteca.com, ...).
+_OFFICIAL_BRAND_DOMAINS: dict[str, str] = {
+    "bancoazteca.com": "bancoazteca",
+    "bancoazteca.com.mx": "bancoazteca",
+    "bazdigital.com": "bancoazteca",
+    "bazdigital.com.mx": "bancoazteca",
+    "bancoazteca.example": "bancoazteca",
+    "bazdigital.example": "bancoazteca",
+    "bbva.com": "bbva",
+    "bbva.mx": "bbva",
+    "bbva.com.mx": "bbva",
+    "bancomer.com": "bbva",
+    "bancomer.com.mx": "bbva",
+    "bbva.example": "bbva",
+    "banamex.com": "banamex",
+    "banamex.com.mx": "banamex",
+    "citibanamex.com": "banamex",
+    "citibanamex.com.mx": "banamex",
+    "banamex.example": "banamex",
+    "santander.com": "santander",
+    "santander.com.mx": "santander",
+    "santander.example": "santander",
+    "cleverbridge.com": "cleverbridge",
+    "cleverbridge.example": "cleverbridge",
+    "stripe.com": "stripe",
+    "stripe.example": "stripe",
+    "paypal.com": "paypal",
+    "paypal.com.mx": "paypal",
+    "paypal.example": "paypal",
+    "telcel.com": "telcel",
+    "telcel.example": "telcel",
+    "telmex.com": "telmex",
+    "telmex.com.mx": "telmex",
+    "telmex.example": "telmex",
+    "cfe.mx": "cfe",
+    "cfe.gob.mx": "cfe",
+    "cfe.com.mx": "cfe",
+    "cfe.example": "cfe",
+    "netflix.com": "netflix",
+    "netflix.example": "netflix",
+    "spotify.com": "spotify",
+    "spotify.example": "spotify",
+    "amazon.com": "amazon",
+    "amazon.com.mx": "amazon",
+    "amazon.ca": "amazon",
+    "amazon.co.uk": "amazon",
+    "amazon.example": "amazon",
+    "mercadolibre.com": "mercadolibre",
+    "mercadolibre.com.mx": "mercadolibre",
+    "mercadolibre.example": "mercadolibre",
+    "mercadopago.com": "mercadopago",
+    "mercadopago.com.mx": "mercadopago",
+    "mercadopago.example": "mercadopago",
+}
+
+
 def extract_sender_domain_brand(email: str | None) -> str:
     """Marca/dominio canónico tomado EXCLUSIVAMENTE del dominio del remitente.
 
     Seguridad M3: nunca usa el asunto ni el cuerpo del correo, y devuelve ""
     para dominios de correo gratuito/genérico, de modo que solo el mismo
     remitente exacto pueda corroborar desde esas cuentas.
+
+    - Una marca conocida solo se reconoce desde sus dominios oficiales
+      registrados (o dominios sintéticos *.example); un dominio parecido en otro
+      TLD devuelve su propio dominio registrable y no la marca.
+    - En cualquier otro caso devuelve el dominio registrable completo (con su
+      sufijo), respetando sufijos de segundo nivel como .co.uk o .gob.mx, para
+      que dos dominios distintos nunca compartan marca por una etiqueta común.
     """
     domain = _sender_domain(email)
     if not domain or is_generic_mail_domain(domain):
         return ""
-    parts = [p for p in domain.split(".") if p]
-    candidates: list[str] = []
-    if len(parts) >= 2:
-        if len(parts) >= 3 and parts[-2] in {"com", "org", "net", "gob", "edu"}:
-            candidates.append(parts[-3])
-        candidates.append(parts[-2])
-    for cand in candidates:
-        low = cand.lower()
-        if low in _BRAND_ALIASES:
-            return _BRAND_ALIASES[low]
-    return candidates[0].lower() if candidates else ""
+    registrable, label = _registrable_domain(domain)
+    if not registrable:
+        return ""
+    official = _OFFICIAL_BRAND_DOMAINS.get(registrable)
+    if official:
+        return official
+    if label in _BRAND_ALIASES and registrable.endswith(".example"):
+        return _BRAND_ALIASES[label]
+    return registrable
 
 
 def is_payment_closing_receipt(receipt: str | None) -> bool:
