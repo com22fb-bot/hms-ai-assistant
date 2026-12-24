@@ -33,6 +33,8 @@ import { InstallSettingsRow } from "@/components/pwa/InstallSettingsRow";
 import { Nexto } from "@/components/nucleo/Nexto";
 import { ReturningMailboxCard } from "@/components/nucleo/ReturningMailboxCard";
 import { AccountDeletionNotice } from "@/components/nucleo/AccountDeletionNotice";
+import { DeleteAccountSection } from "@/components/nucleo/DeleteAccountModal";
+import { InboundForwardCard } from "@/components/nucleo/InboundForwardCard";
 
 type T = (key: NxKey, vars?: Record<string, string | number>) => string;
 
@@ -178,11 +180,16 @@ export function SettingsView(props: {
             </div>
             <button type="button" className="btn logout-btn" data-help-key="logout" onClick={props.onSignOut}><LogOut className="i" />{t("signOut")}</button>
           </div>
+          <DeleteAccountSection language={props.language} onDeleted={props.onSignOut} />
         </section>
       ) : null}
 
       {props.tab === "mail" ? (
         <ReturningMailboxCard language={props.language} onReconnect={props.onConnect} onReactivated={props.onRefresh} />
+      ) : null}
+
+      {props.tab === "mail" ? (
+        <InboundForwardCard language={props.language} />
       ) : null}
 
       {props.tab === "mail" ? (
