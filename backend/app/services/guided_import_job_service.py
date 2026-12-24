@@ -30,6 +30,7 @@ from app.services.icloud_imap import (
 from app.services.yahoo_imap import YahooImapError, yahoo_imap_access
 from app.services.yahoo_import import (
     YAHOO_PAGE_SIZE,
+    imap_page_size,
     import_spam_trash_no_engine_enabled,
     is_yahoo_provider,
     sync_yahoo_page,
@@ -400,7 +401,7 @@ def _run_job(job_id: str) -> None:
                     app_password=app_password,
                     refs=refs,
                     offset=offset,
-                    batch_size=int(job.get("batch_size") or YAHOO_PAGE_SIZE),
+                    batch_size=int(job.get("batch_size") or imap_page_size()),
                     oauth=False,
                     mailbox_provider=_app_password_provider(account),
                     exclude=exclusions_from_job(job),
@@ -420,7 +421,7 @@ def _run_job(job_id: str) -> None:
                     app_password=app_password,
                     refs=refs,
                     offset=offset,
-                    batch_size=int(job.get("batch_size") or YAHOO_PAGE_SIZE),
+                    batch_size=int(job.get("batch_size") or imap_page_size()),
                     oauth=oauth,
                     exclude=exclusions_from_job(job),
                     imap_session=imap_session,
@@ -844,7 +845,7 @@ def start_guided_import(
                 "without_case": 0,
             }
             selection_categories = ["six_month_history"]
-            batch_size = YAHOO_PAGE_SIZE
+            batch_size = imap_page_size()
         elif is_yahoo_provider(account):
             email, app_password, oauth = _yahoo_secret(account)
             snapshot = yahoo_initial_snapshot(
@@ -869,7 +870,7 @@ def start_guided_import(
                 "without_case": 0,
             }
             selection_categories = ["six_month_history"]
-            batch_size = YAHOO_PAGE_SIZE
+            batch_size = imap_page_size()
         elif is_microsoft_provider(account):
             snapshot = microsoft_initial_snapshot(
                 account, cutoff_at=now, history_days=plan_history_days
@@ -953,7 +954,7 @@ def start_guided_import(
                 "without_case": 0,
             }
             selection_categories = ["new_messages"]
-            batch_size = YAHOO_PAGE_SIZE
+            batch_size = imap_page_size()
         elif is_yahoo_provider(account):
             email, app_password, oauth = _yahoo_secret(account)
             since = now - timedelta(days=7)
@@ -983,7 +984,7 @@ def start_guided_import(
                 "without_case": 0,
             }
             selection_categories = ["new_messages"]
-            batch_size = YAHOO_PAGE_SIZE
+            batch_size = imap_page_size()
         elif is_microsoft_provider(account):
             since = now - timedelta(days=7)
             last_sync_at = account.get("last_sync_at")

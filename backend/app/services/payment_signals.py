@@ -23,7 +23,25 @@ _PAYMENT_FAILED_RE = re.compile(
     # de pagos (cleverbridge: "Sentimos comunicarle que su pago no ha sido
     # autorizado"). Solo "pago/payment" en singular, no "retiros no autorizados".
     r"\bpago\s+no\s+(?:ha\s+sido\s+|fue\s+)?autorizado\b|"
-    r"\bpayment\s+(?:was\s+|has\s+been\s+)?not\s+authori[sz]ed\b",
+    r"\bpayment\s+(?:was\s+|has\s+been\s+)?not\s+authori[sz]ed\b|"
+    # Paquete G: cobros fallidos y suspensiones por falta de pago que antes caían en automated/social/review.
+    r"\b(?:couldn'?t|could\s+not|unable\s+to|failed\s+to)\s+(?:process|charge|collect)\s+(?:your\s+|the\s+)?payment\b|"
+    r"\berror\s+(?:de|en\s+el)\s+pago\b|\bpayment\s+error\b|\bproblem\s+billing\b|"
+    r"\bunpaid\s+invoice\b|\bfactura\s+impagada\b|\bpaused\s+due\s+to\s+(?:an?\s+)?unpaid\b|"
+    r"\b(?:se\s+)?(?:suspendi[oó]|paus[oó])\s+(?:tu|su|la)\s+(?:suscripci[oó]n|membres[ií]a)\b|"
+    r"\b(?:your\s+)?(?:subscription|membership|projects?|account)\s+(?:has\s+been\s+|was\s+|were\s+|is\s+)?(?:paused|suspended)\b[^\n]{0,60}\b(?:payment|billing|invoice|unpaid|pago|cobro|factura)\b",
+    re.IGNORECASE,
+)
+
+# Paquete G: servicio por pausarse/suspenderse o prueba por vencer/terminada.
+_SERVICE_PAUSE_OR_TRIAL_RE = re.compile(
+    r"\b(?:project|proyecto|servicio|service|cuenta|account)\b[^\n]{0,70}\b"
+    r"(?:is\s+going\s+to\s+be\s+paused|will\s+be\s+paused|ser[aá]\s+pausad[oa]|"
+    r"will\s+be\s+suspended|ser[aá]\s+suspendid[oa])\b|"
+    r"\b(?:your\s+)?(?:free\s+)?trial\s+(?:ends\s+soon|expires\s+(?:today|tomorrow|soon|in\s+\d+\s+days?)|has\s+ended)\b|"
+    r"\b(?:tu|la)\s+(?:versi[oó]n\s+de\s+)?prueba\b[^\n]{0,50}\b"
+    r"(?:termina\s+en\s+\d+\s+d[ií]as?|termin[oó]|lleg[oó]\s+a\s+su\s+fin|vence\s+(?:hoy|ma[nñ]ana|pronto))\b|"
+    r"\bse\s+cancel[oó]\s+tu\s+membres[ií]a\b[^\n]{0,60}\brestabl[eé]cela\b",
     re.IGNORECASE,
 )
 # Frases de publicidad que mencionan rechazos sin que haya un cobro fallido.
@@ -39,6 +57,12 @@ _PROMO_GUARD_RE = re.compile(
 def payment_failed(text: str | None) -> bool:
     value = str(text or "")
     return bool(_PAYMENT_FAILED_RE.search(value)) and not _PROMO_GUARD_RE.search(value)
+
+
+def service_pause_or_trial_alert(text: str | None) -> bool:
+    """Paquete G: servicio por pausarse/suspenderse o prueba por vencer/terminada."""
+    value = str(text or "")
+    return bool(_SERVICE_PAUSE_OR_TRIAL_RE.search(value)) and not _PROMO_GUARD_RE.search(value)
 
 
 def payment_failed_signature(subject: str | None) -> str:

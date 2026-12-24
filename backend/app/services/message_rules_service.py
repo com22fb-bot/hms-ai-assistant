@@ -459,6 +459,8 @@ def apply_active_rules_to_unprocessed_messages(
         .order("id", desc=False)
         .execute()
     )
+    if not rules:
+        return {"rules": 0, "matched": 0, "updated": 0, "cases_created": 0, "cases_removed": 0, "errors": 0}
     if message_ids is not None and not message_ids:
         messages: list[dict[str, Any]] = []
     else:

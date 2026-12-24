@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import logging
+import os
 import re
 import uuid
 from collections import Counter
@@ -28,7 +30,7 @@ from app.services.motor_paquete_d import (
     is_payment_closing_receipt,
     should_rescue_spam_message,
 )
-from app.services.payment_signals import payment_failed
+from app.services.payment_signals import payment_failed, service_pause_or_trial_alert
 from app.services.classification_catalog import (
     SECURITY_NOTICE_TERMS,
     identify_sender,
@@ -80,8 +82,38 @@ SECURITY_DIRECT_PATTERNS = tuple(
         r"\balerta\s+de\s+seguridad\s+cr[ií]tica\b",
         r"\b(?:your\s+account\s+(?:has\s+been|was|may\s+have\s+been)\s+compromised)\b",
         r"\btu\s+cuenta\s+(?:ha\s+sido|fue|pudo\s+haber\s+sido)\s+comprometida\b",
+        # Paquete G (B2): alertas reales de seguridad (Google OAuth access grant, GitHub token/OAuth app, security disclosure)
+        r"\bpermitiste\s+que\s+[^.\n]{1,60}\s+acceda\s+a\b",
+        r"\byou\s+(?:granted|allowed)\s+[^.\n]{1,60}\s+access\s+to\s+your\s+(?:google\s+)?account\b",
+        r"\b(?:fine-grained\s+)?personal\s+access\s+token\b[^\n]{0,60}\badded\s+to\s+your\s+account\b",
+        r"\bthird-?party\s+oauth\s+application\b[^\n]{0,60}\badded\s+to\s+your\s+account\b",
+        r"\bplease\s+review\s+this\s+sign[- ]?in\b",
+        r"\bsecurity\s+disclosure\b[^\n]{0,60}\brotate\s+(?:your\s+)?credentials?\b",
+        r"\b(?:urgent\s+)?security\s+update\b[^\n]{0,60}\b(?:workspace|account)\s+may\s+be\s+at\s+risk\b",
+        r"\bsecurity\s+incident\s+affecting\s+your\b",
     )
 )
+
+# Paquete G (B3): avisos operativos urgentes (caída/403, respaldo fallido, soporte humano).
+_URGENT_OPS_SUBJECT_RE = re.compile(
+    r"\b(?:(?:respaldo|backup)\b[^\n]{0,40}\b(?:fall[oó]|failed|alerta|error)|"
+    r"alerta\s+de\s+respaldos?|"
+    r"(?:ca[ií]do|is\s+down|se\s+cay[oó])\b\s*:?|"
+    r"pide\s+hablar\s+con\s+una\s+persona|"
+    r"requests?\s+human\s+(?:support|assistance))\b",
+    re.IGNORECASE,
+)
+_GITHUB_REPO_TAG_RE = re.compile(r"\[[\w.-]+/[\w.-]+\]")
+
+
+def is_urgent_operational_alert(subject: str, labels: set[str]) -> bool:
+    """Paquete G (B3): fallos críticos de operación o escalación urgente a soporte humano."""
+    if "CATEGORY_PROMOTIONS" in labels or "CATEGORY_SOCIAL" in labels:
+        return False
+    clean_subject = str(subject or "").strip()
+    if not clean_subject or _GITHUB_REPO_TAG_RE.search(clean_subject):
+        return False
+    return bool(_URGENT_OPS_SUBJECT_RE.search(clean_subject))
 SECURITY_MENTION_PATTERNS = tuple(
     re.compile(p, re.IGNORECASE)
     for p in (
@@ -725,6 +757,29 @@ def classify_message(
             True,
         )
 
+    # Paquete G (B1): servicio por pausarse/suspenderse o prueba por vencer/terminada
+    # evaluado antes de social y remitente automatizado.
+    if (
+        service_pause_or_trial_alert(short_text)
+        and "CATEGORY_PROMOTIONS" not in labels
+        and receipt_kind(short_text) not in RECEIPT_SETTLED_KINDS
+    ):
+        return (
+            "action_required",
+            82,
+            "Servicio por pausarse, suspensión o prueba por vencer que requiere atención.",
+            True,
+        )
+
+    # Paquete G (B3): avisos operativos urgentes (servicio caído, respaldo fallido, soporte humano).
+    if is_urgent_operational_alert(subject, labels):
+        return (
+            "action_required",
+            88,
+            "Aviso operativo urgente (caída, respaldo fallido o solicitud de soporte humano).",
+            True,
+        )
+
     # P0.2 + L9: un caso abierto relacionado no convierte un recibo pagado, un
     # saldo cero, un reembolso, una cancelación o un acuse en acción pendiente.
     # Se vincula como evidencia informativa, sin cerrar el caso. Un saldo
@@ -766,7 +821,7 @@ def classify_message(
     # 21. Motor por familias (facturas/pagos, renovaciones, eventos) cuando no
     # fue resuelto por reglas de mayor precedencia (seguridad, cobro fallido, recibo).
     if not unknown_sender_review and existing_case is None:
-        family_hit = classify_motor_family(short_text=short_text, labels=labels, receipt=receipt)
+        family_hit = classify_motor_family(short_text=short_text, labels=labels, receipt=receipt, sender=sender)
         if family_hit is not None:
             _fam, fam_cat, fam_score, fam_reason, fam_actionable = family_hit
             return (fam_cat, fam_score, fam_reason, fam_actionable)
@@ -1046,6 +1101,75 @@ def _iso_z(value: datetime) -> str:
     return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def batch_classify_enabled() -> bool:
+    """Paquete G (A2): reclamación, precarga y confirmación por lote (reversible por env)."""
+    return os.getenv("BATCH_CLASSIFY_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def batch_commit_workers() -> int:
+    """Paquete G (A2): hilos concurrentes para commit_fenced de mensajes sin caso (1..16)."""
+    raw = os.getenv("BATCH_CLASSIFY_COMMIT_WORKERS", "").strip()
+    if raw:
+        try:
+            return min(max(int(raw), 1), 16)
+        except ValueError:
+            pass
+    return 8
+
+
+def _claim_messages_batch(client: Any, message_ids: list[str]) -> dict[str, str] | None:
+    """Paquete G (A2): reclama un lote completo con 1 UPDATE + 1 SELECT atómicos (CONC-01).
+
+    Devuelve {message_id: token} con los IDs confirmados, o None si el cliente no
+    soporta update con .in_() (para respaldar con _claim_message_token uno a uno).
+    """
+    unique_ids = list(dict.fromkeys(str(mid) for mid in message_ids if mid))
+    if not unique_ids:
+        return {}
+    now = datetime.now(timezone.utc)
+    token = f"{CLAIM_CATEGORY}:{uuid.uuid4()}"
+    stale = '"' + _iso_z(now - CLAIM_LEASE) + '"'
+    try:
+        (
+            client.table("communication_messages")
+            .update(
+                {
+                    "triage_category": CLAIM_CATEGORY,
+                    "triaged_at": _iso_z(now),
+                    "triage_reason": token,
+                },
+                returning=ReturnMethod.minimal,
+            )
+            .in_("id", unique_ids)
+            .eq("case_processed", False)
+            .or_(
+                "triage_category.is.null,"
+                f"triage_category.neq.{CLAIM_CATEGORY},"
+                f"triaged_at.lt.{stale}"
+            )
+            .execute()
+        )
+        confirm = (
+            client.table("communication_messages")
+            .select("id")
+            .in_("id", unique_ids)
+            .eq("triage_reason", token)
+            .eq("case_processed", False)
+            .execute()
+        )
+        rows = getattr(confirm, "data", None) or []
+        if not isinstance(rows, list):
+            return None
+        wanted = set(unique_ids)
+        return {
+            str(row["id"]): token
+            for row in rows
+            if isinstance(row, dict) and str(row.get("id") or "") in wanted
+        }
+    except Exception:
+        return None
+
+
 def _claim_message(client: Any, message_id: str) -> bool:
     return _claim_message_token(client, message_id) is not None
 
@@ -1097,6 +1221,137 @@ def _claim_message_token(client: Any, message_id: str) -> str | None:
     if len(rows) == 1 and str(rows[0].get("id")) == str(message_id):
         return token
     return None
+
+
+_DEFAULT_CLAIM_MESSAGE_TOKEN = _claim_message_token
+
+
+def _find_case_in_preloaded(
+    *,
+    open_cases: list[dict[str, Any]],
+    reply_case_map: dict[str, dict[str, Any]],
+    account_id: str,
+    workspace_id: str,
+    thread_id: str | None,
+    normalized_subject: str,
+    reply_ids: list[str] | None,
+    sender_email: str | None,
+    evidence_text: str | None,
+    received_at: str | None,
+) -> dict[str, Any] | None:
+    """Paquete G (A2): resolución en memoria sobre casos abiertos precargados del lote."""
+    from app.services.case_engine import (
+        _has_corroborating_evidence,
+        _sort_case_candidates,
+        _tag,
+        parse_timestamp,
+    )
+    from app.services.motor_paquete_d import matter_corroborates_case
+
+    if not open_cases:
+        return None
+
+    if thread_id:
+        t_matches = [
+            c for c in open_cases
+            if str(c.get("account_id") or "") == str(account_id)
+            and str(c.get("primary_thread_id") or "") == str(thread_id)
+        ]
+        if t_matches:
+            return _tag(_sort_case_candidates(t_matches)[0], "thread")
+
+    if reply_ids and reply_case_map:
+        for rid in reply_ids:
+            clean = str(rid or "").strip().strip("<>")
+            found = reply_case_map.get(clean) or reply_case_map.get(f"<{clean}>")
+            if found is not None:
+                return _tag(found, "reply_headers")
+
+    if normalized_subject and sender_email and evidence_text:
+        s_matches = [
+            c for c in open_cases
+            if str(c.get("workspace_id") or "") == str(workspace_id)
+            and str(c.get("normalized_subject") or "") == str(normalized_subject)
+        ]
+        for candidate in _sort_case_candidates(s_matches):
+            if _has_corroborating_evidence(candidate, sender_email, evidence_text):
+                return _tag(candidate, "subject_corroborated")
+
+    if m3_matter_grouping_enabled() and sender_email and evidence_text:
+        msg_dt = parse_timestamp(received_at)
+        for candidate in _sort_case_candidates(open_cases)[:40]:
+            if str(candidate.get("workspace_id") or "") != str(workspace_id):
+                continue
+            if matter_corroborates_case(
+                candidate,
+                sender_email=sender_email,
+                evidence_text=evidence_text,
+                received_at=msg_dt,
+                case_activity_at=parse_timestamp(
+                    candidate.get("last_activity_at") or candidate.get("opened_at")
+                ),
+            ):
+                return _tag(candidate, "matter_corroborated")
+
+    return None
+
+
+def _preload_reply_case_map(
+    client: Any,
+    account_id: str,
+    workspace_id: str,
+    messages: list[dict[str, Any]],
+    open_cases: list[dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """Paquete G (A2): precarga mapeo internet_message_id -> caso abierto en 2 consultas por lote."""
+    from app.services.case_engine import _rows, message_reply_ids
+
+    if not open_cases:
+        return {}
+    cases_by_id = {str(c["id"]): c for c in open_cases if c.get("id")}
+    all_reply_ids: list[str] = []
+    for msg in messages:
+        for rid in message_reply_ids(msg):
+            clean = str(rid or "").strip().strip("<>")
+            if clean:
+                all_reply_ids.append(clean)
+                all_reply_ids.append(f"<{clean}>")
+    unique_rids = list(dict.fromkeys(all_reply_ids))
+    if not unique_rids:
+        return {}
+    try:
+        parent_msgs = _rows(
+            client.table("communication_messages")
+            .select("id,internet_message_id")
+            .eq("account_id", account_id)
+            .in_("internet_message_id", unique_rids[:200])
+            .execute()
+        )
+        if not parent_msgs:
+            return {}
+        mid_by_id = {
+            str(r["id"]): str(r["internet_message_id"]).strip()
+            for r in parent_msgs
+            if r.get("id") and r.get("internet_message_id")
+        }
+        links = _rows(
+            client.table("case_messages")
+            .select("case_id,message_id")
+            .in_("message_id", list(mid_by_id.keys()))
+            .execute()
+        )
+        out: dict[str, dict[str, Any]] = {}
+        for link in links:
+            cid = str(link.get("case_id") or "")
+            pid = str(link.get("message_id") or "")
+            case = cases_by_id.get(cid)
+            inet_id = mid_by_id.get(pid)
+            if case and inet_id and str(case.get("workspace_id") or "") == str(workspace_id):
+                out[inet_id] = case
+                out[inet_id.strip("<>")] = case
+        return out
+    except Exception:
+        return {}
 
 
 def _chronological_key(message: dict[str, Any]) -> tuple[int, float, str]:
@@ -1347,6 +1602,7 @@ def classify_pending_messages(
         known_case_senders = set()
         inbound_by_thread = {}
         replied_msg_ids = set()
+        preloaded_open_cases = []
     else:
         query = (
             client.table("communication_messages")
@@ -1389,22 +1645,24 @@ def classify_pending_messages(
         )
         known_case_threads: set[str] = set()
         known_case_senders: set[str] = set()
+        preloaded_open_cases: list[dict[str, Any]] | None = None
         try:
             open_cases = _rows(
                 client.table("intelligent_cases")
-                .select("primary_thread_id,requester_email,status")
+                .select("*")
                 .eq("workspace_id", workspace_id)
                 .in_("status", ["new", "in_progress", "waiting"])
                 .limit(200)
                 .execute()
             )
+            preloaded_open_cases = list(open_cases)
             for oc in open_cases:
                 if oc.get("primary_thread_id"):
                     known_case_threads.add(str(oc["primary_thread_id"]))
                 if oc.get("requester_email"):
                     known_case_senders.add(normalize_address(oc["requester_email"]))
         except Exception:
-            pass
+            preloaded_open_cases = None
 
         inbound_by_thread, replied_msg_ids = build_outbound_reply_index(messages)
         messages = order_post_sync_messages(
@@ -1444,8 +1702,28 @@ def classify_pending_messages(
 
     skipped_claimed = 0
     lost_claims = 0
+    use_batch = batch_classify_enabled() and len(messages) > 1
+    batch_claims: dict[str, str] | None = None
+    if use_batch and _claim_message_token is _DEFAULT_CLAIM_MESSAGE_TOKEN:
+        batch_claims = _claim_messages_batch(
+            client, [str(m["id"]) for m in messages if m.get("id")]
+        )
+    reply_case_map: dict[str, dict[str, Any]] = {}
+    if use_batch and preloaded_open_cases is not None:
+        reply_case_map = _preload_reply_case_map(
+            client, account_id, workspace_id, messages, preloaded_open_cases
+        )
+    # Cola de confirmaciones sin caso para enviarlas en paralelo al final del lote.
+    pending_without_case: list[tuple[dict[str, Any], str, list[dict[str, Any]], str]] = []
+    # Si un mensaje crea un caso en el lote, invalidamos el caché para los siguientes.
+    cache_dirty = False
+
     for message in messages:
-        claim_token = _claim_message_token(client, str(message["id"]))
+        msg_id_str = str(message["id"])
+        if batch_claims is not None:
+            claim_token = batch_claims.get(msg_id_str)
+        else:
+            claim_token = _claim_message_token(client, msg_id_str)
         if claim_token is None:
             # Otro trabajador lo tiene (o ya quedó procesado): no se cuenta dos veces.
             skipped_claimed += 1
@@ -1460,21 +1738,40 @@ def classify_pending_messages(
                     normalized_subject = normalize_subject(
                         str(message.get("subject") or "")
                     )
-                    existing_case = _find_case_for_message(
-                        client=client,
-                        account_id=account_id,
-                        thread_id=msg_thread_id,
-                        normalized_subject=normalized_subject,
-                        workspace_id=workspace_id,
-                        reply_ids=message_reply_ids(message),
-                        sender_email=_sender_parts(message.get("sender"))[1],
-                        evidence_text=f"{message.get('subject') or ''}\n{message.get('body_text') or message.get('snippet') or ''}",
-                        own_reply_parent=(
-                            message.get("in_reply_to")
-                            if _message_direction(message) == "outbound"
-                            else None
-                        ),
-                    )
+                    if (
+                        use_batch
+                        and attempt == 0
+                        and not cache_dirty
+                        and preloaded_open_cases is not None
+                    ):
+                        existing_case = _find_case_in_preloaded(
+                            open_cases=preloaded_open_cases,
+                            reply_case_map=reply_case_map,
+                            account_id=account_id,
+                            workspace_id=workspace_id,
+                            thread_id=msg_thread_id,
+                            normalized_subject=normalized_subject,
+                            reply_ids=message_reply_ids(message),
+                            sender_email=_sender_parts(message.get("sender"))[1],
+                            evidence_text=f"{message.get('subject') or ''}\n{message.get('body_text') or message.get('snippet') or ''}",
+                            received_at=message.get("received_at"),
+                        )
+                    else:
+                        existing_case = _find_case_for_message(
+                            client=client,
+                            account_id=account_id,
+                            thread_id=msg_thread_id,
+                            normalized_subject=normalized_subject,
+                            workspace_id=workspace_id,
+                            reply_ids=message_reply_ids(message),
+                            sender_email=_sender_parts(message.get("sender"))[1],
+                            evidence_text=f"{message.get('subject') or ''}\n{message.get('body_text') or message.get('snippet') or ''}",
+                            own_reply_parent=(
+                                message.get("in_reply_to")
+                                if _message_direction(message) == "outbound"
+                                else None
+                            ),
+                        )
                     has_reply = (
                         outbound_has_later_reply(
                             message,
@@ -1562,6 +1859,9 @@ def classify_pending_messages(
                             score=score,
                             reason=reason,
                         )
+                        if use_batch and batch_commit_workers() > 1:
+                            pending_without_case.append((message, claim_token, list(wclient.ops), category))
+                            break
 
                     try:
                         commit_fenced(
@@ -1588,8 +1888,10 @@ def classify_pending_messages(
 
                     if outcome == "created":
                         created_cases += 1
+                        cache_dirty = True
                     elif outcome == "linked":
                         linked_cases += 1
+                        cache_dirty = True
                     else:
                         without_case += 1
                         if k5_ai_assist_enabled() and category in {"review", "informational"}:
@@ -1602,8 +1904,9 @@ def classify_pending_messages(
                                 ai_suggestions.append(suggestion)
                     break
 
-            categories[category] += 1
-            processed += 1
+            if not (outcome == "without_case" and use_batch and batch_commit_workers() > 1):
+                categories[category] += 1
+                processed += 1
 
         except ClaimLost:
             # Otro trabajador tiene la reclamación: este no escribió nada.
@@ -1671,6 +1974,55 @@ def classify_pending_messages(
                         "error": error_text,
                     }
                 )
+
+    if pending_without_case:
+        def _commit_one_without_case(
+            item: tuple[dict[str, Any], str, list[dict[str, Any]], str]
+        ) -> tuple[str, dict[str, Any], str, Exception | None]:
+            msg, tok, ops, cat = item
+            try:
+                commit_fenced(
+                    client,
+                    str(msg["id"]),
+                    tok,
+                    ops,
+                    workspace_id=workspace_id,
+                    account_id=account_id,
+                )
+                return ("ok", msg, cat, None)
+            except ClaimLost as cl_err:
+                return ("lost", msg, cat, cl_err)
+            except Exception as exc:
+                return ("error", msg, cat, exc)
+
+        workers = min(batch_commit_workers(), len(pending_without_case))
+        if workers > 1:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                batch_results = list(pool.map(_commit_one_without_case, pending_without_case))
+        else:
+            batch_results = [_commit_one_without_case(item) for item in pending_without_case]
+
+        for status_tag, msg, cat, exc in batch_results:
+            if status_tag == "ok":
+                without_case += 1
+                categories[cat] += 1
+                processed += 1
+                if k5_ai_assist_enabled() and cat in {"review", "informational"}:
+                    suggestion = propose_ai_candidate(
+                        msg,
+                        client=client,
+                        workspace_id=workspace_id,
+                    )
+                    if suggestion is not None:
+                        ai_suggestions.append(suggestion)
+            elif status_tag == "lost":
+                lost_claims += 1
+            else:
+                errors += 1
+                if len(error_details) < 20:
+                    error_details.append(
+                        {"message_id": str(msg.get("id") or ""), "error": str(exc)[:1200]}
+                    )
 
     return {
         "status": "ok" if errors == 0 else "partial",
