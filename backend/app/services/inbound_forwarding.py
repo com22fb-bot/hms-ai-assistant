@@ -245,55 +245,174 @@ class ForwardedMailInput:
     received_at: str | None = None
 
 
+INBOUND_PROVIDER = "inbound_forward"
+
+# Paquete F2: columnas reales de produccion (inspeccion de solo lectura, 2026-12-23).
+# communication_threads y communication_messages NO tienen workspace_id: el workspace
+# se alcanza por communication_accounts.workspace_id -> communication_*.account_id.
+THREAD_COLUMNS = frozenset({
+    "id", "account_id", "provider", "external_thread_id", "subject", "participants",
+    "last_message_at", "created_at", "updated_at",
+})
+MESSAGE_COLUMNS = frozenset({
+    "id", "thread_id", "account_id", "provider", "external_message_id", "sender",
+    "recipients", "cc", "bcc", "subject", "body_text", "body_html", "received_at",
+    "has_attachments", "ai_processed", "created_at", "labels", "is_unread", "snippet",
+    "normalized_subject", "direction", "internet_message_id", "in_reply_to",
+    "references_header", "correlation_key", "case_processed", "processed_at", "updated_at",
+    "triage_category", "actionability_score", "triage_reason", "triaged_at",
+    "classification_rule_id", "push_notified_at", "brain_confidence", "brain_signals",
+    "rfc_message_id", "rfc_in_reply_to", "rfc_references",
+})
+ACCOUNT_COLUMNS = frozenset({
+    "id", "workspace_id", "provider", "provider_account_id", "email", "phone",
+    "display_name", "avatar_url", "status", "last_sync_at", "created_at", "updated_at",
+    "connected_by_profile_id", "address_key",
+})
+
+
+def _rows_of(response: Any) -> list[dict[str, Any]]:
+    data = getattr(response, "data", None) or []
+    if isinstance(data, dict):
+        return [data]
+    return [row for row in data if isinstance(row, dict)]
+
+
+def _is_unique_violation(error: BaseException) -> bool:
+    text = f"{getattr(error, 'code', '')} {error}".lower()
+    return "23505" in text or "duplicate key" in text or "unique constraint" in text
+
+
+def _format_sender(from_email: str | None, from_name: str | None) -> str:
+    """Mismo formato que los importadores IMAP: 'Nombre <correo>' o solo el correo."""
+    email = (from_email or "").strip().lower()
+    name = " ".join((from_name or "").replace("\"", "").split())
+    if name and email:
+        return f"{name} <{email}>"
+    return email or name
+
+
 def _ensure_inbound_account(
     client: Any,
     *,
     workspace_id: str,
     forwarding_address: str,
 ) -> str:
-    """Obtiene o crea la cuenta virtual inbound_forward del workspace."""
-    existing = (
-        client.table("communication_accounts")
-        .select("id")
-        .eq("workspace_id", workspace_id)
-        .eq("provider", "inbound_forward")
-        .limit(1)
-        .execute()
-    )
-    rows = getattr(existing, "data", None) or []
-    if rows and isinstance(rows[0], dict) and rows[0].get("id"):
-        return str(rows[0]["id"])
+    """Obtiene o crea la cuenta virtual inbound_forward del workspace.
 
-    created = (
-        client.table("communication_accounts")
-        .insert(
-            {
-                "workspace_id": workspace_id,
-                "provider": "inbound_forward",
-                "email": forwarding_address,
-                "display_name": "Reenvío Donexto (9.15)",
-                "status": "connected",
-            }
+    Se reutiliza aunque otro buzon la haya dejado inactiva (al conectar Yahoo o
+    Microsoft se marcan inactivas las demas cuentas activas del workspace).
+    """
+
+    def _lookup() -> str:
+        rows = _rows_of(
+            client.table("communication_accounts")
+            .select("id,status")
+            .eq("workspace_id", workspace_id)
+            .eq("provider", INBOUND_PROVIDER)
+            .limit(1)
+            .execute()
         )
-        .execute()
+        return str(rows[0]["id"]) if rows and rows[0].get("id") else ""
+
+    found = _lookup()
+    if found:
+        return found
+
+    try:
+        created_rows = _rows_of(
+            client.table("communication_accounts")
+            .insert(
+                {
+                    "workspace_id": workspace_id,
+                    "provider": INBOUND_PROVIDER,
+                    "email": forwarding_address,
+                    "display_name": "Reenvío Donexto (9.15)",
+                    "status": "active",
+                }
+            )
+            .execute()
+        )
+    except Exception:
+        # Carrera con otra entrega: el indice unico de buzon vivo ya creo la cuenta.
+        created_rows = []
+    if created_rows and created_rows[0].get("id"):
+        return str(created_rows[0]["id"])
+    found = _lookup()
+    if found:
+        return found
+    raise HTTPException(
+        status_code=500,
+        detail={
+            "status": "inbound_account_error",
+            "message": "No se pudo preparar el canal de reenvío.",
+        },
     )
-    created_rows = getattr(created, "data", None) or []
-    if not created_rows or not isinstance(created_rows[0], dict):
-        raise HTTPException(
-            status_code=500,
-            detail={
-                "status": "inbound_account_error",
-                "message": "No se pudo preparar el canal de reenvío.",
-            },
+
+
+def _get_or_create_inbound_thread(
+    client: Any,
+    *,
+    account_id: str,
+    external_thread_id: str,
+    subject: str,
+    participants: str,
+    last_message_at: str,
+) -> str:
+    """Hilo por (account_id, external_thread_id), unico en el esquema real."""
+
+    def _lookup() -> str:
+        rows = _rows_of(
+            client.table("communication_threads")
+            .select("id")
+            .eq("account_id", account_id)
+            .eq("external_thread_id", external_thread_id)
+            .limit(1)
+            .execute()
         )
-    return str(created_rows[0]["id"])
+        return str(rows[0]["id"]) if rows and rows[0].get("id") else ""
+
+    found = _lookup()
+    if found:
+        try:
+            client.table("communication_threads").update({"last_message_at": last_message_at}).eq("id", found).execute()
+        except Exception:
+            logger.info("inbound_thread_touch_failed")
+        return found
+
+    try:
+        created = _rows_of(
+            client.table("communication_threads")
+            .insert(
+                {
+                    "account_id": account_id,
+                    "provider": INBOUND_PROVIDER,
+                    "external_thread_id": external_thread_id,
+                    "subject": subject,
+                    "participants": participants[:1000],
+                    "last_message_at": last_message_at,
+                }
+            )
+            .execute()
+        )
+    except Exception as error:
+        if not _is_unique_violation(error):
+            raise
+        created = []
+    if created and created[0].get("id"):
+        return str(created[0]["id"])
+    return _lookup()
 
 
 def ingest_forwarded_email(
     client: Any,
     payload: ForwardedMailInput,
 ) -> dict[str, Any]:
-    """Ingesta un correo reenviado como mensaje nuevo (idempotente por message_id)."""
+    """Ingesta un correo reenviado como mensaje nuevo (idempotente por message_id).
+
+    Paquete F2: escribe solo columnas reales de communication_threads /
+    communication_messages (account_id, sender, recipients jsonb, ...).
+    """
     recipient = resolve_forwarding_recipient(client, payload.to_address)
     if not recipient:
         raise HTTPException(
@@ -320,66 +439,68 @@ def ingest_forwarded_email(
         ).hexdigest()[:24]
         raw_mid = f"inbound-{fingerprint}"
 
-    dup = (
-        client.table("communication_messages")
-        .select("id,thread_id")
-        .eq("workspace_id", workspace_id)
-        .eq("external_message_id", raw_mid)
-        .limit(1)
-        .execute()
-    )
-    dup_rows = getattr(dup, "data", None) or []
-    if dup_rows and isinstance(dup_rows[0], dict):
+    def _find_duplicate() -> dict[str, Any] | None:
+        rows = _rows_of(
+            client.table("communication_messages")
+            .select("id,thread_id")
+            .eq("account_id", account_id)
+            .eq("external_message_id", raw_mid)
+            .limit(1)
+            .execute()
+        )
+        return rows[0] if rows else None
+
+    def _duplicate(row: dict[str, Any]) -> dict[str, Any]:
         return {
             "status": "duplicate",
-            "message_id": str(dup_rows[0]["id"]),
-            "thread_id": str(dup_rows[0].get("thread_id") or ""),
+            "message_id": str(row["id"]),
+            "thread_id": str(row.get("thread_id") or ""),
             "external_message_id": raw_mid,
         }
 
+    dup = _find_duplicate()
+    if dup:
+        return _duplicate(dup)
+
+    sender = _format_sender(payload.from_email, payload.from_name)
+    to_address = recipient["address"]
     thread_hash = hashlib.sha256(f"{workspace_id}|{clean_subject.lower()}".encode("utf-8")).hexdigest()[:20]
-    thread_ext_id = f"inbound-thread-{thread_hash}"
-    thread_resp = (
-        client.table("communication_threads")
-        .insert(
-            {
-                "workspace_id": workspace_id,
-                "account_id": account_id,
-                "external_thread_id": thread_ext_id,
-                "subject": clean_subject,
-                "last_message_at": now_iso,
-            }
-        )
-        .execute()
+    thread_id = _get_or_create_inbound_thread(
+        client,
+        account_id=account_id,
+        external_thread_id=f"inbound-thread-{thread_hash}",
+        subject=clean_subject,
+        participants=", ".join(x for x in (sender, to_address) if x),
+        last_message_at=now_iso,
     )
-    thread_rows = getattr(thread_resp, "data", None) or []
-    thread_id = str(thread_rows[0]["id"]) if thread_rows and isinstance(thread_rows[0], dict) else ""
 
     snippet = " ".join((payload.body_text or "").split())[:280]
-    msg_resp = (
-        client.table("communication_messages")
-        .insert(
-            {
-                "workspace_id": workspace_id,
-                "account_id": account_id,
-                "thread_id": thread_id or None,
-                "external_message_id": raw_mid,
-                "from_email": (payload.from_email or "").strip().lower(),
-                "from_name": (payload.from_name or "").strip() or None,
-                "to_email": recipient["address"],
-                "subject": clean_subject,
-                "snippet": snippet,
-                "body_text": (payload.body_text or "")[:50000],
-                "body_html": (payload.body_html or "")[:100000] if payload.body_html else None,
-                "received_at": now_iso,
-                "direction": "inbound",
-                "source": "inbound_forward",
-            }
-        )
-        .execute()
-    )
-    msg_rows = getattr(msg_resp, "data", None) or []
-    stored_id = str(msg_rows[0]["id"]) if msg_rows and isinstance(msg_rows[0], dict) else ""
+    message_row = {
+        "account_id": account_id,
+        "thread_id": thread_id or None,
+        "provider": INBOUND_PROVIDER,
+        "external_message_id": raw_mid,
+        "sender": sender,
+        "recipients": [{"name": "", "email": to_address}],
+        "subject": clean_subject,
+        "snippet": snippet,
+        "body_text": (payload.body_text or "")[:50000],
+        "body_html": (payload.body_html or "")[:100000] if payload.body_html else None,
+        "received_at": now_iso,
+        "direction": "inbound",
+        "is_unread": True,
+        "labels": ["INBOUND_FORWARD"],
+        "internet_message_id": raw_mid if raw_mid.startswith("<") else None,
+    }
+    try:
+        msg_rows = _rows_of(client.table("communication_messages").insert(message_row).execute())
+    except Exception as error:
+        if _is_unique_violation(error):
+            dup = _find_duplicate()
+            if dup:
+                return _duplicate(dup)
+        raise
+    stored_id = str(msg_rows[0]["id"]) if msg_rows and msg_rows[0].get("id") else ""
 
     return {
         "status": "ingested",
@@ -389,7 +510,6 @@ def ingest_forwarded_email(
         "subject": clean_subject,
         "only_new_mail": True,
     }
-
 
 def forwarding_instructions_payload() -> list[dict[str, str]]:
     return [
