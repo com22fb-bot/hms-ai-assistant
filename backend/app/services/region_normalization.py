@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import date
+from typing import Any
 
 SUPPORTED_COUNTRIES = frozenset({"US", "CA", "MX"})
 
@@ -186,8 +187,15 @@ def parse_localized_date(text: str, *, prefer_dmy: bool = False) -> date | None:
 def classify_sender_region(domain_or_email: str) -> SenderRegionInfo:
     """Clasifica el país/región del remitente sin excluir correos europeos en EE. UU./CA."""
     raw = (domain_or_email or "").strip().lower()
+    # Paquete F2: los importadores guardan "Nombre <correo>"; tomar solo el correo.
+    if "<" in raw and ">" in raw:
+        start = raw.rfind("<") + 1
+        end = raw.find(">", start)
+        if end > start:
+            raw = raw[start:end].strip()
+    raw = raw.strip("<>\"' ")
     domain = raw.split("@", 1)[1] if "@" in raw else raw
-    domain = domain.strip(".")
+    domain = domain.strip(".> ")
     tld = domain.rsplit(".", 1)[-1] if "." in domain else ""
 
     if tld in CANADIAN_TLDS:
@@ -232,3 +240,109 @@ def should_allow_cross_border_mail(*, user_country: str, sender_domain: str) -> 
     _ = normalize_country_code(user_country)
     info = classify_sender_region(sender_domain)
     return info.allowed_for_north_america
+
+
+# ---------------------------------------------------------------------
+# Paquete F2: conexion al flujo real (importacion y clasificacion).
+# Solo describe el correo (region, monedas, fechas, cruce de frontera).
+# Nunca decide exclusiones ni cambia categorias: R1 y EVAL-01 intactos.
+# ---------------------------------------------------------------------
+
+_NORTH_AMERICA = frozenset({"US", "CA"})
+_EUROPE_COUNTRIES = frozenset(EUROPEAN_TLDS.values()) | {"EU"}
+
+
+def country_from_locale(locale: str | None, timezone_name: str | None = None) -> str:
+    """Pais del usuario a partir de profiles.locale (es-MX, en-CA, en-US, fr-CA...)."""
+    raw = (locale or "").strip().replace("_", "-")
+    if "-" in raw:
+        region = raw.rsplit("-", 1)[-1].upper()
+        if region in SUPPORTED_COUNTRIES or region in _EUROPE_COUNTRIES:
+            return normalize_country_code(region)
+    tz = (timezone_name or "").strip()
+    if tz in {"America/Toronto", "America/Vancouver", "America/Edmonton", "America/Winnipeg",
+              "America/Halifax", "America/St_Johns", "America/Montreal", "America/Regina"}:
+        return "CA"
+    if tz in {"America/Mexico_City", "America/Monterrey", "America/Tijuana", "America/Cancun",
+              "America/Chihuahua", "America/Hermosillo", "America/Mazatlan", "America/Merida"}:
+        return "MX"
+    if tz.startswith("Europe/"):
+        return "EU"
+    return "US"
+
+
+def describe_mail_region(
+    *,
+    sender: str | None,
+    subject: str | None = None,
+    body_text: str | None = None,
+    user_country: str | None = "US",
+) -> dict[str, Any]:
+    """Describe region del remitente, montos/monedas y fechas localizadas de un correo."""
+    country = normalize_country_code(user_country)
+    info = classify_sender_region(sender or "")
+    text = f"{subject or ''}\n{body_text or ''}"
+    money = extract_normalized_money(text, default_country=country)
+    prefer_dmy = info.is_european or info.is_canadian or country in {"CA", "MX"} or info.region == "MX"
+    parsed_date = parse_localized_date(text, prefer_dmy=prefer_dmy)
+    allowed = should_allow_cross_border_mail(user_country=country, sender_domain=info.domain)
+    return {
+        "user_country": country,
+        "sender_region": info.region,
+        "sender_country": info.country,
+        "is_european_sender": info.is_european,
+        "is_canadian_sender": info.is_canadian,
+        "cross_border": bool(info.is_european and country in _NORTH_AMERICA),
+        "cross_border_allowed": bool(allowed),
+        "currencies": sorted({item.currency for item in money}),
+        "amounts": [
+            {"currency": item.currency, "amount": item.amount}
+            for item in money[:10]
+        ],
+        "localized_date": parsed_date.isoformat() if parsed_date else None,
+    }
+
+
+def summarize_mail_regions(
+    messages: list[dict[str, Any]],
+    *,
+    user_country: str | None = "US",
+) -> dict[str, Any]:
+    """Resumen regional de un lote (sin datos personales: solo conteos y codigos)."""
+    by_region: dict[str, int] = {}
+    by_currency: dict[str, int] = {}
+    cross_border = 0
+    cross_border_blocked = 0
+    dated = 0
+    described = 0
+    for message in messages or []:
+        if not isinstance(message, dict):
+            continue
+        try:
+            info = describe_mail_region(
+                sender=str(message.get("sender") or ""),
+                subject=str(message.get("subject") or ""),
+                body_text=str(message.get("body_text") or message.get("snippet") or ""),
+                user_country=user_country,
+            )
+        except Exception:
+            continue
+        described += 1
+        by_region[info["sender_region"]] = by_region.get(info["sender_region"], 0) + 1
+        for currency in info["currencies"]:
+            by_currency[currency] = by_currency.get(currency, 0) + 1
+        if info["cross_border"]:
+            cross_border += 1
+            if not info["cross_border_allowed"]:
+                cross_border_blocked += 1
+        if info["localized_date"]:
+            dated += 1
+    return {
+        "user_country": normalize_country_code(user_country),
+        "described": described,
+        "by_sender_region": by_region,
+        "by_currency": by_currency,
+        "cross_border_european": cross_border,
+        "cross_border_blocked": cross_border_blocked,
+        "with_localized_date": dated,
+    }

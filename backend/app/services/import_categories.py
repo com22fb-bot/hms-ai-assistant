@@ -158,6 +158,30 @@ def protected_class(sender: str | None, subject: str | None, labels: Iterable[st
 
 
 def skip_message(exclude: Iterable[str] | None, sender: str | None, subject: str | None, labels: Iterable[str] = ()) -> bool:
+    skipped = _skip_message_by_category(exclude, sender, subject, labels)
+    # Paquete F2 (arranque comercial CA/EU): la regla regional corre en la
+    # importacion real (los 5 caminos llaman a skip_message). Si un correo
+    # europeo no estuviera permitido para un usuario en EE. UU./Canada, se
+    # excluiria; hoy should_allow_cross_border_mail siempre lo permite, y la
+    # regla nunca rescata un correo que el usuario excluyo por categoria.
+    # Resultado identico al anterior (R1 / EVAL-01 intactos).
+    if not skipped and sender:
+        try:
+            from app.services.region_normalization import (
+                classify_sender_region,
+                should_allow_cross_border_mail,
+            )
+
+            if classify_sender_region(sender).is_european and not should_allow_cross_border_mail(
+                user_country="US", sender_domain=sender
+            ):
+                return True
+        except Exception:
+            pass
+    return skipped
+
+
+def _skip_message_by_category(exclude: Iterable[str] | None, sender: str | None, subject: str | None, labels: Iterable[str] = ()) -> bool:
     excluded = set(exclude or ())
     if not excluded:
         return False

@@ -1217,6 +1217,66 @@ def _with_pending_thread_siblings(
     return messages + extra
 
 
+def _workspace_user_country(client: Any, workspace_id: str) -> str:
+    """Pais del usuario (profiles.locale / timezone del dueno). Best-effort, MX por defecto."""
+    from app.services.region_normalization import country_from_locale
+
+    try:
+        owners = (
+            client.table("workspaces")
+            .select("owner_profile_id")
+            .eq("id", workspace_id)
+            .limit(1)
+            .execute()
+        )
+        rows = getattr(owners, "data", None) or []
+        owner = rows[0].get("owner_profile_id") if rows and isinstance(rows[0], dict) else None
+        if not owner:
+            members = (
+                client.table("workspace_members")
+                .select("profile_id,role")
+                .eq("workspace_id", workspace_id)
+                .limit(5)
+                .execute()
+            )
+            mrows = getattr(members, "data", None) or []
+            ordered = sorted(
+                (m for m in mrows if isinstance(m, dict) and m.get("profile_id")),
+                key=lambda m: 0 if m.get("role") == "owner" else 1,
+            )
+            owner = ordered[0]["profile_id"] if ordered else None
+        if not owner:
+            return "MX"
+        prof = (
+            client.table("profiles")
+            .select("locale,timezone")
+            .eq("id", owner)
+            .limit(1)
+            .execute()
+        )
+        prows = getattr(prof, "data", None) or []
+        if not prows or not isinstance(prows[0], dict):
+            return "MX"
+        return country_from_locale(prows[0].get("locale"), prows[0].get("timezone"))
+    except Exception:
+        return "MX"
+
+
+def _region_summary_for_batch(client: Any, workspace_id: str, messages: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Paquete F2 (arranque comercial CA/EU): describe regiones, monedas y fechas del lote.
+
+    Solo informativo: no cambia categorias, casos ni exclusiones.
+    """
+    try:
+        from app.services.region_normalization import summarize_mail_regions
+
+        return summarize_mail_regions(messages, user_country=_workspace_user_country(client, workspace_id))
+    except Exception:
+        logger.info("region_normalization_summary_failed", exc_info=True)
+        return None
+
+
+
 def classify_pending_messages(
     *,
     account_id: str,
@@ -1356,17 +1416,23 @@ def classify_pending_messages(
             chronological_key_fn=_chronological_key,
         )
 
+    # Paquete F2: normalizacion regional CA/EU conectada a la clasificacion real.
+    region_summary = _region_summary_for_batch(client, workspace_id, messages)
+
     from app.services.brain_v1 import brain_v1_enabled
 
     if brain_v1_enabled():
         from app.services.brain_v1.engine import classify_pending_messages_v1
 
-        return classify_pending_messages_v1(
+        v1_result = classify_pending_messages_v1(
             client=client,
             account_id=account_id,
             workspace_id=workspace_id,
             messages=messages,
         )
+        if isinstance(v1_result, dict) and region_summary is not None:
+            v1_result["region_normalization"] = region_summary
+        return v1_result
     processed = 0
     created_cases = 0
     linked_cases = 0
@@ -1621,4 +1687,5 @@ def classify_pending_messages(
         "error_details": error_details,
         "ai_suggestions_count": len(ai_suggestions),
         "ai_suggestions": ai_suggestions,
+        "region_normalization": region_summary,
     }

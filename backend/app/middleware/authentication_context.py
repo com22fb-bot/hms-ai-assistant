@@ -78,6 +78,10 @@ _PUBLIC_PATHS = {
     "/public/assist/chat",
     # Owner login for /admin: always answers "sent", mails ADMIN_EMAILS only.
     "/admin/login-link",
+    # Paquete F2 (P4 Stripe Test): Stripe llama al webhook sin sesion de usuario.
+    # La prueba es la firma Stripe-Signature (HMAC-SHA256) que valida el handler;
+    # /billing/plan y /billing/checkout siguen exigiendo sesion.
+    "/billing/webhook",
 }
 
 
