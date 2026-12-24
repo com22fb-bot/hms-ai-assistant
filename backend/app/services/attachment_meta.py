@@ -20,6 +20,7 @@ tipo y orden.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import unicodedata
 from dataclasses import dataclass, field
@@ -29,6 +30,86 @@ from urllib.parse import quote
 logger = logging.getLogger(__name__)
 
 MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024
+PLUS_MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
+_PLUS_PLANS = frozenset({"plus", "pro", "premium", "team", "enterprise"})
+
+
+def plus_tier_attachments_enabled() -> bool:
+    """Bandera reversible para habilitar mayor límite de adjuntos en plan Plus (26. 9.8/9.9)."""
+    raw = os.getenv("ATTACHMENTS_PLUS_TIER_ENABLED", "true").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
+
+
+def normalize_plan_tier(plan_tier: Any) -> str:
+    value = str(plan_tier or "").strip().lower()
+    return "plus" if value in _PLUS_PLANS else "standard"
+
+
+def resolve_attachment_limit(
+    plan_tier: Any = None,
+    *,
+    plus_enabled: bool | None = None,
+) -> tuple[int, str]:
+    """Devuelve (max_bytes, tier_efectivo) respetando la bandera reversible de capa Plus."""
+    enabled = plus_tier_attachments_enabled() if plus_enabled is None else bool(plus_enabled)
+    tier = normalize_plan_tier(plan_tier)
+    if enabled and tier == "plus":
+        return PLUS_MAX_DOWNLOAD_BYTES, "plus"
+    return MAX_DOWNLOAD_BYTES, "standard"
+
+
+def attachment_availability(
+    filename: Any,
+    mime_type: Any,
+    size: Any,
+    *,
+    plan_tier: Any = None,
+    plus_enabled: bool | None = None,
+) -> dict[str, Any]:
+    """Calcula disponibilidad y metadatos de un adjunto sin descargar bytes."""
+    enabled = plus_tier_attachments_enabled() if plus_enabled is None else bool(plus_enabled)
+    max_bytes, effective_tier = resolve_attachment_limit(plan_tier, plus_enabled=enabled)
+    blocked = is_blocked(filename, mime_type)
+    size_int = size if isinstance(size, int) and size >= 0 else None
+    too_large = size_int is not None and size_int > max_bytes
+    requires_plus = (
+        enabled
+        and effective_tier == "standard"
+        and not blocked
+        and size_int is not None
+        and MAX_DOWNLOAD_BYTES < size_int <= PLUS_MAX_DOWNLOAD_BYTES
+    )
+    return {
+        "blocked": blocked,
+        "too_large": too_large,
+        "requires_plus": requires_plus,
+        "downloadable": not blocked and not too_large,
+        "max_download_bytes": max_bytes,
+        "plan_tier": effective_tier,
+    }
+
+
+def summarize_attachments(
+    items: list[dict[str, Any]],
+    *,
+    plan_tier: str = "standard",
+    max_download_bytes: int = MAX_DOWNLOAD_BYTES,
+) -> dict[str, Any]:
+    """Resumen compacto de metadatos de adjuntos sin descargar contenido."""
+    total_size = sum(
+        int(item["size"])
+        for item in items
+        if isinstance(item.get("size"), int) and item["size"] >= 0
+    )
+    return {
+        "count": len(items),
+        "total_size_bytes": total_size,
+        "downloadable_count": sum(1 for item in items if item.get("downloadable")),
+        "blocked_count": sum(1 for item in items if item.get("blocked")),
+        "requires_plus_count": sum(1 for item in items if item.get("requires_plus")),
+        "plan_tier": plan_tier,
+        "max_download_bytes": max_download_bytes,
+    }
 MAX_FILENAME_LENGTH = 150
 DEFAULT_FILENAME = "adjunto"
 

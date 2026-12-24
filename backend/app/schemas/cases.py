@@ -69,6 +69,7 @@ class CaseListItem(BaseModel):
     reminder_count: int
     # Rule-based reading of the primary email (mail_insights, computed on read).
     insight: dict[str, Any] | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class CaseDetail(CaseListItem):

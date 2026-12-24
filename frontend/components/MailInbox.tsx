@@ -35,7 +35,13 @@ import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import { mailCategoryLabel, mailFilterLabel, mailPriorityLabel, mailText, type MailKey } from "@/lib/i18n/mailInbox";
 import { cleanDisplayText, stripCssNoise } from "@/lib/nucleo/cleanText";
 import { nx } from "@/lib/nucleo/copy";
+import { AttachmentList } from "@/components/nucleo/AttachmentList";
 import { insightExcerpts, insightLine, type MailInsight } from "@/lib/nucleo/insights";
+import {
+  shouldOfferTranslation,
+  translationEndpoint,
+  type MessageTranslationResult,
+} from "@/lib/nucleo/translation";
 import { speakText } from "@/lib/nucleo/speech";
 
 /** Visual + accessibility settings copied from the user's Núcleo IA prefs. */
@@ -326,6 +332,33 @@ export function MailInbox({
   const [ruleCategory, setRuleCategory] = useState("informational");
   const [ruleValue, setRuleValue] = useState("");
   const [applyExisting, setApplyExisting] = useState(false);
+  const [translations, setTranslations] = useState<Record<string, MessageTranslationResult>>({});
+  const [translatingId, setTranslatingId] = useState<string | null>(null);
+  const [translationError, setTranslationError] = useState<Record<string, string>>({});
+
+  async function handleTranslateMessage(messageId: string) {
+    setTranslatingId(messageId);
+    setTranslationError((current) => {
+      const next = { ...current };
+      delete next[messageId];
+      return next;
+    });
+    try {
+      const res = await hmsJson<MessageTranslationResult>(translationEndpoint(messageId), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target_language: language }),
+      });
+      setTranslations((current) => ({ ...current, [messageId]: res }));
+    } catch {
+      setTranslationError((current) => ({
+        ...current,
+        [messageId]: language === "es" ? "No se pudo traducir este correo ahora." : "Could not translate this email right now.",
+      }));
+    } finally {
+      setTranslatingId(null);
+    }
+  }
   const [rulePush, setRulePush] = useState(false);
 
   const selectedFilter = useMemo(
@@ -671,8 +704,49 @@ export function MailInbox({
                       {message.related_cases.map((item) => <span key={item.id}>{item.title} · {mailPriorityLabel(language, String(item.priority ?? ""))}</span>)}
                     </div>
                   ) : null}
+                  {message.has_attachments ? <AttachmentList messageId={message.id} /> : null}
+                  {(() => {
+                    const sample = `${message.subject || ""}\n${message.body_text || ""}`;
+                    const translated = translations[message.id];
+                    const canTranslate = shouldOfferTranslation(sample, language);
+                    if (!canTranslate && !translated) return null;
+                    return (
+                      <div className="hms-mail-translate-bar" data-testid="mail-translate-bar">
+                        {translated?.translated ? (
+                          <button
+                            type="button"
+                            className="btn sm"
+                            onClick={() =>
+                              setTranslations((current) => {
+                                const next = { ...current };
+                                delete next[message.id];
+                                return next;
+                              })
+                            }
+                          >
+                            {language === "es" ? "Ver original" : "Show original"}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn sm"
+                            data-testid="mail-translate-btn"
+                            disabled={translatingId === message.id}
+                            onClick={() => void handleTranslateMessage(message.id)}
+                          >
+                            {translatingId === message.id
+                              ? language === "es" ? "Traduciendo…" : "Translating…"
+                              : language === "es" ? "Traducir correo" : "Translate email"}
+                          </button>
+                        )}
+                        {translationError[message.id] ? <small role="alert">{translationError[message.id]}</small> : null}
+                      </div>
+                    );
+                  })()}
                   <div className="hms-mail-content">
-                    {message.body_html ? (
+                    {translations[message.id]?.translated ? (
+                      <pre data-testid="mail-translated-body">{translations[message.id].body_text}</pre>
+                    ) : message.body_html ? (
                       <MailBody html={message.body_html} title={T("contentOf", { s: message.subject || T("mail") })} fontScale={fontScale} />
                     ) : (
                       <pre>{message.body_text || T("noBody")}</pre>

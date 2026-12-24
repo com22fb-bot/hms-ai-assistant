@@ -26,9 +26,9 @@ from app.services.event_engine import create_case_event
 from app.services.oauth_storage import OAuthStorage
 
 
-UserCaseAction = Literal["done", "reopen", "snooze", "unsnooze", "dismiss"]
+UserCaseAction = Literal["done", "reopen", "snooze", "unsnooze", "dismiss", "deactivate", "reactivate"]
 
-USER_ACTIONS: tuple[str, ...] = ("done", "reopen", "snooze", "unsnooze", "dismiss")
+USER_ACTIONS: tuple[str, ...] = ("done", "reopen", "snooze", "unsnooze", "dismiss", "deactivate", "reactivate")
 MAX_SNOOZE = timedelta(days=90)
 # Fields a user action may ever write. Anything else is a programming error.
 ALLOWED_FIELDS = frozenset({"status", "resolved_at", "waiting_on", "metadata"})
@@ -41,6 +41,8 @@ _TITLES = {
     "snooze": "Pospuesto por el usuario",
     "unsnooze": "Recordatorio quitado por el usuario",
     "dismiss": "Descartado o cancelado por el usuario",
+    "deactivate": "Caso desactivado por el usuario",
+    "reactivate": "Caso reactivado por el usuario",
 }
 
 
@@ -85,8 +87,41 @@ def build_user_action_patch(
             "waiting_on": "none",
             "metadata": metadata,
         }
+    elif action == "deactivate":
+        # 25. 9.12 (Paquete E): desactivar un caso puntual de forma reversible,
+        # sin borrar datos y evitando que vuelva a molestar salvo reactivacion.
+        if status not in _CLOSED:
+            metadata["status_before_deactivate"] = status
+        metadata["deactivated"] = True
+        metadata["deactivated_at"] = now.isoformat()
+        metadata.pop("snoozed_until", None)
+        patch = {
+            "status": "archived",
+            "resolved_at": now.isoformat(),
+            "waiting_on": "none",
+            "metadata": metadata,
+        }
+    elif action == "reactivate":
+        metadata.pop("deactivated", None)
+        metadata.pop("deactivated_at", None)
+        previous = str(
+            metadata.pop("status_before_deactivate", "")
+            or metadata.pop("status_before_done", "")
+            or ""
+        )
+        patch = {
+            "status": previous if previous in _REOPEN_OK else "in_progress",
+            "resolved_at": None,
+            "metadata": metadata,
+        }
     elif action == "reopen":
-        previous = str(metadata.pop("status_before_done", "") or "")
+        metadata.pop("deactivated", None)
+        metadata.pop("deactivated_at", None)
+        previous = str(
+            metadata.pop("status_before_done", "")
+            or metadata.pop("status_before_deactivate", "")
+            or ""
+        )
         patch = {
             "status": previous if previous in _REOPEN_OK else "in_progress",
             "resolved_at": None,

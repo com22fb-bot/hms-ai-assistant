@@ -27,11 +27,15 @@ from fastapi import HTTPException
 from app.services.attachment_meta import (
     GRAPH_ATTACHMENT_SELECT,
     MAX_DOWNLOAD_BYTES,
+    PLUS_MAX_DOWNLOAD_BYTES,
     AttachmentMeta,
+    attachment_availability,
     gmail_attachment_metas,
     graph_attachment_metas,
     is_blocked,
     pick_attachment,
+    plus_tier_attachments_enabled,
+    resolve_attachment_limit,
     sanitize_filename,
 )
 
@@ -50,10 +54,36 @@ def _not_found() -> HTTPException:
     return HTTPException(status_code=404, detail={"status": "not_found", "message": "Adjunto no encontrado."})
 
 
-def _too_large() -> HTTPException:
+def _too_large(
+    *,
+    max_bytes: int = MAX_DOWNLOAD_BYTES,
+    size: int | None = None,
+    plan_tier: str = "standard",
+) -> HTTPException:
+    mb = max(1, round(max_bytes / (1024 * 1024)))
+    if (
+        plus_tier_attachments_enabled()
+        and plan_tier == "standard"
+        and size is not None
+        and MAX_DOWNLOAD_BYTES < size <= PLUS_MAX_DOWNLOAD_BYTES
+    ):
+        plus_mb = max(1, round(PLUS_MAX_DOWNLOAD_BYTES / (1024 * 1024)))
+        return HTTPException(
+            status_code=413,
+            detail={
+                "status": "plus_required",
+                "message": f"Este adjunto supera el límite estándar de {mb} MB. Con Plan Plus puedes descargar hasta {plus_mb} MB.",
+                "max_download_bytes": max_bytes,
+                "plus_max_download_bytes": PLUS_MAX_DOWNLOAD_BYTES,
+            },
+        )
     return HTTPException(
         status_code=413,
-        detail={"status": "too_large", "message": "El adjunto supera el límite de 25 MB para descarga."},
+        detail={
+            "status": "too_large",
+            "message": f"El adjunto supera el límite de {mb} MB para descarga.",
+            "max_download_bytes": max_bytes,
+        },
     )
 
 
@@ -100,15 +130,27 @@ def owned_attachment(client: Any, workspace_id: str, attachment_id: str) -> tupl
     return row, message, account
 
 
-def list_message_attachments(client: Any, workspace_id: str, message_id: str) -> list[dict[str, Any]]:
+def list_message_attachments(
+    client: Any,
+    workspace_id: str,
+    message_id: str,
+    *,
+    plan_tier: str = "standard",
+) -> list[dict[str, Any]]:
     message, _account = owned_message(client, workspace_id, message_id)
     rows = _rows(client.table("attachments").select("id,filename,mime_type,size,created_at").eq(
         "message_id", str(message["id"])).execute())
     fields = ("id", "filename", "mime_type", "size", "created_at")
     return [
-        {**{key: row.get(key) for key in fields},
-         "downloadable": not is_blocked(row.get("filename"), row.get("mime_type"))
-         and not (isinstance(row.get("size"), int) and row["size"] > MAX_DOWNLOAD_BYTES)}
+        {
+            **{key: row.get(key) for key in fields},
+            **attachment_availability(
+                row.get("filename"),
+                row.get("mime_type"),
+                row.get("size"),
+                plan_tier=plan_tier,
+            ),
+        }
         for row in rows
     ]
 
@@ -150,8 +192,8 @@ def _imap_fetch(account: dict, message: dict, row: dict, siblings: list[dict]) -
         meta = pick_attachment(metas, row, siblings)
         if meta is None:
             raise _not_found()
-        if isinstance(meta.size, int) and meta.size > MAX_DOWNLOAD_BYTES:
-            raise _too_large()
+        if isinstance(meta.size, int) and meta.size > (PLUS_MAX_DOWNLOAD_BYTES if plus_tier_attachments_enabled() else MAX_DOWNLOAD_BYTES):
+            raise _too_large(max_bytes=PLUS_MAX_DOWNLOAD_BYTES if plus_tier_attachments_enabled() else MAX_DOWNLOAD_BYTES, size=meta.size)
         leaf = next((item for item in leaves(response.get("BODYSTRUCTURE")) if item.section == meta.part_ref), None)
         status, fetched = client.uid("FETCH", uid, f"(UID BODY.PEEK[{meta.part_ref}])")
         if status != "OK" or leaf is None:
@@ -231,16 +273,23 @@ def _family(account: dict[str, Any]) -> str:
     raise _not_found()
 
 
-def download_attachment(client: Any, workspace_id: str, attachment_id: str) -> DownloadedAttachment:
+def download_attachment(
+    client: Any,
+    workspace_id: str,
+    attachment_id: str,
+    *,
+    plan_tier: str = "standard",
+) -> DownloadedAttachment:
     row, message, account = owned_attachment(client, workspace_id, attachment_id)
     if is_blocked(row.get("filename"), row.get("mime_type")):
         raise HTTPException(
             status_code=415,
             detail={"status": "blocked_type", "message": "Por seguridad no se descargan ejecutables ni scripts."},
         )
+    max_bytes, effective_tier = resolve_attachment_limit(plan_tier)
     size = row.get("size")
-    if isinstance(size, int) and size > MAX_DOWNLOAD_BYTES:
-        raise _too_large()
+    if isinstance(size, int) and size > max_bytes:
+        raise _too_large(max_bytes=max_bytes, size=size, plan_tier=effective_tier)
     if str(account.get("status") or "") != "active":
         raise HTTPException(status_code=409, detail={"status": "mailbox_unavailable",
                                                      "message": "Vuelve a conectar el buzón para descargar adjuntos."})
@@ -254,7 +303,7 @@ def download_attachment(client: Any, workspace_id: str, attachment_id: str) -> D
     except Exception as error:
         raise HTTPException(status_code=502, detail={"status": "provider_error",
                                                      "message": "El proveedor no entregó el adjunto."}) from error
-    if len(content) > MAX_DOWNLOAD_BYTES:
-        raise _too_large()
+    if len(content) > max_bytes:
+        raise _too_large(max_bytes=max_bytes, size=len(content), plan_tier=effective_tier)
     return DownloadedAttachment(content=content, filename=sanitize_filename(row.get("filename")),
                                 mime_type=str(row.get("mime_type") or ""))
