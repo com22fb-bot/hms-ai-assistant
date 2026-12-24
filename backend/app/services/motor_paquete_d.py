@@ -316,7 +316,11 @@ def extract_matter_establishments(text: str | None) -> set[str]:
 
 
 def extract_matter_brand(email: str | None, text: str | None = None) -> str:
-    """Normaliza marca/institución para agrupar correos del mismo asunto (ej. Banco Azteca)."""
+    """Normaliza marca/institución para agrupar correos del mismo asunto (ej. Banco Azteca).
+
+    Seguridad M3: ya NO se usa para autorizar agrupación, cierre ni reapertura
+    (ver ``extract_sender_domain_brand``); se conserva solo por compatibilidad.
+    """
     addr = normalize_address(email)
     domain = addr.split("@", 1)[1] if "@" in addr else ""
     parts = [p for p in domain.split(".") if p]
@@ -338,6 +342,151 @@ def extract_matter_brand(email: str | None, text: str | None = None) -> str:
     return candidates[0].lower() if candidates else ""
 
 
+# Seguridad M3: proveedores de correo gratuito/genérico. Dos cuentas distintas de
+# estos dominios nunca cuentan como "misma marca" aunque compartan dominio.
+_GENERIC_MAIL_DOMAINS = frozenset({
+    "gmail.com", "googlemail.com",
+    "yahoo.com", "yahoo.com.mx", "yahoo.es", "yahoo.fr", "yahoo.co.uk", "yahoo.ca",
+    "yahoo.com.ar", "yahoo.com.br", "ymail.com", "rocketmail.com",
+    "outlook.com", "outlook.es", "outlook.com.mx", "hotmail.com", "hotmail.es",
+    "hotmail.com.mx", "live.com", "live.com.mx", "msn.com",
+    "icloud.com", "me.com", "mac.com", "aol.com",
+    "proton.me", "protonmail.com", "pm.me",
+    "gmx.com", "gmx.net", "mail.com", "zoho.com", "yandex.com", "tutanota.com", "tuta.io",
+    "prodigy.net.mx",
+})
+_GENERIC_MAIL_LABELS = frozenset({
+    "gmail", "googlemail", "yahoo", "ymail", "outlook", "hotmail", "live", "msn",
+    "icloud", "aol", "protonmail", "proton", "gmx",
+})
+
+
+def _sender_domain(email: str | None) -> str:
+    addr = normalize_address(email)
+    if "@" not in addr:
+        return ""
+    return addr.rsplit("@", 1)[1].strip(".").lower()
+
+
+def is_generic_mail_domain(domain: str | None) -> bool:
+    """True si el dominio es de un proveedor de correo gratuito/genérico."""
+    dom = str(domain or "").strip(".").lower()
+    if not dom:
+        return True
+    for generic in _GENERIC_MAIL_DOMAINS:
+        if dom == generic or dom.endswith("." + generic):
+            return True
+    labels = [p for p in dom.split(".") if p]
+    if not labels:
+        return True
+    # yahoo.<tld> / hotmail.<tld> etc. y subdominios de ellos.
+    if len(labels) >= 2 and labels[-2] in _GENERIC_MAIL_LABELS:
+        return True
+    if len(labels) >= 3 and labels[-3] in _GENERIC_MAIL_LABELS and labels[-2] in {"com", "co"}:
+        return True
+    return False
+
+
+# Seguridad M3 (revisión del PR #260): sufijos públicos de segundo nivel, para no
+# tomar "co"/"gov"/"com" como si fueran la marca (p. ej. banco.co.uk vs tienda.co.uk).
+_SECOND_LEVEL_SUFFIXES = frozenset({
+    "com", "org", "net", "gob", "gov", "edu", "co", "ac", "gob", "mil", "gob",
+    "ne", "or", "go", "nom", "gen", "ltd", "plc", "me",
+})
+
+
+def _registrable_domain(domain: str) -> tuple[str, str]:
+    """Devuelve (dominio registrable, etiqueta de marca) de un dominio de correo."""
+    parts = [p for p in domain.split(".") if p]
+    if len(parts) < 2:
+        return "", ""
+    if len(parts) >= 3 and len(parts[-1]) == 2 and parts[-2] in _SECOND_LEVEL_SUFFIXES:
+        return ".".join(parts[-3:]), parts[-3].lower()
+    return ".".join(parts[-2:]), parts[-2].lower()
+
+
+# Seguridad M3 (revisión del PR #260): dominios oficiales conocidos por marca.
+# Una marca solo se reconoce desde estos dominios registrables (o desde los
+# dominios sintéticos reservados *.example que usan las pruebas), nunca desde un
+# dominio parecido en otro TLD (paypal.xyz, azteca.com, ...).
+_OFFICIAL_BRAND_DOMAINS: dict[str, str] = {
+    "bancoazteca.com": "bancoazteca",
+    "bancoazteca.com.mx": "bancoazteca",
+    "bazdigital.com": "bancoazteca",
+    "bazdigital.com.mx": "bancoazteca",
+    "bancoazteca.example": "bancoazteca",
+    "bazdigital.example": "bancoazteca",
+    "bbva.com": "bbva",
+    "bbva.mx": "bbva",
+    "bbva.com.mx": "bbva",
+    "bancomer.com": "bbva",
+    "bancomer.com.mx": "bbva",
+    "bbva.example": "bbva",
+    "banamex.com": "banamex",
+    "banamex.com.mx": "banamex",
+    "citibanamex.com": "banamex",
+    "citibanamex.com.mx": "banamex",
+    "banamex.example": "banamex",
+    "santander.com": "santander",
+    "santander.com.mx": "santander",
+    "santander.example": "santander",
+    "cleverbridge.com": "cleverbridge",
+    "cleverbridge.example": "cleverbridge",
+    "stripe.com": "stripe",
+    "stripe.example": "stripe",
+    "paypal.com": "paypal",
+    "paypal.com.mx": "paypal",
+    "paypal.example": "paypal",
+    "telcel.com": "telcel",
+    "telcel.example": "telcel",
+    "telmex.com": "telmex",
+    "telmex.com.mx": "telmex",
+    "telmex.example": "telmex",
+    "cfe.mx": "cfe",
+    "cfe.gob.mx": "cfe",
+    "cfe.com.mx": "cfe",
+    "cfe.example": "cfe",
+    "netflix.com": "netflix",
+    "netflix.example": "netflix",
+    "spotify.com": "spotify",
+    "spotify.example": "spotify",
+    "amazon.com": "amazon",
+    "amazon.com.mx": "amazon",
+    "amazon.ca": "amazon",
+    "amazon.co.uk": "amazon",
+    "amazon.example": "amazon",
+    "mercadolibre.com": "mercadolibre",
+    "mercadolibre.com.mx": "mercadolibre",
+    "mercadolibre.example": "mercadolibre",
+    "mercadopago.com": "mercadopago",
+    "mercadopago.com.mx": "mercadopago",
+    "mercadopago.example": "mercadopago",
+}
+
+
+def extract_sender_domain_brand(email: str | None) -> str:
+    """Marca canónica tomada EXCLUSIVAMENTE del dominio del remitente.
+
+    Seguridad M3: nunca usa el asunto ni el cuerpo del correo. Devuelve la marca
+    solo si el dominio registrable del remitente está en la lista de dominios
+    oficiales conocidos de esa marca; en cualquier otro caso devuelve "".
+
+    Así, dos remitentes distintos solo pueden corroborar por marca si ambos
+    vienen de dominios oficiales de la misma institución. Dominios compartidos
+    o multi-inquilino (*.onmicrosoft.com, *.uk.com, sendgrid.net), proveedores
+    de correo gratuito no listados (mail.ru, yandex.ru) o dominios parecidos en
+    otro TLD (paypal.xyz) nunca cuentan como marca: ahí solo corrobora el mismo
+    remitente exacto.
+    """
+    domain = _sender_domain(email)
+    if not domain or is_generic_mail_domain(domain):
+        return ""
+    registrable, _label = _registrable_domain(domain)
+    if not registrable:
+        return ""
+    return _OFFICIAL_BRAND_DOMAINS.get(registrable, "")
+
+
 def is_payment_closing_receipt(receipt: str | None) -> bool:
     """M3: solo comprobante de pago o saldo cero cierra el caso (cancelación NO cierra)."""
     return receipt in {"paid", "zero_balance"}
@@ -355,8 +504,11 @@ def matter_corroborates_case(
     if not m3_matter_grouping_enabled():
         return False
     case_text = f"{case.get('title') or ''} {case.get('summary') or ''} {case.get('requested_action') or ''}"
-    msg_brand = extract_matter_brand(sender_email, evidence_text)
-    case_brand = extract_matter_brand(case.get("requester_email"), case_text)
+    # Seguridad M3: la marca que autoriza agrupar/cerrar/reabrir sale SOLO del
+    # dominio real del remitente (y del requester del caso). Una marca mencionada
+    # en el asunto o el cuerpo por un remitente ajeno nunca corrobora el caso.
+    msg_brand = extract_sender_domain_brand(sender_email)
+    case_brand = extract_sender_domain_brand(case.get("requester_email"))
     same_sender = (
         bool(sender_email)
         and bool(case.get("requester_email"))
