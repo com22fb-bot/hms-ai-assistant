@@ -170,8 +170,8 @@ def test_gmail_distinto_con_misma_marca_y_monto_no_cierra_en_pipeline():
 
 
 def test_marca_desde_dominio_ignora_cuerpo_y_dominios_genericos():
-    assert mpd.extract_sender_domain_brand("Promo <ofertas@tienda-rara.example>") == "tienda-rara.example"
-    assert mpd.extract_sender_domain_brand("Banco Azteca <falso@sitio-cualquiera.example>") == "sitio-cualquiera.example"
+    assert mpd.extract_sender_domain_brand("Promo <ofertas@tienda-rara.example>") == ""
+    assert mpd.extract_sender_domain_brand("Banco Azteca <falso@sitio-cualquiera.example>") == ""
     for generic in ("a@gmail.com", "a@yahoo.com.mx", "a@outlook.es", "a@hotmail.com", "a@live.com",
                     "a@icloud.com", "a@proton.me", "a@protonmail.com", "a@mail.gmail.com"):
         assert mpd.extract_sender_domain_brand(generic) == "", generic
@@ -249,9 +249,8 @@ def test_bandera_m3_apagada_sigue_desactivando_la_agrupacion(monkeypatch):
 # Revisión del PR #260: sufijos de segundo nivel (.co.uk) y dominios parecidos
 # ---------------------------------------------------------------------------
 def test_sufijos_de_segundo_nivel_no_colapsan_dominios_distintos():
-    assert mpd.extract_sender_domain_brand("a@banco.co.uk") == "banco.co.uk"
-    assert mpd.extract_sender_domain_brand("a@tienda.co.uk") == "tienda.co.uk"
-    assert mpd.extract_sender_domain_brand("a@avisos.gov.uk") == "avisos.gov.uk"
+    for e in ("a@banco.co.uk", "a@tienda.co.uk", "a@avisos.gov.uk"):
+        assert mpd.extract_sender_domain_brand(e) == "", e
     case = case_row("C-uk", thread="t-uk", title="Pago pendiente", requester="cobros@banco.co.uk")
     case["summary"] = "Pago pendiente. Referencia 778899 por $250.00"
     assert mpd.matter_corroborates_case(
@@ -259,8 +258,15 @@ def test_sufijos_de_segundo_nivel_no_colapsan_dominios_distintos():
         evidence_text="Pago recibido. Referencia 778899 por $250.00",
         received_at=None, case_activity_at=None,
     ) is False
+    # Otro buzón del mismo dominio no oficial tampoco corrobora por marca.
     assert mpd.matter_corroborates_case(
         case, sender_email="avisos@banco.co.uk",
+        evidence_text="Pago recibido. Referencia 778899 por $250.00",
+        received_at=None, case_activity_at=None,
+    ) is False
+    # El mismo remitente exacto sí.
+    assert mpd.matter_corroborates_case(
+        case, sender_email="cobros@banco.co.uk",
         evidence_text="Pago recibido. Referencia 778899 por $250.00",
         received_at=None, case_activity_at=None,
     ) is True
@@ -281,4 +287,24 @@ def test_paypal_parecido_no_cierra_caso_de_paypal_oficial():
     assert mpd.matter_corroborates_case(case, sender_email="cobros@paypal.xyz", evidence_text=body,
                                         received_at=None, case_activity_at=None) is False
     assert mpd.matter_corroborates_case(case, sender_email="avisos@paypal.com.mx", evidence_text=body,
+                                        received_at=None, case_activity_at=None) is True
+
+
+# ---------------------------------------------------------------------------
+# Revisión del PR #260 (2): dominios compartidos / multi-inquilino y correo
+# gratuito no listado nunca cuentan como marca
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("dominio", [
+    "empresa-a.onmicrosoft.com", "uk.com", "sendgrid.net", "mail.ru", "yandex.ru",
+])
+def test_dominios_compartidos_o_gratuitos_no_listados_no_agrupan_por_marca(dominio):
+    a = f"uno@{dominio}" if dominio != "uk.com" else "uno@banco.uk.com"
+    b = f"dos@{dominio}" if dominio != "uk.com" else "dos@tienda.uk.com"
+    assert mpd.extract_sender_domain_brand(a) == ""
+    case = case_row("C-sh", thread="t-sh", title="Pago pendiente", requester=a)
+    case["summary"] = "Pago pendiente. Referencia 778899 por $250.00"
+    body = "Pago recibido. Referencia 778899 por $250.00"
+    assert mpd.matter_corroborates_case(case, sender_email=b, evidence_text=body,
+                                        received_at=None, case_activity_at=None) is False
+    assert mpd.matter_corroborates_case(case, sender_email=a, evidence_text=body,
                                         received_at=None, case_activity_at=None) is True

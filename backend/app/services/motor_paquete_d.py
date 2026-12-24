@@ -465,31 +465,26 @@ _OFFICIAL_BRAND_DOMAINS: dict[str, str] = {
 
 
 def extract_sender_domain_brand(email: str | None) -> str:
-    """Marca/dominio canónico tomado EXCLUSIVAMENTE del dominio del remitente.
+    """Marca canónica tomada EXCLUSIVAMENTE del dominio del remitente.
 
-    Seguridad M3: nunca usa el asunto ni el cuerpo del correo, y devuelve ""
-    para dominios de correo gratuito/genérico, de modo que solo el mismo
-    remitente exacto pueda corroborar desde esas cuentas.
+    Seguridad M3: nunca usa el asunto ni el cuerpo del correo. Devuelve la marca
+    solo si el dominio registrable del remitente está en la lista de dominios
+    oficiales conocidos de esa marca; en cualquier otro caso devuelve "".
 
-    - Una marca conocida solo se reconoce desde sus dominios oficiales
-      registrados (o dominios sintéticos *.example); un dominio parecido en otro
-      TLD devuelve su propio dominio registrable y no la marca.
-    - En cualquier otro caso devuelve el dominio registrable completo (con su
-      sufijo), respetando sufijos de segundo nivel como .co.uk o .gob.mx, para
-      que dos dominios distintos nunca compartan marca por una etiqueta común.
+    Así, dos remitentes distintos solo pueden corroborar por marca si ambos
+    vienen de dominios oficiales de la misma institución. Dominios compartidos
+    o multi-inquilino (*.onmicrosoft.com, *.uk.com, sendgrid.net), proveedores
+    de correo gratuito no listados (mail.ru, yandex.ru) o dominios parecidos en
+    otro TLD (paypal.xyz) nunca cuentan como marca: ahí solo corrobora el mismo
+    remitente exacto.
     """
     domain = _sender_domain(email)
     if not domain or is_generic_mail_domain(domain):
         return ""
-    registrable, label = _registrable_domain(domain)
+    registrable, _label = _registrable_domain(domain)
     if not registrable:
         return ""
-    official = _OFFICIAL_BRAND_DOMAINS.get(registrable)
-    if official:
-        return official
-    if label in _BRAND_ALIASES and registrable.endswith(".example"):
-        return _BRAND_ALIASES[label]
-    return registrable
+    return _OFFICIAL_BRAND_DOMAINS.get(registrable, "")
 
 
 def is_payment_closing_receipt(receipt: str | None) -> bool:
