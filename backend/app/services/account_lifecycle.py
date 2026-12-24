@@ -105,7 +105,7 @@ def protected_history_days() -> int:
 
 # ------------------------------------------------------------------ ventana
 def history_days_for_plan(plan_code: str | None) -> int:
-    return ANNUAL_HISTORY_DAYS if (plan_code or "").strip().lower() == "annual" else MONTHLY_HISTORY_DAYS
+    return ANNUAL_HISTORY_DAYS if (plan_code or "").strip().lower() in {"annual", "complimentary"} else MONTHLY_HISTORY_DAYS
 
 
 def _rows(response: Any) -> list[dict[str, Any]]:

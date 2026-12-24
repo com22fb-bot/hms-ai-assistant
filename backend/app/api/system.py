@@ -170,3 +170,16 @@ def database_health() -> dict[str, Any]:
                 "technical_detail": str(error),
             },
         ) from error
+
+
+@router.get("/system/store-demo-status")
+def store_demo_status() -> dict[str, Any]:
+    """Estado del modo demo para revisores de Google Play / Apple App Store."""
+    from app.services.store_demo import store_demo_enabled, store_demo_sample_cases
+
+    enabled = store_demo_enabled()
+    return {
+        "status": "ok",
+        "store_demo_enabled": enabled,
+        "sample_cases": store_demo_sample_cases() if enabled else [],
+    }

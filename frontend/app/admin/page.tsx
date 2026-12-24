@@ -319,6 +319,7 @@ function AdminPage() {
   });
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [courtesyId, setCourtesyId] = useState<string | null>(null);
   const [contactUnread, setContactUnread] = useState(0);
   const [contactFocus, setContactFocus] = useState<string | null>(null);
   const [inboxReload, setInboxReload] = useState(0);
@@ -444,6 +445,33 @@ function AdminPage() {
     if (!sessionEmail) return "Sin sesión";
     return "Sesión de administrador";
   }, [sessionEmail]);
+
+  async function onToggleComplimentary(userId: string, email: string | null | undefined, isComplimentary: boolean) {
+    if (!userId || courtesyId) return;
+    const label = email || userId;
+    setCourtesyId(userId);
+    setError(null);
+    try {
+      if (isComplimentary) {
+        const ok = window.confirm(`¿Revocar la licencia de cortesía de ${label}?`);
+        if (!ok) return;
+        await hmsJson(`/api/hms/admin/users/${encodeURIComponent(userId)}/complimentary`, { method: "DELETE" });
+      } else {
+        const note = window.prompt(`Nota para la cortesía de ${label} (ej. Familiar / Conocido):`, "Cortesía Donexto");
+        if (note === null) return;
+        await hmsJson(`/api/hms/admin/users/${encodeURIComponent(userId)}/complimentary`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ note: note.trim() || "Cortesía Donexto" }),
+        });
+      }
+      await loadTab("users");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo actualizar la licencia de cortesía.");
+    } finally {
+      setCourtesyId(null);
+    }
+  }
 
   async function onDeleteUser(userId: string, email: string | null | undefined) {
     if (!userId || deletingId) return;
@@ -755,6 +783,25 @@ function AdminPage() {
                       </td>
                       <td>{formatWhen(user.created_at)}</td>
                       <td>
+                        <button
+                          type="button"
+                          className="dx-admin__btn dx-admin__btn--ghost"
+                          style={{ marginRight: 6 }}
+                          disabled={courtesyId !== null}
+                          onClick={() =>
+                            void onToggleComplimentary(
+                              user.id,
+                              user.email,
+                              user.plan_code === "complimentary",
+                            )
+                          }
+                        >
+                          {courtesyId === user.id
+                            ? "Guardando…"
+                            : user.plan_code === "complimentary"
+                              ? "Revocar cortesía"
+                              : "Dar cortesía"}
+                        </button>
                         <button
                           type="button"
                           className="dx-admin__btn dx-admin__btn--danger"

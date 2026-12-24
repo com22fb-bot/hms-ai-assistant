@@ -603,3 +603,53 @@ def admin_lifecycle_remind(group: str) -> dict[str, Any]:
     result = send_subscribe_reminders(get_supabase_client(), group)
     return {"status": "ok", "group": group, **result}
 
+
+
+from pydantic import BaseModel, Field
+
+
+class ComplimentaryGrantRequest(BaseModel):
+    note: str | None = Field(default="Cortesía Donexto", max_length=300)
+    expires_at: str | None = Field(default=None, max_length=64)
+
+
+@router.get("/licenses/complimentary")
+def admin_list_complimentary_licenses() -> dict[str, Any]:
+    """Lista licencias gratuitas (cortesías) otorgadas a conocidos o familiares."""
+    _require_admin()
+    from app.services.complimentary_licenses import list_complimentary_licenses
+
+    items = list_complimentary_licenses(get_supabase_client())
+    return {"status": "ok", "licenses": items, "total": len(items)}
+
+
+@router.post("/users/{user_id}/complimentary")
+def admin_grant_complimentary(
+    user_id: str,
+    payload: ComplimentaryGrantRequest | None = None,
+) -> dict[str, Any]:
+    """Otorga licencia gratuita (cortesía) reversible sin tocar cobros de Stripe."""
+    context = _require_admin()
+    from app.services.complimentary_licenses import grant_complimentary_license
+
+    body = payload or ComplimentaryGrantRequest()
+    return grant_complimentary_license(
+        get_supabase_client(),
+        user_id=user_id,
+        granted_by=(context.user.email or ""),
+        note=body.note,
+        expires_at=body.expires_at,
+    )
+
+
+@router.delete("/users/{user_id}/complimentary")
+def admin_revoke_complimentary(user_id: str) -> dict[str, Any]:
+    """Revoca licencia de cortesía de forma reversible sin tocar cobros reales."""
+    context = _require_admin()
+    from app.services.complimentary_licenses import revoke_complimentary_license
+
+    return revoke_complimentary_license(
+        get_supabase_client(),
+        user_id=user_id,
+        revoked_by=(context.user.email or ""),
+    )
