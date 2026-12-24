@@ -62,6 +62,24 @@ class _BufferedWrite:
             op: dict[str, Any] = {"table": self.table, "kind": "insert", "row": _jsonable(row)}
             if self.table == "case_events":
                 op["on_conflict"] = "nothing"  # dedupe_key: equivalente a ignorar 23505
+            if self.table == "case_participants":
+                # Paquete G: evita 23505 case_participants_case_id_email_key cuando el mismo
+                # correo aparece en sender y recipients/cc dentro de un mismo mensaje.
+                c_id = str(row.get("case_id") or "")
+                em = str(row.get("email") or "").strip().lower()
+                if c_id and em:
+                    for prev in self.buf.ops:
+                        if (
+                            prev.get("table") == "case_participants"
+                            and prev.get("kind") == "insert"
+                            and str((prev.get("row") or {}).get("case_id") or "") == c_id
+                            and str((prev.get("row") or {}).get("email") or "").strip().lower() == em
+                        ):
+                            prev_row = prev["row"]
+                            prev_row["message_count"] = int(prev_row.get("message_count") or 1) + 1
+                            if row.get("display_name") and not prev_row.get("display_name"):
+                                prev_row["display_name"] = row["display_name"]
+                            return _Resp([prev_row])
             self.buf.ops.append(op)
             return _Resp([row])
         if not self.where:

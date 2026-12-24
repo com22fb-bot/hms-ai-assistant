@@ -33,7 +33,10 @@ from app.services.gmail_sync import (
 from app.services.oauth_storage import OAuthStorage
 from app.utils.mail_clean import import_body
 from app.services.attachment_meta import has_attachments as _has_attachments
-from app.services.attachment_meta import persist_attachment_metadata
+from app.services.attachment_meta import (
+    persist_attachment_metadata,
+    persist_attachment_metadata_batch,
+)
 from app.services.imap_structure import (
     ImapMessage,
     ImapStructureError,
@@ -51,6 +54,7 @@ from app.services.yahoo_imap import (
     imap_search_date,
     is_all_mail_imap_folder,
     is_nonselectable_imap_folder,
+    is_virtual_duplicate_imap_folder,
     normalize_yahoo_address,
     normalize_yahoo_app_password,
     parse_list_mailbox_flags,
@@ -105,8 +109,10 @@ def _open_mailbox_client(
 
 YAHOO_IMPORT_TIMEOUT = 120
 logger = logging.getLogger(__name__)
-YAHOO_PAGE_SIZE = 50
-YAHOO_FETCH_CHUNK = 20
+YAHOO_PAGE_SIZE = 80
+YAHOO_FETCH_CHUNK = 40
+IMAP_MAX_PAGE_SIZE = 100
+IMAP_MAX_FETCH_CHUNK = 50
 NO_ENGINE_FOLDER_ROLES = frozenset({"spam", "trash"})
 
 
@@ -134,14 +140,112 @@ def imap_batch_sections_enabled() -> bool:
     return _env_flag("IMAP_BATCH_SECTIONS_ENABLED", "true")
 
 
+def imap_skip_virtual_folders_enabled() -> bool:
+    """Paquete G: omitir carpetas virtuales duplicadas de Gmail (reversible por env)."""
+    return _env_flag("IMAP_SKIP_VIRTUAL_FOLDERS_ENABLED", "true")
+
+
+def imap_dedupe_message_id_enabled() -> bool:
+    """Paquete G: deduplicar por internet_message_id antes de insertar (reversible por env)."""
+    return _env_flag("IMAP_DEDUPE_MESSAGE_ID_ENABLED", "true")
+
+
+def imap_bulk_threads_enabled() -> bool:
+    """Paquete G: crear hilos faltantes en bloque por página (reversible por env)."""
+    return _env_flag("IMAP_BULK_THREADS_ENABLED", "true")
+
+
+def imap_page_size() -> int:
+    """Paquete G: tamaño de página IMAP configurable (default 80, rango 1..100)."""
+    raw = os.getenv("IMAP_PAGE_SIZE", "").strip()
+    if raw:
+        try:
+            return min(max(int(raw), 1), IMAP_MAX_PAGE_SIZE)
+        except ValueError:
+            pass
+    return YAHOO_PAGE_SIZE
+
+
 def _fetch_chunk_size() -> int:
     raw = os.getenv("IMAP_FETCH_CHUNK", "").strip()
     if raw:
         try:
-            return min(max(int(raw), 1), 50)
+            return min(max(int(raw), 1), IMAP_MAX_FETCH_CHUNK)
         except ValueError:
             pass
     return YAHOO_FETCH_CHUNK
+
+
+def _existing_internet_message_ids(
+    client_db: Any,
+    account_id: str,
+    internet_message_ids: list[str],
+) -> set[str]:
+    """Paquete G: consulta en bloque qué Message-ID RFC ya existen en esta cuenta."""
+    unique = list(dict.fromkeys(m.strip() for m in internet_message_ids if m and m.strip()))
+    if not unique:
+        return set()
+    try:
+        response = (
+            client_db.table("communication_messages")
+            .select("internet_message_id")
+            .eq("account_id", account_id)
+            .in_("internet_message_id", unique)
+            .execute()
+        )
+        rows = getattr(response, "data", None) or []
+        if not isinstance(rows, list):
+            return set()
+        return {
+            str(row["internet_message_id"]).strip()
+            for row in rows
+            if isinstance(row, dict) and row.get("internet_message_id")
+        }
+    except Exception:
+        return set()
+
+
+def _batch_create_missing_threads(
+    client_db: Any,
+    account_id: str,
+    provider: str,
+    staged_items: list[tuple[str, str, str, str, str, str, dict[str, Any]]],
+    thread_cache: dict[str, dict[str, Any]],
+) -> None:
+    """Paquete G: inserta todos los hilos nuevos de la página en 1 solo roundtrip."""
+    missing_payloads: dict[str, dict[str, Any]] = {}
+    for _ext_id, _role, thread_key, subject, participants, last_at, _row in staged_items:
+        if not thread_key or thread_key in thread_cache:
+            continue
+        existing_payload = missing_payloads.get(thread_key)
+        if existing_payload is None:
+            missing_payloads[thread_key] = {
+                "account_id": account_id,
+                "provider": provider or "yahoo",
+                "external_thread_id": thread_key,
+                "subject": subject,
+                "participants": participants,
+                "last_message_at": last_at,
+            }
+        elif last_at and str(last_at) > str(existing_payload.get("last_message_at") or ""):
+            existing_payload["last_message_at"] = last_at
+    if not missing_payloads:
+        return
+    try:
+        response = (
+            client_db.table("communication_threads")
+            .insert(list(missing_payloads.values()))
+            .execute()
+        )
+        created = getattr(response, "data", None) or []
+        if isinstance(created, list):
+            for row in created:
+                if isinstance(row, dict) and row.get("external_thread_id") and row.get("id"):
+                    thread_cache[str(row["external_thread_id"])] = row
+    except Exception:
+        # Si algún hilo chocó por concurrencia o el cliente de pruebas no soporta
+        # inserción múltiple, el bucle siguiente crea cada hilo faltante uno a uno.
+        pass
 
 
 def _batch_existing_threads(
@@ -270,8 +374,13 @@ def _collect_refs(
     grouped: dict[str, list[str]] = {role: [] for role in roles}
     grouped.setdefault("other", [])
 
+    skip_virtual = imap_skip_virtual_folders_enabled()
     for folder, flags in _list_folders(client):
         if is_nonselectable_imap_folder(flags) or is_all_mail_imap_folder(flags):
+            continue
+        if skip_virtual and is_virtual_duplicate_imap_folder(
+            folder, flags, mailbox_provider=mailbox_provider
+        ):
             continue
         role = classify_yahoo_folder(folder, flags)
         if role not in roles:
@@ -582,10 +691,12 @@ def _raw_from_header(parsed: email.message.Message) -> str:
 
 
 def _external_thread_id(parsed: email.message.Message, fallback: str) -> str:
+    """RFC 5322: la raíz del hilo es el primer Message-ID en References; luego In-Reply-To y Message-ID."""
+    references = _decode_header_value(parsed.get("References")).strip()
+    root_ref = references.split()[0] if references else ""
     in_reply = _decode_header_value(parsed.get("In-Reply-To")).strip()
     message_id = _decode_header_value(parsed.get("Message-ID")).strip()
-    references = _decode_header_value(parsed.get("References")).strip()
-    for candidate in (in_reply, message_id, references.split()[0] if references else ""):
+    for candidate in (root_ref, in_reply, message_id):
         cleaned = candidate.strip("<> \t")
         if cleaned:
             return cleaned[:500]
@@ -611,7 +722,7 @@ def sync_yahoo_page(
         oauth=oauth,
         mailbox_provider=mailbox_provider,
     )
-    safe_batch = min(max(int(batch_size), 1), 50)
+    safe_batch = min(max(int(batch_size), 1), IMAP_MAX_PAGE_SIZE)
     started_at = _utc_now()
 
     page_refs = refs[offset : offset + safe_batch]
@@ -928,7 +1039,35 @@ def sync_yahoo_page(
                 pass
     gate.log_gate_errors(mailbox_provider, gate_errors)
 
-    # F2: precarga de hilos existentes en 1 consulta por página y escritura por lote.
+    # Paquete G: deduplicar por internet_message_id dentro de la página y contra BD.
+    if staged_items and imap_dedupe_message_id_enabled():
+        t_db = time.monotonic()
+        mids_in_page = [
+            str(item[6].get("internet_message_id") or "").strip()
+            for item in staged_items
+            if item[6].get("internet_message_id")
+        ]
+        existing_mids = _existing_internet_message_ids(client_db, account_id, mids_in_page)
+        seen_mid_folder: dict[str, str] = {}
+        deduped_items = []
+        for item in staged_items:
+            ext_id = item[0]
+            parts = ext_id.split(":", 2)
+            item_folder = parts[1] if len(parts) == 3 else ""
+            mid = str(item[6].get("internet_message_id") or "").strip()
+            if mid and (
+                mid in existing_mids
+                or (mid in seen_mid_folder and seen_mid_folder[mid] != item_folder)
+            ):
+                duplicates += 1
+                continue
+            if mid and mid not in seen_mid_folder:
+                seen_mid_folder[mid] = item_folder
+            deduped_items.append(item)
+        staged_items = deduped_items
+        timing["db_s"] += time.monotonic() - t_db
+
+    # F2 + Paquete G: precarga de hilos existentes y creación masiva de hilos nuevos en bloque.
     if staged_items:
         t_db = time.monotonic()
         thread_cache.update(
@@ -938,6 +1077,14 @@ def sync_yahoo_page(
                 [item[2] for item in staged_items],
             )
         )
+        if imap_bulk_threads_enabled():
+            _batch_create_missing_threads(
+                client_db,
+                account_id,
+                mailbox_provider,
+                staged_items,
+                thread_cache,
+            )
         for external_message_id, folder_role, thread_key, subject, participants, last_at, row in staged_items:
             try:
                 thread = thread_cache.get(thread_key)
@@ -972,6 +1119,7 @@ def sync_yahoo_page(
             if not isinstance(created, list) or len(created) != len(pending_rows):
                 raise RuntimeError("Supabase no confirmó el lote de mensajes Yahoo.")
             inserted += len(created)
+            batch_att_pairs: list[tuple[str, list[Any]]] = []
             for (external_message_id, no_engine, _row), item in zip(pending_rows, created):
                 msg_id = str(item["id"])
                 if no_engine:
@@ -981,9 +1129,11 @@ def sync_yahoo_page(
                     inserted_message_ids.append(msg_id)
                 # Solo metadatos de adjuntos (nombre, tipo, tamaño); nunca bytes.
                 created_external = str(item.get("external_message_id") or external_message_id)
-                persist_attachment_metadata(
-                    client_db, msg_id, pending_attachments.get(created_external) or []
-                )
+                metas = pending_attachments.get(created_external) or []
+                if metas:
+                    batch_att_pairs.append((msg_id, metas))
+            if batch_att_pairs:
+                persist_attachment_metadata_batch(client_db, batch_att_pairs)
         except Exception:
             for external_message_id, no_engine, row in pending_rows:
                 try:

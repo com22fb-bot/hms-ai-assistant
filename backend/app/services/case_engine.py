@@ -142,7 +142,44 @@ _CODE_DIGITS = _re.compile(r"(?<![\d-])\d{4,8}(?![\d-])")
 _GENERIC_LABELS = {"mail", "email", "accounts", "account", "noreply", "no-reply", "info",
                    "notifications", "notification", "alerts", "news", "em", "e", "m", "mg", "www"}
 _SECOND_LEVEL = {"com", "co", "net", "org", "gob", "gov", "edu", "ac"}
-EVENT_WINDOW_DAYS = {"security_alert": 7, "verification_code": 1, "payment_failed": 14}
+EVENT_WINDOW_DAYS = {
+    "security_alert": 7,
+    "security_access": 30,
+    "security_token": 30,
+    "security_disclosure": 30,
+    "ops_alert": 14,
+    "verification_code": 1,
+    "payment_failed": 14,
+}
+
+_GOOGLE_ACCESS_GRANT_ES_RE = _re.compile(
+    r"permitiste\s+que\s+([^.\n]{1,60}?)\s+acceda\s+a\b", _re.I
+)
+_GOOGLE_ACCESS_GRANT_EN_RE = _re.compile(
+    r"you\s+(?:granted|allowed)\s+([^.\n]{1,60}?)\s+access\s+to\b", _re.I
+)
+_SECURITY_TARGET_EMAIL_RE = _re.compile(
+    r"(?:para|for)\s+([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})", _re.I
+)
+_GITHUB_TOKEN_OAUTH_RE = _re.compile(
+    r"\b(?:(?:fine-grained\s+)?personal\s+access\s+token|third-?party\s+oauth\s+application)\b[^\n]{0,60}\badded\s+to\s+your\s+account\b",
+    _re.I,
+)
+_SECURITY_DISCLOSURE_RE = _re.compile(
+    r"\b(?:security\s+disclosure|rotate\s+(?:your\s+)?credentials?|security\s+incident\s+affecting\s+your|"
+    r"security\s+update\b[^\n]{0,60}\bmay\s+be\s+at\s+risk)\b",
+    _re.I,
+)
+_OPS_ALERT_RE = _re.compile(
+    r"\b(?:(?:respaldo|backup)\b[^\n]{0,40}\b(?:fall[oó]|failed|alerta|error)|"
+    r"alerta\s+de\s+respaldos?|(?:ca[ií]do|is\s+down|se\s+cay[oó])\b\s*:?|pide\s+hablar\s+con\s+una\s+persona)\b",
+    _re.I,
+)
+
+
+def _slug(value: str, limit: int = 36) -> str:
+    cleaned = _re.sub(r"[^a-z0-9]+", "-", (value or "").strip().lower()).strip("-")
+    return cleaned[:limit] or "general"
 
 
 def brand_of_email(email: str | None) -> str:
@@ -187,21 +224,32 @@ def event_domain(email: str | None) -> str:
 
 
 def event_topic(text: str) -> str | None:
-    if _CODE_RE.search(text or ""):
+    raw = text or ""
+    if _CODE_RE.search(raw):
         return "verification_code"
-    if _SECURITY_RE.search(text or ""):
+    if _GOOGLE_ACCESS_GRANT_ES_RE.search(raw) or _GOOGLE_ACCESS_GRANT_EN_RE.search(raw):
+        return "security_access"
+    if _GITHUB_TOKEN_OAUTH_RE.search(raw):
+        return "security_token"
+    if _SECURITY_DISCLOSURE_RE.search(raw):
+        return "security_disclosure"
+    if _SECURITY_RE.search(raw):
         return "security_alert"
     # P4: reintentos del mismo cobro fallido se agrupan en un solo caso.
     from app.services.payment_signals import payment_failed
 
-    if payment_failed(text):
+    if payment_failed(raw):
         return "payment_failed"
+    first_line = raw.split("\n", 1)[0]
+    if _OPS_ALERT_RE.search(first_line) and not _re.search(r"\[[\w.-]+/[\w.-]+\]", first_line):
+        return "ops_alert"
     return None
 
 
 def event_key_for(sender_email: str | None, text: str) -> tuple[str, int] | None:
     """Clave de evento por usuario: dominio registrable + tema (D5). Ventana en días."""
-    topic = event_topic(text)
+    raw = text or ""
+    topic = event_topic(raw)
     domain = event_domain(sender_email)
     if not topic or not domain:
         return None
@@ -210,8 +258,22 @@ def event_key_for(sender_email: str | None, text: str) -> tuple[str, int] | None
         # comercios); se agrega la firma del asunto (primera línea del texto).
         from app.services.payment_signals import payment_failed_signature
 
-        signature = payment_failed_signature(str(text or "").split("\n", 1)[0])
+        signature = payment_failed_signature(raw.split("\n", 1)[0])
         return f"{domain}:{topic}:{signature}", EVENT_WINDOW_DAYS[topic]
+    if topic == "security_access":
+        # Paquete G: agrupa alertas de acceso OAuth por cuenta + app/proveedor.
+        m_app = _GOOGLE_ACCESS_GRANT_ES_RE.search(raw) or _GOOGLE_ACCESS_GRANT_EN_RE.search(raw)
+        app_slug = _slug(m_app.group(1) if m_app else "app")
+        m_acct = _SECURITY_TARGET_EMAIL_RE.search(raw.split("\n", 1)[0])
+        acct_slug = _slug(m_acct.group(1) if m_acct else "primary", limit=40)
+        return f"{domain}:security_access:{acct_slug}:{app_slug}", EVENT_WINDOW_DAYS[topic]
+    if topic == "security_token":
+        return f"{domain}:security_token", EVENT_WINDOW_DAYS[topic]
+    if topic == "security_disclosure":
+        return f"{domain}:security_disclosure", EVENT_WINDOW_DAYS[topic]
+    if topic == "ops_alert":
+        sig = _slug(raw.split("\n", 1)[0], limit=48)
+        return f"{domain}:ops_alert:{sig}", EVENT_WINDOW_DAYS[topic]
     return f"{domain}:{topic}", EVENT_WINDOW_DAYS[topic]
 
 
@@ -221,7 +283,7 @@ def legacy_event_key_for(sender_email: str | None, text: str) -> str | None:
     dominio de evento (así x.ai no se une a un caso legado de x.com)."""
     topic = event_topic(text)
     brand = brand_of_email(sender_email)
-    if not topic or not brand or topic == "payment_failed":
+    if not topic or not brand or topic in {"payment_failed", "security_access", "security_token", "security_disclosure", "ops_alert"}:
         # payment_failed es nuevo (P4): no hay casos con el formato anterior.
         return None
     return f"{brand}:{topic}"
@@ -306,7 +368,7 @@ def normalize_subject(subject: str | None) -> str:
     value = (subject or "").strip().lower()
 
     prefix_pattern = re.compile(
-        r"^(?:(?:re|fw|fwd|rv|enc|aw|wg)\s*:\s*)+",
+        r"^(?:(?:re|fw|fwd|rv|enc|aw|wg)\s*:\s*|\[(?:e|ext|external|externo)\]\s*)+",
         flags=re.IGNORECASE,
     )
 
@@ -951,22 +1013,38 @@ def _upsert_participant(
     existing = _first_row(response)
 
     if not existing:
-        (
-            client.table("case_participants")
-            .insert(
-                {
-                    "case_id": case_id,
-                    "email": normalized_email,
-                    "display_name": display_name,
-                    "participant_role": participant_role,
-                    "message_count": 1,
-                    "first_seen_at": seen_at,
-                    "last_seen_at": seen_at,
-                }
+        try:
+            (
+                client.table("case_participants")
+                .insert(
+                    {
+                        "case_id": case_id,
+                        "email": normalized_email,
+                        "display_name": display_name,
+                        "participant_role": participant_role,
+                        "message_count": 1,
+                        "first_seen_at": seen_at,
+                        "last_seen_at": seen_at,
+                    }
+                )
+                .execute()
             )
-            .execute()
-        )
-        return
+            return
+        except Exception as err:
+            err_txt = str(err).lower()
+            if "23505" not in err_txt and "duplicate key" not in err_txt:
+                raise
+            # Idempotente ante concurrencia: relee y actualiza.
+            existing = _first_row(
+                client.table("case_participants")
+                .select("*")
+                .eq("case_id", case_id)
+                .eq("email", normalized_email)
+                .limit(1)
+                .execute()
+            )
+            if not existing:
+                return
 
     (
         client.table("case_participants")
@@ -1648,25 +1726,33 @@ def _process_message_unlocked(
         )
         raise
 
+    seen_participant_emails: set[str] = set()
     if sender_email:
-        _upsert_participant(
-            client=client,
-            case_id=case_id,
-            email=sender_email,
-            display_name=sender_name,
-            participant_role=(
-                "requester"
-                if direction == "inbound"
-                else "sender"
-            ),
-            seen_at=received_at,
-        )
+        norm_sender = sender_email.strip().lower()
+        if norm_sender:
+            seen_participant_emails.add(norm_sender)
+            _upsert_participant(
+                client=client,
+                case_id=case_id,
+                email=norm_sender,
+                display_name=sender_name,
+                participant_role=(
+                    "requester"
+                    if direction == "inbound"
+                    else "sender"
+                ),
+                seen_at=received_at,
+            )
 
     for recipient in recipient_emails:
+        norm_recipient = recipient.strip().lower()
+        if not norm_recipient or norm_recipient in seen_participant_emails:
+            continue
+        seen_participant_emails.add(norm_recipient)
         _upsert_participant(
             client=client,
             case_id=case_id,
-            email=recipient,
+            email=norm_recipient,
             display_name=None,
             participant_role="recipient",
             seen_at=received_at,

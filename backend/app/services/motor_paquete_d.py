@@ -840,11 +840,22 @@ def case_alert_dedupe_key(case_id: str, fingerprint: str) -> str:
 # ---------------------------------------------------------------------------
 
 _RENEWAL_ACTION_RE = re.compile(
-    r"\b(?:se\s+renovar[aá]|renovaci[oó]n\s+(?:pr[oó]xima|autom[aá]tica|pendiente)|"
+    r"\b(?:se\s+renovar[aá]\s+(?:el|en|pronto|autom[aá]ticamente\s+el)|"
+    r"renovaci[oó]n\s+(?:pr[oó]xima|pendiente)|"
     r"renueva\s+antes\s+del?|tu\s+(?:suscripci[oó]n|p[oó]liza|dominio|membres[ií]a|licencia)\s+"
     r"(?:vence|expira|caduca|se\s+renovar[aá])|"
-    r"auto-?renew(?:al)?|will\s+auto-?renew|renew\s+before|expiring\s+soon|"
-    r"domain\s+expir|policy\s+renewal|subscription\s+renewal|vencimiento\s+de\s+p[oó]liza)\b",
+    r"will\s+auto-?renew\s+(?:on|in)|renew\s+before|expiring\s+soon|"
+    r"domain\s+expir\w*|policy\s+renewal|subscription\s+renewal|vencimiento\s+de\s+p[oó]liza)\b",
+    re.IGNORECASE,
+)
+
+# Paquete G: evita que promociones deportivas/comerciales con letra chica de
+# "auto-renewal" abran falsos casos de renovación.
+_RENEWAL_PROMO_GUARD_RE = re.compile(
+    r"(?:\b(?:black\s+friday|cyber\s+monday|less\s+of\s+the\s+price|"
+    r"rebajas|descuento|oferta\s+especial|promo(?:ci[oó]n)?|watch\s+it\s+live|"
+    r"get\s+\w+pass\s+for\s+just|special\s+offer|limited\s+time\s+offer)\b|"
+    r"\b\d{1,2}%\s*off\b|click\.my\.)",
     re.IGNORECASE,
 )
 _RENEWAL_DONE_RE = re.compile(
@@ -877,17 +888,18 @@ def classify_motor_family(
     short_text: str,
     labels: set[str],
     receipt: str | None = None,
+    sender: str = "",
 ) -> tuple[str, str, int, str, bool] | None:
     """Evalúa las 4 familias del motor legacy (punto 21).
 
     Devuelve (family, category, score, reason, actionable) o None.
-    Respeta promociones y recibos ya liquidados.
+    Respeta promociones y recibos ya liquidados (incluido recibo genérico L9).
     """
     if not families_enabled():
         return None
     if "CATEGORY_PROMOTIONS" in labels or "CATEGORY_SOCIAL" in labels:
         return None
-    if receipt in {"paid", "zero_balance", "refund", "cancelled"}:
+    if receipt in {"paid", "zero_balance", "refund", "cancelled", "receipt"}:
         return None
 
     # Familia 1: Facturas / Pagos con vencimiento o adeudo
@@ -909,7 +921,7 @@ def classify_motor_family(
             "Familia renovaciones: renovación ya completada (aviso informativo).",
             False,
         )
-    if _RENEWAL_ACTION_RE.search(short_text):
+    if _RENEWAL_ACTION_RE.search(short_text) and not _RENEWAL_PROMO_GUARD_RE.search(short_text):
         return (
             "renewals",
             "action_required",

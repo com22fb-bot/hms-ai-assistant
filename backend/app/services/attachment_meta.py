@@ -272,6 +272,33 @@ def persist_attachment_metadata(client: Any, message_id: str, metas: Iterable[At
     return saved
 
 
+def persist_attachment_metadata_batch(
+    client: Any,
+    message_metas: Iterable[tuple[str, Iterable[AttachmentMeta]]],
+) -> int:
+    """Paquete G: inserta metadatos de adjuntos de toda una página en 1 solo roundtrip."""
+    all_rows: list[dict[str, Any]] = []
+    for message_id, metas in message_metas:
+        if not metas:
+            continue
+        all_rows.extend(attachment_rows(message_id, metas))
+    if not all_rows:
+        return 0
+    try:
+        client.table("attachments").insert(all_rows).execute()
+        return len(all_rows)
+    except Exception:
+        pass  # lote rechazado: respaldo fila por fila
+    saved = 0
+    for row in all_rows:
+        try:
+            client.table("attachments").insert(row).execute()
+            saved += 1
+        except Exception as error:
+            logger.warning("attachment_meta batch_row_failed error=%s", type(error).__name__)
+    return saved
+
+
 # ------------------------------------------------------------------------ Gmail API
 def gmail_attachment_metas(payload: Any) -> list[AttachmentMeta]:
     """Metadatos de adjuntos desde el payload de format=full (sin attachments.get)."""

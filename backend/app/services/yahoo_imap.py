@@ -369,6 +369,50 @@ def is_all_mail_imap_folder(flags: str = "") -> bool:
     return " \\all " in lowered
 
 
+_GMAIL_VIRTUAL_DUPLICATE_LEAVES = frozenset({
+    "important",
+    "importantes",
+    "starred",
+    "destacados",
+    "con estrella",
+    "all mail",
+    "todos",
+    "tous les messages",
+    "alle nachrichten",
+    "tutti i messaggi",
+    "todos os e-mails",
+    "mensajes destacados",
+    "seguidos",
+})
+
+_VIRTUAL_DUPLICATE_FLAGS = (" \\important ", " \\flagged ", " \\starred ")
+
+
+def is_virtual_duplicate_imap_folder(
+    name: str = "",
+    flags: str = "",
+    *,
+    mailbox_provider: str = "",
+) -> bool:
+    r"""Paquete G: excluye carpetas virtuales duplicadas de Gmail (Importantes, Destacados, All Mail).
+
+    Gmail expone etiquetas como carpetas IMAP separadas, duplicando ~30% de los mensajes
+    ya descargados desde INBOX/Sent. Se aplica por atributo IMAP (\Important/\Flagged/\All)
+    o por nombre de carpeta virtual en Gmail IMAP ([Gmail]/...).
+    """
+    if is_all_mail_imap_folder(flags):
+        return True
+    lowered_flags = f" {(flags or '').lower()} "
+    if any(tok in lowered_flags for tok in _VIRTUAL_DUPLICATE_FLAGS):
+        return True
+    lowered_name = (name or "").strip().lower().strip('"')
+    leaf = lowered_name.rsplit("/", 1)[-1].rsplit(".", 1)[-1]
+    is_gmail_virtual_prefix = lowered_name.startswith("[gmail]/") or lowered_name.startswith("[google mail]/")
+    if (mailbox_provider == "gmail_imap" or is_gmail_virtual_prefix) and leaf in _GMAIL_VIRTUAL_DUPLICATE_LEAVES:
+        return True
+    return False
+
+
 def classify_yahoo_folder(name: str, flags: str = "") -> str:
     """Carpeta por atributo IMAP (\\Sent, \\Trash) y, si no hay, por el nombre.
 
