@@ -99,11 +99,10 @@ def _icloud_secret(account: dict[str, Any]) -> tuple[str, str]:
 def _plan_history_days(account: dict[str, Any]) -> int:
     """Ventana del plan: mensual/prueba 90 días, anual 6 meses."""
     from app.database.supabase import get_supabase_client
-    from app.services.account_lifecycle import history_days_for_workspace
+    from app.services.account_lifecycle import history_days_for_mailbox
 
-    return history_days_for_workspace(
-        get_supabase_client(), str(account.get("workspace_id") or "")
-    )
+    # Bandera por buzón IMAP_UNLIMITED_HISTORY_EMAILS (-1); si no, ventana del plan.
+    return history_days_for_mailbox(get_supabase_client(), account)
 
 
 @router.get("/inventory")
