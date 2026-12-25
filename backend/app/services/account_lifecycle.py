@@ -112,6 +112,8 @@ def unlimited_history_mailbox_emails() -> set[str]:
     ``IMAP_UNLIMITED_HISTORY_EMAILS``: lista separada por comas de correos de
     buzón (se comparan en minúsculas). Por defecto vacía: ninguna cuenta cambia.
     Se compara contra el correo del buzón conectado, no contra el perfil.
+    Control exclusivo de administración: solo se cambia en las variables del
+    servidor. Ningún endpoint, parámetro ni pantalla de la app puede activarla.
     """
     raw = os.getenv(IMAP_UNLIMITED_HISTORY_ENV, "")
     return {part.strip().lower() for part in raw.split(",") if part.strip()}

@@ -251,3 +251,38 @@ class JobStartTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AdminOnlyControlTests(unittest.TestCase):
+    """La bandera solo se controla desde la variable de entorno del servidor."""
+
+    def test_start_request_has_no_history_field_and_ignores_client_attempts(self):
+        fields = set(guided_import.ImportStartRequest.model_fields)
+        self.assertEqual(fields, {"mode", "exclude"})
+        payload = guided_import.ImportStartRequest.model_validate(
+            {"mode": "initial", "history_days": -1, "unlimited": True, FLAG: "user@example.com"}
+        )
+        dumped = payload.model_dump()
+        self.assertNotIn("history_days", dumped)
+        self.assertNotIn("unlimited", dumped)
+        self.assertNotIn(FLAG, dumped)
+
+    def test_preview_and_inventory_take_no_client_parameters(self):
+        import inspect
+
+        self.assertEqual(list(inspect.signature(guided_import.import_preview).parameters), [])
+        self.assertEqual(list(inspect.signature(guided_import.import_inventory).parameters), [])
+
+    def test_list_is_general_multiple_mailboxes_and_reversible(self):
+        a = {"email": "uno@example.com", "workspace_id": "w"}
+        b = {"email": "dos@example.com", "workspace_id": "w"}
+        c = {"email": "tres@example.com", "workspace_id": "w"}
+        with _env(**{FLAG: "uno@example.com,DOS@example.com"}):
+            self.assertEqual(lc.history_days_for_mailbox(_Client(), a), -1)
+            self.assertEqual(lc.history_days_for_mailbox(_Client(), b), -1)
+            self.assertEqual(lc.history_days_for_mailbox(_Client(), c), 180)
+        # Quitar un correo de la variable lo regresa a su ventana normal.
+        with _env(**{FLAG: "uno@example.com"}):
+            self.assertEqual(lc.history_days_for_mailbox(_Client(), b), 180)
+        with _env(**{FLAG: ""}):
+            self.assertEqual(lc.history_days_for_mailbox(_Client(), a), 180)
