@@ -143,9 +143,13 @@ def gmail_headers(
     sleep = sleep or time.sleep
     clock = clock or time.monotonic
     started = clock()
-    start = datetime.now(timezone.utc) - timedelta(days=days)
     service = _service(credentials)
-    ids, total = gmail_list_ids(service, f"after:{int(start.timestamp())} {EXCLUDED_QUERY}".strip(), limit)
+    if int(days) < 0:  # historial sin límite: sin filtro de fecha
+        query = EXCLUDED_QUERY
+    else:
+        start = datetime.now(timezone.utc) - timedelta(days=days)
+        query = f"after:{int(start.timestamp())} {EXCLUDED_QUERY}".strip()
+    ids, total = gmail_list_ids(service, query, limit)
     out: dict[str, tuple[str, str, list[str]]] = {}
     permanent: set[str] = set()
     pending = list(ids)
@@ -218,8 +222,11 @@ def imap_headers(address: str, secret: str, *, oauth: bool, mailbox_provider: st
     out: list[tuple[str, str, list[str]]] = []
     try:
         _select_folder(client, "INBOX", mailbox_provider)  # readonly=True
-        since = datetime.now(timezone.utc) - timedelta(days=days)
-        uids = _uid_search(client, "SINCE", imap_search_date(since))[-limit:]
+        if int(days) < 0:  # historial sin límite: sin filtro de fecha
+            uids = _uid_search(client, "ALL")[-limit:]
+        else:
+            since = datetime.now(timezone.utc) - timedelta(days=days)
+            uids = _uid_search(client, "SINCE", imap_search_date(since))[-limit:]
         if uids:
             status, data = client.uid("FETCH", ",".join(uids), "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])")
             if status == "OK":
@@ -243,16 +250,18 @@ def microsoft_headers(account: dict[str, Any], days: int, limit: int = SAMPLE_SI
         graph_address,
     )
 
-    since = datetime.now(timezone.utc) - timedelta(days=days)
+    params: dict[str, str] = {
+        "$select": "from,subject",
+        "$top": str(min(limit, 999)),
+        "$orderby": "receivedDateTime desc",
+    }
+    if int(days) >= 0:
+        since = datetime.now(timezone.utc) - timedelta(days=days)
+        params["$filter"] = f"receivedDateTime ge {_graph_since(since)}"
     payload = _graph_get_with_refresh(
         account,
         f"{MICROSOFT_GRAPH_BASE}/me/mailFolders/inbox/messages",
-        params={
-            "$select": "from,subject",
-            "$top": str(min(limit, 999)),
-            "$filter": f"receivedDateTime ge {_graph_since(since)}",
-            "$orderby": "receivedDateTime desc",
-        },
+        params=params,
     )
     return [
         (graph_address(row.get("from")), str(row.get("subject") or ""), [])

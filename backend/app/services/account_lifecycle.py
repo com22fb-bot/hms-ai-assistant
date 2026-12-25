@@ -103,6 +103,35 @@ def protected_history_days() -> int:
     return max(1, parsed)
 
 
+IMAP_UNLIMITED_HISTORY_ENV = "IMAP_UNLIMITED_HISTORY_EMAILS"
+
+
+def unlimited_history_mailbox_emails() -> set[str]:
+    """Buzones con historial sin límite, configurados por entorno.
+
+    ``IMAP_UNLIMITED_HISTORY_EMAILS``: lista separada por comas de correos de
+    buzón (se comparan en minúsculas). Por defecto vacía: ninguna cuenta cambia.
+    Se compara contra el correo del buzón conectado, no contra el perfil.
+    """
+    raw = os.getenv(IMAP_UNLIMITED_HISTORY_ENV, "")
+    return {part.strip().lower() for part in raw.split(",") if part.strip()}
+
+
+def history_days_for_mailbox(client: Any, account: dict[str, Any] | None) -> int:
+    """Ventana de importación de UN buzón.
+
+    Si el correo del buzón está en ``IMAP_UNLIMITED_HISTORY_EMAILS`` devuelve -1
+    (todo el historial, sin filtro de fecha). En cualquier otro caso conserva la
+    ventana del workspace (plan, cuentas protegidas u override). Reversible:
+    basta quitar el correo de la variable.
+    """
+    mailbox = str((account or {}).get("email") or "").strip().lower()
+    if mailbox and mailbox in unlimited_history_mailbox_emails():
+        logger.info("unlimited history flag applied to mailbox account")
+        return UNLIMITED_HISTORY_DAYS
+    return history_days_for_workspace(client, str((account or {}).get("workspace_id") or ""))
+
+
 # ------------------------------------------------------------------ ventana
 def history_days_for_plan(plan_code: str | None) -> int:
     return ANNUAL_HISTORY_DAYS if (plan_code or "").strip().lower() in {"annual", "complimentary"} else MONTHLY_HISTORY_DAYS

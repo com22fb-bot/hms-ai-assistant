@@ -21,7 +21,7 @@ from app.services.gmail_full_sync import sync_gmail_page
 from app.services.gmail_import_inventory import initial_import_snapshot
 from app.services.oauth_storage import OAuthStorage
 from app.database.supabase import get_supabase_client
-from app.services.account_lifecycle import history_days_for_workspace
+from app.services.account_lifecycle import history_days_for_mailbox
 from app.services.imap_provider import APP_PASSWORD_IMAP_PROVIDERS
 from app.services.icloud_imap import (
     IcloudImapError,
@@ -816,8 +816,9 @@ def start_guided_import(
             )
 
         # Ventana por plan: mensual/prueba 90 días, anual 6 meses.
-        plan_history_days = history_days_for_workspace(
-            get_supabase_client(), workspace_id
+        # Bandera por buzón IMAP_UNLIMITED_HISTORY_EMAILS (-1); si no, ventana del plan.
+        plan_history_days = history_days_for_mailbox(
+            get_supabase_client(), account
         )
 
         if is_icloud_provider(account):
