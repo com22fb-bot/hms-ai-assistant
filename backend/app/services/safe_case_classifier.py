@@ -4,6 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 import logging
 import os
 import re
+import threading
+import time
 import uuid
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -86,8 +88,10 @@ SECURITY_DIRECT_PATTERNS = tuple(
         r"\bpermitiste\s+que\s+[^.\n]{1,60}\s+acceda\s+a\b",
         r"\byou\s+(?:granted|allowed)\s+[^.\n]{1,60}\s+access\s+to\s+your\s+(?:google\s+)?account\b",
         r"\b(?:fine-grained\s+)?personal\s+access\s+token\b[^\n]{0,60}\badded\s+to\s+your\s+account\b",
-        r"\bthird-?party\s+oauth\s+application\b[^\n]{0,60}\badded\s+to\s+your\s+account\b",
+        r"\bthird-?party\s+(?:oauth|github)\s+application\b[^\n]{0,80}\b(?:added\s+to|authorized\s+(?:for|on|to\s+access))\s+your\s+account\b",
         r"\bplease\s+review\s+this\s+sign[- ]?in\b",
+        r"\bdispositivo\s+no\s+reconocido(?:\s+detectado)?\b",
+        r"\bunrecognized\s+device(?:\s+detected)?\b",
         r"\bsecurity\s+disclosure\b[^\n]{0,60}\brotate\s+(?:your\s+)?credentials?\b",
         r"\b(?:urgent\s+)?security\s+update\b[^\n]{0,60}\b(?:workspace|account)\s+may\s+be\s+at\s+risk\b",
         r"\bsecurity\s+incident\s+affecting\s+your\b",
@@ -159,7 +163,8 @@ _SEC_ASSERTION = re.compile(
     r"(?:detected|noticed|blocked|observed)\s+(?:a|an|some|unusual|suspicious)|"
     r"there\s+(?:was|were|has\s+been)|"
     r"(?:hemos\s+)?(?:detectamos|detectado|notamos|observamos|identificamos|bloqueamos|registramos)|"
-    r"se\s+detect[oó]|hubo|someone\s+(?:tried|signed|logged|used)|alguien\s+(?:intent[oó]|inici[oó]|us[oó]))\b",
+    r"se\s+detect[oó]|hubo|someone\s+(?:tried|signed|logged|used)|alguien\s+(?:intent[oó]|inici[oó]|us[oó])|"
+    r"unrecognized\s+device\s+detected|dispositivo\s+no\s+reconocido\s+detectado)\b",
     re.IGNORECASE,
 )
 _SEC_USER_ACTION = re.compile(
@@ -227,7 +232,8 @@ def _sender_promotional_context(sender: str, labels: set[str] | None) -> bool:
 
 _SEC_RISK_OBJECT = re.compile(
     r"\b(?:suspicious|unusual|unrecognized|new\s+(?:sign-?in|login|device)|sign-?in|log-?in|login\s+attempt|password|"
-    r"sospechos[oa]|inusual|desconocid[oa]|inicio\s+de\s+sesi[oó]n|intento\s+de\s+acceso|acceso\s+no\s+autorizado|contrase[nñ]a|"
+    r"sospechos[oa]|inusual|desconocid[oa]|no\s+reconocid[oa]|dispositivo\s+no\s+reconocido|"
+    r"inicio\s+de\s+sesi[oó]n|intento\s+de\s+acceso|acceso\s+no\s+autorizado|contrase[nñ]a|"
     r"nuevo\s+dispositivo|unauthori[sz]ed|compromised|comprometid[oa])\b",
     re.IGNORECASE,
 )
@@ -242,8 +248,8 @@ def _risk_assertion(text: str) -> bool:
     excepción de "alerta" (hallazgo del DRY-RUN comparativo del 30-nov-2026).
     """
     for match in _SEC_ASSERTION.finditer(text):
-        _, after = _clause_around(text, match.start(), match.end())
-        window = after[:160]
+        before, after = _clause_around(text, match.start(), match.end())
+        window = f"{before[-120:]} {match.group(0)} {after[:160]}"
         if _SEC_INACTIVITY.search(window):
             continue
         if _SEC_RISK_OBJECT.search(window):
@@ -744,7 +750,7 @@ def classify_message(
     # "cargos"). Va después de la alerta de seguridad real y antes de los avisos
     # de banco/seguridad que lo ocultaban. Un correo de promociones no cuenta.
     if (
-        payment_failed(short_text)
+        payment_failed(short_text, sender=sender, subject=subject)
         and "CATEGORY_PROMOTIONS" not in labels
         # Un comprobante saldado ("Pago recibido… Pagada") manda sobre el asunto
         # "Cargo fallido": no reabre la obligación (L9 / E04).
@@ -760,7 +766,7 @@ def classify_message(
     # Paquete G (B1): servicio por pausarse/suspenderse o prueba por vencer/terminada
     # evaluado antes de social y remitente automatizado.
     if (
-        service_pause_or_trial_alert(short_text)
+        service_pause_or_trial_alert(short_text, sender=sender, subject=subject)
         and "CATEGORY_PROMOTIONS" not in labels
         and receipt_kind(short_text) not in RECEIPT_SETTLED_KINDS
     ):
@@ -1107,14 +1113,115 @@ def batch_classify_enabled() -> bool:
 
 
 def batch_commit_workers() -> int:
-    """Paquete G (A2): hilos concurrentes para commit_fenced de mensajes sin caso (1..16)."""
+    """Paquete G + G2: hilos concurrentes con cliente HTTP aislado por hilo (1..16)."""
     raw = os.getenv("BATCH_CLASSIFY_COMMIT_WORKERS", "").strip()
     if raw:
         try:
             return min(max(int(raw), 1), 16)
         except ValueError:
             pass
-    return 8
+    return 6
+
+
+def _make_worker_client(base_client: Any) -> Any:
+    """Paquete G2: crea un cliente Supabase/HTTP propio por worker para no compartir httpx entre hilos."""
+    factory = getattr(base_client, "new_worker_client", None)
+    if callable(factory):
+        return factory()
+    url = getattr(base_client, "supabase_url", None)
+    key = getattr(base_client, "supabase_key", None)
+    if isinstance(url, str) and isinstance(key, str) and url and key:
+        from supabase import create_client
+        from supabase.lib.client_options import SyncClientOptions
+        from app.database.supabase import _keep_admin_on_service_key
+
+        worker_client = create_client(
+            url,
+            key,
+            options=SyncClientOptions(
+                auto_refresh_token=False,
+                persist_session=False,
+            ),
+        )
+        _keep_admin_on_service_key(worker_client)
+        return worker_client
+    return base_client
+
+
+def _close_worker_client(worker_client: Any, base_client: Any) -> None:
+    """Cierra limpiamente las sesiones HTTP del cliente de worker si es una instancia aparte."""
+    if worker_client is None or worker_client is base_client:
+        return
+    closer = getattr(worker_client, "close", None)
+    if callable(closer):
+        try:
+            closer()
+        except Exception:
+            pass
+    for attr in ("postgrest", "auth"):
+        sub = getattr(worker_client, attr, None)
+        if sub is None:
+            continue
+        for sess_attr in ("session", "_http_client"):
+            sess = getattr(sub, sess_attr, None)
+            if sess is not None and callable(getattr(sess, "close", None)):
+                try:
+                    sess.close()
+                except Exception:
+                    pass
+
+
+def _is_message_already_committed(client: Any, message_id: str, token: str) -> str:
+    """Verifica en BD el estado real de un mensaje tras un error transitorio de transporte.
+
+    Devuelve:
+      - "committed": la RPC sí guardó case_processed=True en el servidor.
+      - "held": el mensaje sigue reclamado por este trabajador (se puede reintentar).
+      - "lost": otro trabajador tomó la reclamación.
+      - "unknown": no se pudo consultar.
+    """
+    try:
+        resp = (
+            client.table("communication_messages")
+            .select("id,case_processed,triage_reason")
+            .eq("id", str(message_id))
+            .limit(1)
+            .execute()
+        )
+        rows = getattr(resp, "data", None) or []
+        if not rows or not isinstance(rows[0], dict):
+            return "unknown"
+        row = rows[0]
+        if row.get("case_processed") is True:
+            return "committed"
+        if str(row.get("triage_reason") or "") == str(token):
+            return "held"
+        return "lost"
+    except Exception:
+        return "unknown"
+
+
+def _release_message_claim(client: Any, message_id: str, token: str) -> bool:
+    """Paquete G2: libera explícitamente la reserva 'classifying' si este worker aún posee el testigo."""
+    try:
+        (
+            client.table("communication_messages")
+            .update(
+                {
+                    "triage_category": None,
+                    "triage_reason": None,
+                    "triaged_at": None,
+                },
+                returning=ReturnMethod.minimal,
+            )
+            .eq("id", str(message_id))
+            .eq("triage_reason", token)
+            .eq("case_processed", False)
+            .execute()
+        )
+        return True
+    except Exception:
+        return False
 
 
 def _claim_messages_batch(client: Any, message_ids: list[str]) -> dict[str, str] | None:
@@ -1238,12 +1345,21 @@ def _find_case_in_preloaded(
     sender_email: str | None,
     evidence_text: str | None,
     received_at: str | None,
+    event_key: str | None = None,
+    legacy_event_key: str | None = None,
+    window_days: int = 7,
+    recipient_emails: list[str] | None = None,
+    own_reply_parent: str | None = None,
+    is_outbound: bool = False,
 ) -> dict[str, Any] | None:
-    """Paquete G (A2): resolución en memoria sobre casos abiertos precargados del lote."""
+    """Paquete G + G2: resolución en memoria con paridad completa con _find_case_for_message."""
     from app.services.case_engine import (
+        _event_recipients_compatible,
         _has_corroborating_evidence,
+        _outbound_matches_case_recipient,
         _sort_case_candidates,
         _tag,
+        event_domain,
         parse_timestamp,
     )
     from app.services.motor_paquete_d import matter_corroborates_case
@@ -1260,21 +1376,55 @@ def _find_case_in_preloaded(
         if t_matches:
             return _tag(_sort_case_candidates(t_matches)[0], "thread")
 
-    if reply_ids and reply_case_map:
-        for rid in reply_ids:
+    if reply_case_map:
+        lookup_ids = list(reply_ids or [])
+        if own_reply_parent and str(own_reply_parent).strip():
+            lookup_ids.append(str(own_reply_parent))
+        for rid in lookup_ids:
             clean = str(rid or "").strip().strip("<>")
+            if not clean:
+                continue
             found = reply_case_map.get(clean) or reply_case_map.get(f"<{clean}>")
             if found is not None:
                 return _tag(found, "reply_headers")
 
-    if normalized_subject and sender_email and evidence_text:
+    if event_key:
+        anchor = parse_timestamp(received_at)
+        if anchor is not None:
+            window = timedelta(days=window_days)
+            keys = [event_key] + (
+                [legacy_event_key] if legacy_event_key and legacy_event_key != event_key else []
+            )
+            message_domain = event_domain(sender_email)
+            for key in keys:
+                ek_matches = [
+                    c for c in open_cases
+                    if str(c.get("workspace_id") or "") == str(workspace_id)
+                    and isinstance(c.get("metadata"), dict)
+                    and str(c["metadata"].get("event_key") or "") == str(key)
+                ]
+                for candidate in _sort_case_candidates(ek_matches):
+                    last = parse_timestamp(candidate.get("last_activity_at"))
+                    opened = parse_timestamp(candidate.get("opened_at")) or last
+                    if last is None or opened is None or not (opened - window <= anchor <= last + window):
+                        continue
+                    if key != event_key:
+                        if not message_domain or event_domain(candidate.get("requester_email")) != message_domain:
+                            continue
+                    if not _event_recipients_compatible(candidate, account_id, recipient_emails):
+                        continue
+                    return _tag(candidate, "event_key")
+
+    if normalized_subject and ((sender_email and evidence_text) or (is_outbound and recipient_emails)):
         s_matches = [
             c for c in open_cases
             if str(c.get("workspace_id") or "") == str(workspace_id)
             and str(c.get("normalized_subject") or "") == str(normalized_subject)
         ]
         for candidate in _sort_case_candidates(s_matches):
-            if _has_corroborating_evidence(candidate, sender_email, evidence_text):
+            if is_outbound and _outbound_matches_case_recipient(candidate, recipient_emails, normalized_subject):
+                return _tag(candidate, "subject_corroborated")
+            if sender_email and evidence_text and _has_corroborating_evidence(candidate, sender_email, evidence_text):
                 return _tag(candidate, "subject_corroborated")
 
     if m3_matter_grouping_enabled() and sender_email and evidence_text:
@@ -1320,13 +1470,18 @@ def _preload_reply_case_map(
     if not unique_rids:
         return {}
     try:
-        parent_msgs = _rows(
-            client.table("communication_messages")
-            .select("id,internet_message_id")
-            .eq("account_id", account_id)
-            .in_("internet_message_id", unique_rids[:200])
-            .execute()
-        )
+        parent_msgs: list[dict[str, Any]] = []
+        for idx in range(0, len(unique_rids), 200):
+            chunk = unique_rids[idx : idx + 200]
+            parent_msgs.extend(
+                _rows(
+                    client.table("communication_messages")
+                    .select("id,internet_message_id")
+                    .eq("account_id", account_id)
+                    .in_("internet_message_id", chunk)
+                    .execute()
+                )
+            )
         if not parent_msgs:
             return {}
         mid_by_id = {
@@ -1542,10 +1697,13 @@ def classify_pending_messages(
     oldest_first: bool = False,
 ) -> dict[str, Any]:
     from app.services.case_engine import (
+        _event_recipient_list,
         _find_case_for_message,
         _rows,
         _sender_parts,
+        event_key_for,
         is_thread_case_unique_violation,
+        legacy_event_key_for,
         message_reply_ids,
         normalize_subject,
         process_message,
@@ -1738,6 +1896,23 @@ def classify_pending_messages(
                     normalized_subject = normalize_subject(
                         str(message.get("subject") or "")
                     )
+                    msg_sender_email = _sender_parts(message.get("sender"))[1]
+                    msg_recipients = _event_recipient_list(message)
+                    evidence_text = f"{message.get('subject') or ''}\n{message.get('body_text') or message.get('snippet') or ''}"
+                    msg_is_outbound = _message_direction(message) == "outbound"
+                    own_reply_parent = message.get("in_reply_to") if msg_is_outbound else None
+                    msg_event = event_key_for(
+                        msg_sender_email,
+                        evidence_text,
+                        recipient_emails=msg_recipients,
+                    )
+                    msg_event_key = msg_event[0] if msg_event else None
+                    msg_window_days = msg_event[1] if msg_event else 7
+                    msg_legacy_event_key = (
+                        legacy_event_key_for(msg_sender_email, evidence_text)
+                        if msg_event_key
+                        else None
+                    )
                     if (
                         use_batch
                         and attempt == 0
@@ -1752,9 +1927,15 @@ def classify_pending_messages(
                             thread_id=msg_thread_id,
                             normalized_subject=normalized_subject,
                             reply_ids=message_reply_ids(message),
-                            sender_email=_sender_parts(message.get("sender"))[1],
-                            evidence_text=f"{message.get('subject') or ''}\n{message.get('body_text') or message.get('snippet') or ''}",
+                            sender_email=msg_sender_email,
+                            evidence_text=evidence_text,
                             received_at=message.get("received_at"),
+                            event_key=msg_event_key,
+                            legacy_event_key=msg_legacy_event_key,
+                            window_days=msg_window_days,
+                            recipient_emails=msg_recipients,
+                            own_reply_parent=own_reply_parent,
+                            is_outbound=msg_is_outbound,
                         )
                     else:
                         existing_case = _find_case_for_message(
@@ -1763,14 +1944,16 @@ def classify_pending_messages(
                             thread_id=msg_thread_id,
                             normalized_subject=normalized_subject,
                             workspace_id=workspace_id,
+                            event_key=msg_event_key,
+                            received_at=message.get("received_at"),
+                            window_days=msg_window_days,
                             reply_ids=message_reply_ids(message),
-                            sender_email=_sender_parts(message.get("sender"))[1],
-                            evidence_text=f"{message.get('subject') or ''}\n{message.get('body_text') or message.get('snippet') or ''}",
-                            own_reply_parent=(
-                                message.get("in_reply_to")
-                                if _message_direction(message) == "outbound"
-                                else None
-                            ),
+                            sender_email=msg_sender_email,
+                            evidence_text=evidence_text,
+                            recipient_emails=msg_recipients,
+                            legacy_event_key=msg_legacy_event_key,
+                            own_reply_parent=own_reply_parent,
+                            is_outbound=msg_is_outbound,
                         )
                     has_reply = (
                         outbound_has_later_reply(
@@ -1824,8 +2007,9 @@ def classify_pending_messages(
                         actionable = False
                         category = "review"
                         reason = "Suprimido por aprendizaje del usuario (K5: cancelar ensena)."
+                    case_row: dict[str, Any] | None = None
                     if actionable:
-                        _, result = process_message(
+                        case_row, result = process_message(
                             client=wclient,
                             workspace_id=workspace_id,
                             account_id=account_id,
@@ -1886,12 +2070,37 @@ def classify_pending_messages(
                             continue
                         raise
 
-                    if outcome == "created":
-                        created_cases += 1
-                        cache_dirty = True
-                    elif outcome == "linked":
-                        linked_cases += 1
-                        cache_dirty = True
+                    if outcome in {"created", "linked"}:
+                        if outcome == "created":
+                            created_cases += 1
+                        else:
+                            linked_cases += 1
+                        # Paquete G2: mantener sincronizado el caché precargado en memoria
+                        # para que el 2.º mensaje del mismo tema/hilo en el mismo lote lo encuentre.
+                        if (
+                            preloaded_open_cases is not None
+                            and isinstance(case_row, dict)
+                            and case_row.get("id")
+                        ):
+                            cid_str = str(case_row["id"])
+                            replaced = False
+                            for idx_oc, oc in enumerate(preloaded_open_cases):
+                                if str(oc.get("id") or "") == cid_str:
+                                    preloaded_open_cases[idx_oc] = case_row
+                                    replaced = True
+                                    break
+                            if not replaced:
+                                preloaded_open_cases.append(case_row)
+                            for raw_mid in (
+                                message.get("internet_message_id"),
+                                message.get("rfc_message_id"),
+                            ):
+                                clean_mid = str(raw_mid or "").strip().strip("<>")
+                                if clean_mid:
+                                    reply_case_map[clean_mid] = case_row
+                                    reply_case_map[f"<{clean_mid}>"] = case_row
+                        else:
+                            cache_dirty = True
                     else:
                         without_case += 1
                         if k5_ai_assist_enabled() and category in {"review", "informational"}:
@@ -1956,8 +2165,8 @@ def classify_pending_messages(
                 errors -= 1
                 continue
             except Exception:
-                # RPC no disponible o error de red: nada se escribió; el mensaje
-                # queda reclamado y se recupera al vencer el lease (falla cerrado).
+                # Paquete G2: liberar la reserva para no dejar el mensaje atorado en 'classifying'.
+                _release_message_claim(client, str(message["id"]), claim_token)
                 logger.warning("conc01: no se pudo registrar el error de %s", message.get("id"))
                 continue
             categories["review" if final else RETRY_CATEGORY] += 1
@@ -1976,31 +2185,73 @@ def classify_pending_messages(
                 )
 
     if pending_without_case:
+        thread_local = threading.local()
+        created_worker_clients: list[Any] = []
+        created_lock = threading.Lock()
+        workers = min(batch_commit_workers(), len(pending_without_case))
+
+        def _get_thread_client() -> Any:
+            if workers <= 1:
+                return client
+            wc = getattr(thread_local, "client", None)
+            if wc is None:
+                wc = _make_worker_client(client)
+                thread_local.client = wc
+                if wc is not client:
+                    with created_lock:
+                        created_worker_clients.append(wc)
+            return wc
+
         def _commit_one_without_case(
             item: tuple[dict[str, Any], str, list[dict[str, Any]], str]
         ) -> tuple[str, dict[str, Any], str, Exception | None]:
             msg, tok, ops, cat = item
-            try:
-                commit_fenced(
-                    client,
-                    str(msg["id"]),
-                    tok,
-                    ops,
-                    workspace_id=workspace_id,
-                    account_id=account_id,
-                )
-                return ("ok", msg, cat, None)
-            except ClaimLost as cl_err:
-                return ("lost", msg, cat, cl_err)
-            except Exception as exc:
-                return ("error", msg, cat, exc)
+            msg_id = str(msg["id"])
+            wc = _get_thread_client()
+            last_exc: Exception | None = None
+            max_attempts = 3
+            for retry_idx in range(max_attempts):
+                try:
+                    commit_fenced(
+                        wc,
+                        msg_id,
+                        tok,
+                        ops,
+                        workspace_id=workspace_id,
+                        account_id=account_id,
+                    )
+                    return ("ok", msg, cat, None)
+                except ClaimLost as cl_err:
+                    # Si un intento previo falló en transporte pero SÍ guardó en Postgres,
+                    # el reintento recibe ClaimLost: verificar antes de marcar 'lost'.
+                    if retry_idx > 0 and _is_message_already_committed(wc, msg_id, tok) == "committed":
+                        return ("ok", msg, cat, None)
+                    return ("lost", msg, cat, cl_err)
+                except Exception as exc:
+                    last_exc = exc
+                    state = _is_message_already_committed(wc, msg_id, tok)
+                    if state == "committed":
+                        return ("ok", msg, cat, None)
+                    if state == "lost":
+                        return ("lost", msg, cat, None)
+                    if retry_idx + 1 < max_attempts:
+                        time.sleep(0.08 * (retry_idx + 1))
+                        continue
+            # Fallo persistente tras reintentos: liberar la reserva explícitamente
+            # para no dejar nunca el mensaje atorado en 'classifying'.
+            if not _release_message_claim(wc, msg_id, tok):
+                _release_message_claim(client, msg_id, tok)
+            return ("error", msg, cat, last_exc)
 
-        workers = min(batch_commit_workers(), len(pending_without_case))
-        if workers > 1:
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                batch_results = list(pool.map(_commit_one_without_case, pending_without_case))
-        else:
-            batch_results = [_commit_one_without_case(item) for item in pending_without_case]
+        try:
+            if workers > 1:
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    batch_results = list(pool.map(_commit_one_without_case, pending_without_case))
+            else:
+                batch_results = [_commit_one_without_case(item) for item in pending_without_case]
+        finally:
+            for wc in created_worker_clients:
+                _close_worker_client(wc, client)
 
         for status_tag, msg, cat, exc in batch_results:
             if status_tag == "ok":

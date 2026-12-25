@@ -730,7 +730,7 @@ def should_rescue_spam_message(
     subject = str(message.get("subject") or "")
     body = str(message.get("body_text") or message.get("snippet") or "")
     short_text = f"{subject}\n{body[:1600]}".lower()
-    if payment_failed(short_text):
+    if payment_failed(short_text, sender=sender, subject=subject):
         return True
     return False
 

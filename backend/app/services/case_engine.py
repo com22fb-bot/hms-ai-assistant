@@ -127,7 +127,7 @@ from datetime import timedelta as _td
 
 _SECURITY_RE = _re.compile(
     r"(alerta de seguridad|security alert|nuevo inicio de sesi[oó]n|new sign-?in|"
-    r"nuevo dispositivo|new device|actividad (inusual|sospechosa)|unusual activity|"
+    r"nuevo dispositivo|new device|dispositivo no reconocido|unrecognized device|actividad (inusual|sospechosa)|unusual activity|"
     r"suspicious (activity|sign)|alerte de s[eé]curit[eé]|avviso di sicurezza|alerta de seguran[cç]a|"
     r"contrase[nñ]a (se ha )?(cambiado|actualizado)|password (changed|was changed|reset))",
     _re.I,
@@ -144,10 +144,11 @@ _GENERIC_LABELS = {"mail", "email", "accounts", "account", "noreply", "no-reply"
 _SECOND_LEVEL = {"com", "co", "net", "org", "gob", "gov", "edu", "ac"}
 EVENT_WINDOW_DAYS = {
     "security_alert": 7,
-    "security_access": 30,
-    "security_token": 30,
+    "security_access": 180,
+    "security_token": 180,
     "security_disclosure": 30,
     "ops_alert": 14,
+    "trial_alert": 90,
     "verification_code": 1,
     "payment_failed": 14,
 }
@@ -162,7 +163,8 @@ _SECURITY_TARGET_EMAIL_RE = _re.compile(
     r"(?:para|for)\s+([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})", _re.I
 )
 _GITHUB_TOKEN_OAUTH_RE = _re.compile(
-    r"\b(?:(?:fine-grained\s+)?personal\s+access\s+token|third-?party\s+oauth\s+application)\b[^\n]{0,60}\badded\s+to\s+your\s+account\b",
+    r"\b(?:(?:fine-grained\s+)?personal\s+access\s+token|third-?party\s+(?:oauth|github)\s+application)\b"
+    r"[^\n]{0,80}\b(?:added\s+to|authorized\s+(?:for|on|to\s+access)|created\s+(?:for|on))\s+your\s+account\b",
     _re.I,
 )
 _SECURITY_DISCLOSURE_RE = _re.compile(
@@ -223,7 +225,16 @@ def event_domain(email: str | None) -> str:
     return EVENT_DOMAIN_ALIASES.get(domain, domain)
 
 
-def event_topic(text: str) -> str | None:
+_APP_SUFFIX_RE = _re.compile(r"\s+(?:mail|app|bot|web|mobile|client|desktop)$", _re.I)
+
+
+def _normalize_access_app_slug(raw_app: str | None) -> str:
+    cleaned = _re.sub(r"[\"'\u201c\u201d\u2018\u2019]+", "", str(raw_app or "")).strip()
+    stripped = _APP_SUFFIX_RE.sub("", cleaned).strip()
+    return _slug(stripped or cleaned or "app")
+
+
+def event_topic(text: str, *, sender: str | None = None) -> str | None:
     raw = text or ""
     if _CODE_RE.search(raw):
         return "verification_code"
@@ -236,20 +247,27 @@ def event_topic(text: str) -> str | None:
     if _SECURITY_RE.search(raw):
         return "security_alert"
     # P4: reintentos del mismo cobro fallido se agrupan en un solo caso.
-    from app.services.payment_signals import payment_failed
+    from app.services.payment_signals import payment_failed, service_pause_or_trial_alert
 
-    if payment_failed(raw):
+    if payment_failed(raw, sender=sender):
         return "payment_failed"
+    if service_pause_or_trial_alert(raw, sender=sender):
+        return "trial_alert"
     first_line = raw.split("\n", 1)[0]
     if _OPS_ALERT_RE.search(first_line) and not _re.search(r"\[[\w.-]+/[\w.-]+\]", first_line):
         return "ops_alert"
     return None
 
 
-def event_key_for(sender_email: str | None, text: str) -> tuple[str, int] | None:
+def event_key_for(
+    sender_email: str | None,
+    text: str,
+    *,
+    recipient_emails: list[str] | None = None,
+) -> tuple[str, int] | None:
     """Clave de evento por usuario: dominio registrable + tema (D5). Ventana en días."""
     raw = text or ""
-    topic = event_topic(raw)
+    topic = event_topic(raw, sender=sender_email)
     domain = event_domain(sender_email)
     if not topic or not domain:
         return None
@@ -261,16 +279,25 @@ def event_key_for(sender_email: str | None, text: str) -> tuple[str, int] | None
         signature = payment_failed_signature(raw.split("\n", 1)[0])
         return f"{domain}:{topic}:{signature}", EVENT_WINDOW_DAYS[topic]
     if topic == "security_access":
-        # Paquete G: agrupa alertas de acceso OAuth por cuenta + app/proveedor.
+        # Paquete G + G2: agrupa alertas de acceso OAuth por cuenta + app normalizada.
         m_app = _GOOGLE_ACCESS_GRANT_ES_RE.search(raw) or _GOOGLE_ACCESS_GRANT_EN_RE.search(raw)
-        app_slug = _slug(m_app.group(1) if m_app else "app")
-        m_acct = _SECURITY_TARGET_EMAIL_RE.search(raw.split("\n", 1)[0])
-        acct_slug = _slug(m_acct.group(1) if m_acct else "primary", limit=40)
+        app_slug = _normalize_access_app_slug(m_app.group(1) if m_app else "app")
+        m_acct = _SECURITY_TARGET_EMAIL_RE.search(raw[:500])
+        acct_raw = m_acct.group(1) if m_acct else ""
+        if not acct_raw and recipient_emails:
+            for rec in recipient_emails:
+                cleaned_rec = str(rec or "").strip().lower()
+                if "@" in cleaned_rec:
+                    acct_raw = cleaned_rec
+                    break
+        acct_slug = _slug(acct_raw or "primary", limit=40)
         return f"{domain}:security_access:{acct_slug}:{app_slug}", EVENT_WINDOW_DAYS[topic]
     if topic == "security_token":
         return f"{domain}:security_token", EVENT_WINDOW_DAYS[topic]
     if topic == "security_disclosure":
         return f"{domain}:security_disclosure", EVENT_WINDOW_DAYS[topic]
+    if topic == "trial_alert":
+        return f"{domain}:trial_alert", EVENT_WINDOW_DAYS[topic]
     if topic == "ops_alert":
         sig = _slug(raw.split("\n", 1)[0], limit=48)
         return f"{domain}:ops_alert:{sig}", EVENT_WINDOW_DAYS[topic]
@@ -281,9 +308,16 @@ def legacy_event_key_for(sender_email: str | None, text: str) -> str | None:
     """Clave anterior a D5 (marca + tema). Solo para encontrar casos ya abiertos
     con ese formato; el candidato se acepta si su solicitante es del MISMO
     dominio de evento (así x.ai no se une a un caso legado de x.com)."""
-    topic = event_topic(text)
+    topic = event_topic(text, sender=sender_email)
     brand = brand_of_email(sender_email)
-    if not topic or not brand or topic in {"payment_failed", "security_access", "security_token", "security_disclosure", "ops_alert"}:
+    if not topic or not brand or topic in {
+        "payment_failed",
+        "security_access",
+        "security_token",
+        "security_disclosure",
+        "trial_alert",
+        "ops_alert",
+    }:
         # payment_failed es nuevo (P4): no hay casos con el formato anterior.
         return None
     return f"{brand}:{topic}"
@@ -631,6 +665,27 @@ def _find_case_by_event_key(
     return None
 
 
+def _outbound_matches_case_recipient(
+    case: dict[str, Any],
+    recipient_emails: list[str] | None,
+    normalized_subject: str,
+) -> bool:
+    """Paquete G2: vincula seguimientos enviados por el dueño al caso abierto del destinatario."""
+    if not normalized_subject or len(normalized_subject.strip()) < 4:
+        return False
+    requester = str(case.get("requester_email") or "").strip().lower()
+    if not requester or not recipient_emails:
+        return False
+    recs = [str(r or "").strip().lower() for r in recipient_emails if str(r or "").strip()]
+    if requester in recs:
+        return True
+    if len(normalized_subject.strip()) >= 8:
+        req_domain = event_domain(requester)
+        if req_domain and any(event_domain(r) == req_domain for r in recs):
+            return True
+    return False
+
+
 def _find_case_for_message(
     *,
     client: Any,
@@ -647,6 +702,7 @@ def _find_case_for_message(
     recipient_emails: list[str] | None = None,
     legacy_event_key: str | None = None,
     own_reply_parent: str | None = None,
+    is_outbound: bool = False,
 ) -> dict[str, Any] | None:
     """Busca el caso abierto del mismo evento.
 
@@ -725,7 +781,7 @@ def _find_case_for_message(
         if found:
             return _tag(found, "event_key")
 
-    if normalized_subject and sender_email and evidence_text:
+    if normalized_subject and ((sender_email and evidence_text) or (is_outbound and recipient_emails)):
         candidates = _rows(
             client.table("intelligent_cases")
             .select("*")
@@ -740,7 +796,9 @@ def _find_case_for_message(
         for candidate in _sort_case_candidates(candidates):
             if str(candidate.get(scope_column) or "") != str(scope_value or ""):
                 continue
-            if _has_corroborating_evidence(candidate, sender_email, evidence_text):
+            if is_outbound and _outbound_matches_case_recipient(candidate, recipient_emails, normalized_subject):
+                return _tag(candidate, "subject_corroborated")
+            if sender_email and evidence_text and _has_corroborating_evidence(candidate, sender_email, evidence_text):
                 return _tag(candidate, "subject_corroborated")
 
     # 17. M3: agrupar el mismo asunto real aunque cambie el título del correo
@@ -1300,7 +1358,7 @@ def _process_message_unlocked(
         for term in _REMINDER_TERMS
     )
 
-    event = event_key_for(sender_email, text)
+    event = event_key_for(sender_email, text, recipient_emails=_event_recipient_list(message))
     event_key = event[0] if event else None
     if event_key and ":payment_failed:" in event_key:
         case_type = "payment"  # P4: un cobro fallido es un caso de pago
@@ -1331,6 +1389,7 @@ def _process_message_unlocked(
         recipient_emails=_event_recipient_list(message),
         legacy_event_key=legacy_event_key,
         own_reply_parent=message.get("in_reply_to") if direction == "outbound" else None,
+        is_outbound=direction == "outbound",
     )
     link_mechanism = (existing_case or {}).get(LINK_MECHANISM_KEY)
 
@@ -1368,7 +1427,7 @@ def _process_message_unlocked(
 
     # 17. M3: un rechazo/cobro fallido reabre un caso cerrado recientemente del mismo asunto
     reopened_case = False
-    if existing_case is None and _paquete_d_payment_failed(text):
+    if existing_case is None and _paquete_d_payment_failed(text, sender=sender_email, subject=subject):
         from app.services.safe_case_classifier import receipt_kind as _scc_receipt_kind
         if not is_payment_closing_receipt(_scc_receipt_kind(text)):
             resolved_match = _find_resolved_case_for_reopen(
@@ -1576,7 +1635,7 @@ def _process_message_unlocked(
         closing_receipt = (
             m3_matter_grouping_enabled()
             and is_payment_closing_receipt(_scc_receipt_kind(text))
-            and not _paquete_d_payment_failed(text)
+            and not _paquete_d_payment_failed(text, sender=sender_email, subject=subject)
         )
         if reopened_case:
             updates["status"] = "in_progress"
