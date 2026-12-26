@@ -311,8 +311,8 @@ _SERVICE_ES = (
     "- De cada correo importante saca una idea principal clara, con citas exactas, y la convierte en "
     "pendientes: pagos, citas, trámites y avisos.\n"
     "- Es una app web: hoy funciona en el navegador de tu celular o computadora en app.donexto.com. "
-    "La versión instalable con notificaciones viene después.\n"
-    "- Microsoft Outlook y Hotmail funcionan hoy; Gmail, Yahoo e iCloud se están sumando.\n"
+    "Puedes instalarla desde el navegador en Android, iPhone, Windows y Mac.\n"
+    "- Funcionan Gmail, Yahoo, Microsoft Outlook/Hotmail e iCloud.\n"
     f"- {PLAN_NAME}: {PLAN_PRICE_LABEL} al mes ({PLAN_PRICE_EUROPE} en Europa). Te suscribes dentro de la app."
 )
 _SERVICE_EN = (
@@ -321,8 +321,8 @@ _SERVICE_EN = (
     "- Each important email becomes one clear main idea, with exact quotes, turned into to-dos: "
     "bills, appointments, paperwork and alerts.\n"
     "- It is a web app: it works today in your phone or computer browser at app.donexto.com. "
-    "An installable version with notifications comes later.\n"
-    "- Microsoft Outlook and Hotmail work today; Gmail, Yahoo and iCloud are being added.\n"
+    "You can install it from the browser on Android, iPhone, Windows and Mac.\n"
+    "- Gmail, Yahoo, Microsoft Outlook/Hotmail and iCloud work today.\n"
     f"- {PLAN_NAME}: {PLAN_PRICE_LABEL} per month ({PLAN_PRICE_EUROPE} in Europe). You subscribe inside the app."
 )
 
@@ -770,25 +770,21 @@ _RULE_REPLIES_ES = {
         "conectar o cuánto cuesta?"
     ),
     "mobile": (
-        "Te cuento: hoy Donexto es una app web. La abres en app.donexto.com desde el navegador "
-        "de tu celular o de tu computadora (Chrome, Edge, Safari o Firefox) y funciona igual. "
-        "Todavía no está en Play Store ni en App Store. Lo que viene es poder instalarla en la "
-        "pantalla de inicio con notificaciones en Android, iOS, Windows, macOS y Linux; aún no hay "
-        "fecha. Mientras, puedes guardar app.donexto.com como acceso directo en tu celular."
+        'Sí, Donexto es una app web que puedes instalar desde el navegador. Abre app.donexto.com:\n- Android: en Chrome, toca ⋮ › Instalar app o Agregar a pantalla principal.\n- iPhone: en Safari, toca Compartir › Agregar a inicio. Abre Donexto desde ese ícono para activar las notificaciones.\n- Windows: en Chrome o Edge, usa el ícono de instalar de la barra de direcciones.\n- Mac: en Chrome o Edge, usa el ícono de instalar; en Safari, Archivo › Agregar al Dock.\nSi abriste el enlace dentro de WhatsApp u otra app, ábrelo primero en Chrome o Safari. Todavía no está publicada en Google Play Store ni en App Store.'
     ),
     "legal": (
         "Estos son nuestros documentos (México, Estados Unidos y Canadá):\n"
         f"- Privacidad: {PRIVACY_URL} · no vendemos tu correo ni lo usamos para anuncios ni para "
-        "entrenar IA pública; solo lectura y puedes desconectar cuando quieras.\n"
+        "entrenar IA pública; solo lectura y puedes revocar el acceso desde tu proveedor de correo.\n"
         f"- Términos: {TERMS_URL} · Donexto es una capa de atención sobre tu correo, no un "
         "proveedor de correo; puedes darte de baja cuando quieras.\n"
         f"- Cookies: {COOKIES_URL} · solo cookies técnicas de sesión, sin analítica ni píxeles de terceros.\n"
         "Si tienes una duda puntual, escribe a support@donexto.com."
     ),
     "cancel": (
-        "Puedes darte de baja cuando quieras: en la app, Ajustes → Eliminar cuenta, o escribiendo a "
-        "support@donexto.com. Si solo desconectas el buzón, Donexto deja de leerlo; eliminar la "
-        f"cuenta cierra tu usuario y sus datos. Detalles en {PRIVACY_URL}"
+        'Puedes eliminar tu cuenta desde la app en Configuración → Cuenta → Eliminar cuenta, con dos pasos de confirmación, o escribiendo a support@donexto.com. La app no tiene una opción para desconectar el buzón: para quitarle el acceso, revoca el permiso o borra la contraseña de aplicación desde tu proveedor de correo. Detalles en '
+        f"{PRIVACY_URL}"
+        ''
     ),
     "price": (
         f"El {PLAN_NAME} cuesta {PLAN_PRICE_LABEL} al mes ({PLAN_PRICE_EUROPE} en Europa), más o "
@@ -801,13 +797,10 @@ _RULE_REPLIES_ES = {
         "Donexto los convierte en pendientes claros."
     ),
     "providers": (
-        "Hoy funcionan Microsoft Outlook y Hotmail. Gmail, Yahoo e iCloud se están sumando; "
-        "si usas uno de ellos, crea tu cuenta y te avisamos en cuanto quede listo."
+        'Puedes conectar Gmail, Yahoo, Microsoft Outlook/Hotmail e iCloud desde Configuración → Correo → Conectar buzón. Yahoo e iCloud usan una contraseña de aplicación creada en tu proveedor; Gmail puede usar una contraseña de aplicación o la autorización de Google, y Outlook usa la autorización de Microsoft. Donexto solo lee tu correo.'
     ),
     "privacy": (
-        "Donexto lee solo el correo que tú autorizas y en modo de solo lectura: no envía, no borra "
-        "y no mueve mensajes, y no se conecta a bancos, tarjetas ni Amazon. Puedes desconectar el "
-        "buzón cuando quieras."
+        'Donexto lee solo el correo que tú autorizas y en modo de solo lectura: no envía, no borra y no mueve mensajes, y no se conecta a bancos, tarjetas ni Amazon. La app no tiene una opción para desconectar el buzón; puedes revocar el acceso desde tu proveedor de correo o eliminar tu cuenta en Configuración → Cuenta.'
     ),
     "start": (
         "Para empezar entra a app.donexto.com, crea tu cuenta y conecta tu correo. "
@@ -827,25 +820,21 @@ _RULE_REPLIES_EN = {
         "know which devices it runs on, which mailboxes you can connect, or the price?"
     ),
     "mobile": (
-        "Here is where it stands: today Donexto is a web app: open app.donexto.com in your phone or computer "
-        "browser (Chrome, Edge, Safari or Firefox) and it works the same. It is not in the Play Store "
-        "or App Store yet. Next comes an installable home-screen version with notifications on "
-        "Android, iOS, Windows, macOS and Linux; there is no date yet. Meanwhile you can save "
-        "app.donexto.com as a shortcut on your phone."
+        'Yes, you can install Donexto from the browser. Open app.donexto.com:\n- Android: in Chrome, tap ⋮ › Install app or Add to Home screen.\n- iPhone: in Safari, tap Share › Add to Home Screen. Open Donexto from that icon to enable notifications.\n- Windows: in Chrome or Edge, use the install icon in the address bar.\n- Mac: in Chrome or Edge, use the install icon; in Safari, File › Add to Dock.\nIf you opened the link inside WhatsApp or another app, first open it in Chrome or Safari. It is not yet published on Google Play or the App Store.'
     ),
     "legal": (
         "Here are our documents (Mexico, United States and Canada):\n"
         f"- Privacy: {PRIVACY_URL} · we do not sell your email or use it for ads or to train "
-        "public AI; read-only, and you can disconnect anytime.\n"
+        "public AI; read-only, and you can revoke access with your email provider.\n"
         f"- Terms: {TERMS_URL} · Donexto is an attention layer over your email, not an email "
         "provider; you can cancel anytime.\n"
         f"- Cookies: {COOKIES_URL} · only essential session cookies, no third-party analytics or pixels.\n"
         "For a specific question, write to support@donexto.com."
     ),
     "cancel": (
-        "You can cancel anytime: in the app, Settings → Delete account, or write to "
-        "support@donexto.com. Disconnecting the mailbox stops reading it; deleting the account "
-        f"closes your user and its data. Details at {PRIVACY_URL}"
+        'You can delete your account in the app under Settings → Account → Delete account, with two confirmation steps, or by writing to support@donexto.com. The app has no option to disconnect the mailbox: to remove access, revoke the permission or delete the app password with your email provider. Details at '
+        f"{PRIVACY_URL}"
+        ''
     ),
     "price": (
         f"The {PLAN_NAME} is {PLAN_PRICE_LABEL} per month ({PLAN_PRICE_EUROPE} in Europe), about what "
@@ -858,12 +847,10 @@ _RULE_REPLIES_EN = {
         "clear to-dos."
     ),
     "providers": (
-        "Microsoft Outlook and Hotmail work today. Gmail, Yahoo and iCloud are being added; "
-        "create your account and we will tell you as soon as yours is ready."
+        'You can connect Gmail, Yahoo, Microsoft Outlook/Hotmail and iCloud from Settings → Mail → Connect mailbox. Yahoo and iCloud use an app password created with your provider; Gmail can use an app password or Google authorization, and Outlook uses Microsoft authorization. Donexto only reads your email.'
     ),
     "privacy": (
-        "Donexto reads only the mailbox you authorize, read-only: it never sends, deletes or moves "
-        "messages, and it does not connect to banks, cards or Amazon. You can disconnect anytime."
+        'Donexto reads only the mailbox you authorize, read-only: it never sends, deletes or moves messages, and it does not connect to banks, cards or Amazon. The app has no option to disconnect the mailbox; you can revoke access with your email provider or delete your account in Settings → Account.'
     ),
     "start": (
         "To start, open app.donexto.com, create your account and connect your mailbox. "

@@ -9,6 +9,8 @@ const es = {
   "navSecurity": "Seguridad",
   "navSettings": "Configuración",
   "navAgenda": "Agenda",
+  "navPending": "Pendientes",
+  "navMail": "Correos",
   "themePayments": "Pagos y cargos",
   "themeOrders": "Pedidos",
   "themeSecurity": "Seguridad",
@@ -71,7 +73,7 @@ const es = {
   "agendaTitle": "Agenda",
   "agendaHint": "Fechas tomadas de tus correos",
   "agendaEmpty": "Sin fechas próximas. Cuando un correo traiga un vencimiento, una entrega o una cita, aparece aquí.",
-  "agendaOff": "Por ahora la agenda muestra las fechas que ya conocen tus casos. La lectura de fechas de todos tus correos se activa al publicar.",
+  "agendaOff": "La agenda muestra las fechas de tus casos guardados.",
   "bucket_overdue": "Vencido",
   "bucket_today": "Hoy",
   "bucket_tomorrow": "Mañana",
@@ -117,6 +119,8 @@ const en: Record<DashKey, string> = {
   "navSecurity": "Security",
   "navSettings": "Settings",
   "navAgenda": "Agenda",
+  "navPending": "To-dos",
+  "navMail": "Mail",
   "themePayments": "Payments",
   "themeOrders": "Orders",
   "themeSecurity": "Security",
@@ -179,7 +183,7 @@ const en: Record<DashKey, string> = {
   "agendaTitle": "Agenda",
   "agendaHint": "Dates taken from your email",
   "agendaEmpty": "No upcoming dates. When an email brings a due date, a delivery or an appointment, it shows up here.",
-  "agendaOff": "For now the agenda shows the dates your cases already know. Reading dates from all your email turns on at release.",
+  "agendaOff": "The agenda shows the dates from your saved cases.",
   "bucket_overdue": "Overdue",
   "bucket_today": "Today",
   "bucket_tomorrow": "Tomorrow",
@@ -215,9 +219,9 @@ const en: Record<DashKey, string> = {
   "ruleSaved": "Done: I will always alert you about {sender}."
 };
 
-const fr: Partial<Record<DashKey, string>> = { navToday: "Aujourd’hui", navCategories: "Catégories", navPayments: "Paiements", navOrders: "Commandes", navSecurity: "Sécurité", navSettings: "Réglages", navAgenda: "Agenda" };
-const it: Partial<Record<DashKey, string>> = { navToday: "Oggi", navCategories: "Categorie", navPayments: "Pagamenti", navOrders: "Ordini", navSecurity: "Sicurezza", navSettings: "Impostazioni", navAgenda: "Agenda" };
-const pt: Partial<Record<DashKey, string>> = { navToday: "Hoje", navCategories: "Categorias", navPayments: "Pagamentos", navOrders: "Pedidos", navSecurity: "Segurança", navSettings: "Configurações", navAgenda: "Agenda" };
+const fr: Partial<Record<DashKey, string>> = { navPending: "À faire", navMail: "E-mails", navToday: "Aujourd’hui", navCategories: "Catégories", navPayments: "Paiements", navOrders: "Commandes", navSecurity: "Sécurité", navSettings: "Réglages", navAgenda: "Agenda" };
+const it: Partial<Record<DashKey, string>> = { navPending: "Da fare", navMail: "Email", navToday: "Oggi", navCategories: "Categorie", navPayments: "Pagamenti", navOrders: "Ordini", navSecurity: "Sicurezza", navSettings: "Impostazioni", navAgenda: "Agenda" };
+const pt: Partial<Record<DashKey, string>> = { navPending: "Pendências", navMail: "E-mails", navToday: "Hoje", navCategories: "Categorias", navPayments: "Pagamentos", navOrders: "Pedidos", navSecurity: "Segurança", navSettings: "Configurações", navAgenda: "Agenda" };
 
 const packs: Record<AppLanguage, Partial<Record<DashKey, string>>> = { es, en, fr, it, pt };
 

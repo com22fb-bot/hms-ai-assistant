@@ -1,58 +1,65 @@
 "use client";
 
 /**
- * Tablero A+C: Bandeja de acción (A) + Asistente proactivo (C), con la agenda
- * a la derecha y "Categorías". Mismo patrón en todas las secciones:
- * lista → detalle (Abrir) → Hecho / Posponer.
+ * Tablero Paquete I: una sola lista por urgencia, Pendientes con filtros,
+ * Categorías completas y Alertas unificadas. La agenda sigue a la derecha.
  */
 import { useState } from "react";
-import { Ban, CalendarDays, Check, ChevronLeft, ChevronRight, Clock, RefreshCw, Sparkles, Volume2, X } from "lucide-react";
+import { Ban, CalendarDays, Check, ChevronLeft, ChevronRight, Clock, MoreHorizontal, RefreshCw, RotateCcw, Sparkles, Volume2, X } from "lucide-react";
 
 import type { DashKey } from "@/lib/nucleo/dashboardCopy";
 import {
-  actionInbox,
   agendaDays,
   categoryGroups,
   currencyOf,
   formatMoney,
   inTransit,
   monthTotals,
-  realNotes,
-  sectionItems,
   stageOf,
-  themeOf,
   type AgendaItem,
-  type Briefing,
   type Currency,
-  type DashView,
   type ListFilter,
   type Suggestion,
-  type ThemeId,
 } from "@/lib/nucleo/dashboardAC";
-import type { LifeAreaId, LifeItem } from "@/lib/nucleo/lifeAreas";
+import {
+  attentionOf,
+  isFamily,
+  isPayment,
+  isHistorical,
+  pendingItems,
+  reasonText,
+  TODAY_BUCKETS,
+  tr,
+  type AlertEntry,
+  type AttentionEntry,
+  type CategoryId,
+  type DownloadIssue,
+  type PendingFilter,
+  type TodayBucket,
+} from "@/lib/nucleo/dashboardV3";
+import { isOpenStatus, LIFE_AREA_IDS, type LifeAreaId, type LifeItem } from "@/lib/nucleo/lifeAreas";
+import type { AlertRule } from "@/lib/nucleo/prefs";
 import type { AppNotification } from "@/lib/nucleo/pushClient";
 
 import "./dashboard-ac.css";
 
 export type DashT = (key: DashKey, vars?: Record<string, string | number>) => string;
 
-type RowActions = {
+export type RowActions = {
   t: DashT;
+  lang: string;
   locale: string;
   areaLabel: (area: LifeAreaId) => string;
   onOpen: (item: LifeItem) => void;
   onDone: (item: LifeItem) => void;
   onSnooze: (item: LifeItem, hours: number) => void;
   onDismiss?: (item: LifeItem) => void;
+  onReopen?: (item: LifeItem) => void;
+  onUnsnooze?: (item: LifeItem) => void;
 };
 
-const THEME_KEY: Record<ThemeId, DashKey> = {
-  payments: "themePayments",
-  orders: "themeOrders",
-  security: "themeSecurity",
-  family: "themeFamily",
-};
-const THEME_VIEW: Record<ThemeId, DashView> = { payments: "payments", orders: "orders", security: "security", family: "categories" };
+const PAGE = 30;
+const SNOOZES: Array<[number, DashKey]> = [[1, "snooze1h"], [15, "snoozeTomorrow"], [72, "snooze3d"]];
 
 function when(iso: string | null | undefined, locale: string, withTime = false): string {
   if (!iso) return "";
@@ -61,17 +68,13 @@ function when(iso: string | null | undefined, locale: string, withTime = false):
   return new Intl.DateTimeFormat(locale, withTime ? { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" } : { weekday: "short", day: "numeric", month: "short" }).format(date);
 }
 
-function amountText(item: LifeItem, locale: string): string {
-  if (item.amount === null) return "";
-  return formatMoney(item.amount, currencyOf(item), locale);
-}
-
-/** Una fila: toda la fila abre el detalle; Hecho es la acción principal; Posponer abre 3 opciones. */
-export function DashRow(props: RowActions & { item: LifeItem; extra?: string }) {
-  const { item, t } = props;
+export function DashRow(props: RowActions & { item: LifeItem; extra?: string; reason?: string; snoozedUntil?: string | null }) {
+  const { item, t, lang } = props;
   const [menu, setMenu] = useState(false);
+  const [more, setMore] = useState(false);
   const open = !["resolved", "closed", "archived", "no_action"].includes(item.status);
-  const meta = [props.extra, props.areaLabel(item.area), item.sender, item.dueAt ? when(item.dueAt, props.locale) : when(item.when, props.locale), amountText(item, props.locale)]
+  const amount = item.amount === null ? "" : formatMoney(item.amount, currencyOf(item), props.locale);
+  const meta = [props.extra, props.areaLabel(item.area), item.sender, item.dueAt ? when(item.dueAt, props.locale) : when(item.when, props.locale), amount]
     .filter(Boolean)
     .join(" · ");
   return (
@@ -79,6 +82,8 @@ export function DashRow(props: RowActions & { item: LifeItem; extra?: string }) 
       <button type="button" className="dx-row-main" data-help-key="openCase" onClick={() => props.onOpen(item)}>
         <span className="dx-row-text">
           <b>{item.line || item.title}</b>
+          {props.reason ? <span className="dx-reason" data-testid="dx-reason">{props.reason}</span> : null}
+          {props.snoozedUntil ? <span className="dx-reason">{tr(lang, "Pospuesto hasta {date}", "Snoozed until {date}", { date: when(props.snoozedUntil, props.locale, true) })}</span> : null}
           <small>{meta}</small>
         </span>
         <ChevronRight className="i sm" aria-hidden />
@@ -86,21 +91,47 @@ export function DashRow(props: RowActions & { item: LifeItem; extra?: string }) 
       {open ? (
         <span className="dx-row-acts">
           <button type="button" className="btn primary sm" data-help-key="done" onClick={() => props.onDone(item)}><Check className="i sm" aria-hidden />{t("done")}</button>
-          <span className="dx-snooze">
-            <button type="button" className="btn sm" aria-expanded={menu} onClick={() => setMenu((value) => !value)}><Clock className="i sm" aria-hidden />{t("snooze")}</button>
+          <span className="dx-snooze dx-desktop-act">
+            <button type="button" className="btn sm" data-help-key="snooze" aria-expanded={menu} onClick={() => setMenu((value) => !value)}><Clock className="i sm" aria-hidden />{t("snooze")}</button>
             {menu ? (
               <span className="dx-snooze-menu card" role="menu">
-                {([[1, "snooze1h"], [15, "snoozeTomorrow"], [72, "snooze3d"]] as Array<[number, DashKey]>).map(([hours, key]) => (
+                {SNOOZES.map(([hours, key]) => (
                   <button key={key} type="button" role="menuitem" onClick={() => { setMenu(false); props.onSnooze(item, hours); }}>{t(key)}</button>
                 ))}
               </span>
             ) : null}
           </span>
           {props.onDismiss ? (
-            <button type="button" className="btn sm" data-testid="dx-dismiss" onClick={() => props.onDismiss?.(item)}>
+            <button type="button" className="btn sm dx-desktop-act" data-help-key="dismiss" data-testid="dx-dismiss" onClick={() => props.onDismiss?.(item)}>
               <Ban className="i sm" aria-hidden />{t("dismissCase")}
             </button>
           ) : null}
+          {props.snoozedUntil && props.onUnsnooze ? (
+            <button type="button" className="btn sm dx-desktop-act" data-help-key="unsnooze" onClick={() => props.onUnsnooze?.(item)}>{tr(lang, "Mostrar ahora", "Show now")}</button>
+          ) : null}
+          <span className="dx-snooze dx-mobile-act">
+            <button type="button" className="btn sm" data-help-key="moreActions" aria-label={tr(lang, "Más acciones", "More actions")} aria-expanded={more} onClick={() => setMore((value) => !value)}>
+              <MoreHorizontal className="i sm" aria-hidden />
+            </button>
+            {more ? (
+              <span className="dx-snooze-menu card" role="menu">
+                <small className="dx-menu-label">{t("snooze")}</small>
+                {SNOOZES.map(([hours, key]) => (
+                  <button key={key} type="button" role="menuitem" onClick={() => { setMore(false); props.onSnooze(item, hours); }}><Clock className="i sm" aria-hidden /> {t(key)}</button>
+                ))}
+                {props.snoozedUntil && props.onUnsnooze ? (
+                  <button type="button" role="menuitem" onClick={() => { setMore(false); props.onUnsnooze?.(item); }}>{tr(lang, "Mostrar ahora", "Show now")}</button>
+                ) : null}
+                {props.onDismiss ? (
+                  <button type="button" role="menuitem" onClick={() => { setMore(false); props.onDismiss?.(item); }}><Ban className="i sm" aria-hidden /> {t("dismissCase")}</button>
+                ) : null}
+              </span>
+            ) : null}
+          </span>
+        </span>
+      ) : props.onReopen && !item.deactivated ? (
+        <span className="dx-row-acts">
+          <button type="button" className="btn sm" data-help-key="reopen" onClick={() => props.onReopen?.(item)}><RotateCcw className="i sm" aria-hidden />{tr(lang, "Reabrir", "Reopen")}</button>
         </span>
       ) : null}
     </li>
@@ -116,89 +147,225 @@ function Empty(props: { text: string; action?: { label: string; run: () => void 
   );
 }
 
-function Filters(props: { t: DashT; value: ListFilter; onChange: (value: ListFilter) => void }) {
+function PagedList(props: RowActions & {
+  rows: LifeItem[];
+  now: number;
+  rules?: AlertRule[];
+  snoozeMap?: Record<string, string>;
+  showStage?: boolean;
+}) {
+  const [limit, setLimit] = useState(PAGE);
+  const now = new Date(props.now);
   return (
-    <div className="filters dx-filters" role="toolbar">
-      {(["open", "done", "all"] as ListFilter[]).map((filter) => (
-        <button key={filter} type="button" className={props.value === filter ? "btn primary sm" : "btn sm"} aria-pressed={props.value === filter} onClick={() => props.onChange(filter)}>
-          {props.t(filter === "open" ? "filterOpen" : filter === "done" ? "filterDone" : "filterAll")}
+    <>
+      <ul className="dx-list card">
+        {props.rows.slice(0, limit).map((item) => {
+          const entry = attentionOf(item, now, props.rules ?? []);
+          const until = props.snoozeMap?.[item.id];
+          const snoozedUntil = until && Date.parse(until) > props.now ? until : null;
+          return (
+            <DashRow
+              key={item.id}
+              {...props}
+              item={item}
+              extra={props.showStage || item.area === "orders" ? props.t(("stage_" + stageOf(item)) as DashKey) : undefined}
+              reason={entry ? reasonText(entry, props.lang, props.locale) : undefined}
+              snoozedUntil={snoozedUntil}
+            />
+          );
+        })}
+      </ul>
+      {props.rows.length > limit ? (
+        <button type="button" className="btn sm dx-more" onClick={() => setLimit((n) => n + PAGE)}>
+          {tr(props.lang, "Mostrar más ({shown} de {total})", "Show more ({shown} of {total})", { shown: limit, total: props.rows.length })}
         </button>
-      ))}
-    </div>
+      ) : null}
+    </>
   );
 }
 
-/* ---------------- Hoy ---------------- */
+export type LoadState = {
+  casesLoaded: number;
+  casesTotal: number;
+  threadsLoaded: number;
+  threadsTotal: number;
+  threadsError: boolean;
+  busy: boolean;
+  error: string | null;
+};
+
+export function LoadNotice(props: {
+  lang: string;
+  state: LoadState;
+  onMoreCases: () => void;
+  onAllCases: () => void;
+  onMoreThreads: () => void;
+  onRetryThreads: () => void;
+  onStop?: () => void;
+}) {
+  const { lang, state } = props;
+  const moreCases = state.casesLoaded < state.casesTotal;
+  const moreThreads = state.threadsLoaded < state.threadsTotal;
+  if (!moreCases && !moreThreads && !state.threadsError && !state.error) return null;
+  return (
+    <section className="card dx-notice" data-testid="dx-load-notice" data-help-key="loadMore" aria-live="polite">
+      {moreCases ? (
+        <>
+          <p>{tr(lang, "Mostrando {n} de {total} casos. Hay más casos que todavía no se cargaron.", "Showing {n} of {total} cases. More cases have not been loaded yet.", { n: state.casesLoaded, total: state.casesTotal })}</p>
+          <div className="dx-notice-acts">
+            <button type="button" className="btn sm" disabled={state.busy} onClick={props.onMoreCases}>{tr(lang, "Cargar más casos", "Load more cases")}</button>
+            <button type="button" className="btn sm" disabled={state.busy} onClick={props.onAllCases}>{tr(lang, "Cargar todos los casos", "Load all cases")}</button>
+            {state.busy && props.onStop ? <button type="button" className="btn sm" onClick={props.onStop}>{tr(lang, "Detener", "Stop")}</button> : null}
+          </div>
+        </>
+      ) : null}
+      {state.threadsError ? (
+        <div className="dx-notice-acts">
+          <p role="alert">{tr(lang, "No se pudieron cargar algunos correos.", "Some emails could not be loaded.")}</p>
+          <button type="button" className="btn sm" disabled={state.busy} onClick={props.onRetryThreads}>{tr(lang, "Reintentar", "Retry")}</button>
+        </div>
+      ) : moreThreads ? (
+        <div className="dx-notice-acts">
+          <p>{tr(lang, "Incluye {n} de {total} conversaciones de correo. Usa Correos para buscar en todas.", "Includes {n} of {total} email conversations. Use Mail to search all of them.", { n: state.threadsLoaded, total: state.threadsTotal })}</p>
+          <button type="button" className="btn sm" disabled={state.busy} onClick={props.onMoreThreads}>{tr(lang, "Cargar más correos", "Load more emails")}</button>
+        </div>
+      ) : null}
+      {state.busy ? <p className="dx-muted">{tr(lang, "Cargando…", "Loading…")}</p> : null}
+      {state.error ? <p role="alert">{state.error}</p> : null}
+    </section>
+  );
+}
+
+function bucketTitle(bucket: TodayBucket, lang: string): string {
+  if (bucket === "urgent") return tr(lang, "Urgente y vencido", "Urgent and overdue");
+  if (bucket === "today") return tr(lang, "Para hoy", "For today");
+  if (bucket === "week") return tr(lang, "Esta semana", "This week");
+  return tr(lang, "Otros asuntos recientes", "Other recent matters");
+}
 
 export function TodayAC(props: RowActions & {
   items: LifeItem[];
-  briefing: Briefing;
+  entries: AttentionEntry[];
   suggestions: Suggestion[];
   now: number;
   connected: boolean;
   loading: boolean;
+  loadError: boolean;
+  partial: boolean;
+  download: DownloadIssue;
   readAloud: boolean;
   greeting: string;
-  snoozed: (item: LifeItem) => boolean;
   onSpeak: (text: string) => void;
-  onNavigate: (view: DashView, area?: LifeAreaId) => void;
+  onPending: (filter: PendingFilter) => void;
   onSuggestion: (suggestion: Suggestion) => void;
   onDismissSuggestion: (id: string) => void;
   onConnect: () => void;
   onRefreshMail?: () => void;
+  onOpenImport: () => void;
+  onRetry: () => void;
   refreshBusy?: boolean;
+  rules: AlertRule[];
 }) {
-  const { t, briefing } = props;
-  const groups = actionInbox(props.items, new Date(props.now), props.snoozed);
-  const money = (Object.entries(briefing.money) as Array<[Currency, { out: number }]>)
-    .filter(([, bucket]) => bucket.out > 0)
-    .map(([currency, bucket]) => formatMoney(bucket.out, currency, props.locale));
-  const lines = [
-    briefing.actions === 0 ? t("briefNone") : briefing.actions === 1 ? t("briefOne") : t("briefMany", { count: briefing.actions }),
-    briefing.top[0] ? t("briefFirst", { line: (briefing.top[0].line || briefing.top[0].title).replace(/[.\s]+$/, "") }) : "",
-    briefing.agendaToday ? t("briefAgendaToday", { count: briefing.agendaToday }) : "",
-    briefing.agendaWeek ? t("briefAgenda", { count: briefing.agendaWeek }) : "",
-    briefing.deliveries ? (briefing.deliveries === 1 ? t("briefDeliveryOne") : t("briefDeliveries", { count: briefing.deliveries })) : "",
-    briefing.renewals ? (briefing.renewals === 1 ? t("briefRenewalOne") : t("briefRenewals", { count: briefing.renewals })) : "",
-    money.length ? t("briefMoney", { amounts: money.join(" + ") }) : "",
-  ].filter(Boolean);
+  const { t, lang, entries } = props;
+  const [limit, setLimit] = useState(15);
   if (!props.connected && !props.loading) {
     return <Empty text={t("emptyConnect")} action={{ label: t("connect"), run: props.onConnect }} />;
   }
+  const incomplete = Boolean(props.download || props.loadError || props.partial);
+  const count = entries.length;
+  const main = props.loading && count === 0
+    ? tr(lang, "Cargando tus pendientes…", "Loading your to-dos…")
+    : count === 1 ? t("briefOne")
+    : count > 1 ? t("briefMany", { count })
+    : incomplete
+      ? tr(lang, "No hay pendientes entre los datos cargados, pero la información está incompleta.", "No to-dos among the loaded data, but the information is incomplete.")
+      : tr(lang, "Hoy no hay nada pendiente.", "Nothing pending today.");
+  const history = props.items.filter((item) => isOpenStatus(item.status) && isHistorical(item, new Date(props.now)) && item.source === "case").length;
+  const d = props.download;
+  const downloadText = !d ? "" : d.kind === "running"
+    ? tr(lang, "Todavía estamos descargando y analizando tu correo. Esta lista puede cambiar.", "Your email is still being downloaded and analyzed. This list may change.")
+    : d.kind === "failed"
+      ? tr(lang, "La última descarga falló. Lo que ves puede estar incompleto.", "The last download failed. What you see may be incomplete.")
+      : d.kind === "partial"
+        ? (d.errors
+          ? tr(lang, "La descarga quedó incompleta: hubo {n} incidencias. Pueden faltar correos y pendientes.", "The download is incomplete: there were {n} issues. Some emails and to-dos may be missing.", { n: d.errors })
+          : tr(lang, "La descarga quedó incompleta. Pueden faltar correos y pendientes.", "The download is incomplete. Some emails and to-dos may be missing."))
+        : tr(lang, "Aún no terminas la primera descarga de tu correo.", "You have not finished the first download of your email.");
+  const visible = entries.slice(0, limit);
   return (
-    <div className="dx-today">
+    <div className="dx-today" data-testid="dx-today">
       <section className="card cc-action dx-brief" aria-labelledby="dx-brief-h" data-help-key="briefing" data-testid="dx-briefing">
         <header>
           <h2 id="dx-brief-h"><Sparkles className="i" aria-hidden />{props.greeting}</h2>
           <div className="dx-brief-acts">
             {props.onRefreshMail ? (
-              <button
-                type="button"
-                className="btn sm"
-                data-testid="dx-refresh-mail"
-                data-help-key="refresh-mail"
-                disabled={Boolean(props.refreshBusy)}
-                onClick={props.onRefreshMail}
-              >
+              <button type="button" className="btn sm" data-testid="dx-refresh-mail" data-help-key="refresh-mail" disabled={Boolean(props.refreshBusy)} onClick={props.onRefreshMail}>
                 <RefreshCw className={props.refreshBusy ? "i sm app-spin" : "i sm"} aria-hidden />
                 {props.refreshBusy ? t("refreshingMail") : t("refreshMail")}
               </button>
             ) : null}
             {props.readAloud ? (
-              <button type="button" className="btn sm" onClick={() => props.onSpeak(lines.join(" "))}><Volume2 className="i sm" aria-hidden />{t("briefListen")}</button>
+              <button type="button" className="btn sm" data-help-key="listen" onClick={() => props.onSpeak([main, ...entries.slice(0, 3).map((e) => e.item.line || e.item.title)].join(". "))}>
+                <Volume2 className="i sm" aria-hidden />{t("briefListen")}
+              </button>
             ) : null}
           </div>
         </header>
-        <p className="dx-brief-main">{lines[0]}</p>
-        {lines.length > 1 ? <ul className="dx-brief-list">{lines.slice(1).map((line) => <li key={line}>{line}</li>)}</ul> : null}
-        {briefing.top[0] ? (
-          <button type="button" className="btn primary" onClick={() => props.onOpen(briefing.top[0])}>{t("briefGo")}<ChevronRight className="i sm" aria-hidden /></button>
-        ) : null}
+        <p className="dx-brief-main">{main}</p>
       </section>
 
+      {d ? (
+        <section className="card dx-notice" role="status" data-testid="dx-download-warning" data-help-key="importIssues">
+          <p>{downloadText}</p>
+          {d.kind !== "running" ? (
+            <div className="dx-notice-acts"><button type="button" className="btn sm" onClick={props.onOpenImport}>{tr(lang, "Ver descarga", "View download")}</button></div>
+          ) : null}
+        </section>
+      ) : null}
+      {props.loadError ? (
+        <section className="card dx-notice" role="alert">
+          <p>{tr(lang, "No se pudo actualizar la lista. Algunos pendientes pueden no aparecer.", "The list could not be updated. Some to-dos may be missing.")}</p>
+          <div className="dx-notice-acts"><button type="button" className="btn sm" onClick={props.onRetry}>{tr(lang, "Reintentar", "Retry")}</button></div>
+        </section>
+      ) : null}
+      {props.partial ? (
+        <section className="card dx-notice" role="status">
+          <p>{tr(lang, "Hay más casos o correos sin cargar; podrían incluir otros pendientes.", "More cases or emails are not loaded yet; they may include other to-dos.")}</p>
+          <div className="dx-notice-acts"><button type="button" className="btn sm" onClick={() => props.onPending("open")}>{tr(lang, "Ir a Pendientes para cargarlos", "Go to To-dos to load them")}</button></div>
+        </section>
+      ) : null}
+
+      <header className="dx-h"><h2>{t("inboxTitle")}</h2><span className="cc-note">{t("inboxHint")}</span></header>
+      {TODAY_BUCKETS.map((bucket) => {
+        const all = entries.filter((e) => e.bucket === bucket);
+        const rows = visible.filter((e) => e.bucket === bucket);
+        if (!rows.length) return null;
+        return (
+          <section key={bucket} className="card dx-group" data-testid={"dx-today-" + bucket} aria-label={bucketTitle(bucket, lang)}>
+            <header><h3>{bucketTitle(bucket, lang)} <span className="dx-n">{all.length}</span></h3></header>
+            <ul className="dx-list">
+              {rows.map((e) => <DashRow key={e.item.id} {...props} item={e.item} reason={reasonText(e, lang, props.locale)} />)}
+            </ul>
+          </section>
+        );
+      })}
+      {entries.length > limit ? (
+        <button type="button" className="btn sm dx-more" onClick={() => setLimit((n) => n + 15)}>
+          {tr(lang, "Mostrar más ({shown} de {total})", "Show more ({shown} of {total})", { shown: limit, total: entries.length })}
+        </button>
+      ) : null}
+      <div className="dx-notice-acts">
+        <button type="button" className="btn sm" data-help-key="nav-pending" onClick={() => props.onPending("open")}>{tr(lang, "Ver todos los pendientes", "See all to-dos")}</button>
+        {history > 0 ? (
+          <button type="button" className="btn sm" data-help-key="history" onClick={() => props.onPending("history")}>
+            {tr(lang, "Historial: {n} asuntos antiguos", "History: {n} older matters", { n: history })}
+          </button>
+        ) : null}
+      </div>
+
       {props.suggestions.length ? (
-        <section className="card dx-suggest" aria-labelledby="dx-sug-h" data-testid="dx-suggestions">
-          <h2 id="dx-sug-h">{t("suggestTitle")}</h2>
+        <details className="card dx-suggest" data-help-key="suggestions">
+          <summary>{t("suggestTitle")} ({props.suggestions.length})</summary>
           <ul>
             {props.suggestions.map((suggestion) => (
               <li key={suggestion.id}>
@@ -210,25 +377,8 @@ export function TodayAC(props: RowActions & {
               </li>
             ))}
           </ul>
-        </section>
+        </details>
       ) : null}
-
-      <header className="dx-h"><h2>{t("inboxTitle")}</h2><span className="cc-note">{t("inboxHint")}</span></header>
-      <div className="dx-groups">
-        {groups.map((group) => (
-          <section key={group.theme} className="card dx-group" data-theme-group={group.theme} aria-label={t(THEME_KEY[group.theme])}>
-            <header>
-              <h3>{t(THEME_KEY[group.theme])} <span className="dx-n">{group.items.length}</span></h3>
-              <button type="button" className="btn sm" onClick={() => props.onNavigate(THEME_VIEW[group.theme], group.theme === "family" ? "home" : undefined)}>{t("seeAll")}</button>
-            </header>
-            {group.items.length ? (
-              <ul className="dx-list">
-                {group.items.slice(0, 3).map((item) => <DashRow key={item.id} {...props} item={item} extra={group.theme === "orders" ? t(("stage_" + stageOf(item)) as DashKey) : undefined} />)}
-              </ul>
-            ) : <p className="dx-muted">{t("groupEmpty")}</p>}
-          </section>
-        ))}
-      </div>
     </div>
   );
 }
@@ -249,83 +399,114 @@ function suggestionCta(t: DashT, suggestion: Suggestion): string {
   return t("sugOldCta");
 }
 
-/* ---------------- Categorías ---------------- */
+/* ---------------- Pendientes ---------------- */
 
-export function CategoriesAC(props: RowActions & {
+export function PendingAC(props: RowActions & {
   items: LifeItem[];
-  area: LifeAreaId | null;
-  onArea: (area: LifeAreaId | null) => void;
+  filter: PendingFilter;
+  onFilter: (filter: PendingFilter) => void;
+  category: CategoryId | "all";
+  onCategory: (category: CategoryId | "all") => void;
+  now: number;
   snoozed: (item: LifeItem) => boolean;
+  snoozeMap: Record<string, string>;
+  rules: AlertRule[];
   connected: boolean;
+  loading: boolean;
   onConnect: () => void;
 }) {
-  const { t } = props;
-  const [filter, setFilter] = useState<ListFilter>("open");
-  const groups = categoryGroups(props.items, props.snoozed);
+  const { lang, t } = props;
+  const [search, setSearch] = useState("");
   if (!props.connected) return <Empty text={t("emptyConnect")} action={{ label: t("connect"), run: props.onConnect }} />;
-  if (props.area) {
-    const group = groups.find((entry) => entry.area === props.area);
-    const rows = (group?.items ?? []).filter((item) => filter === "all" ? true : filter === "done" ? !isOpen(item) : isOpen(item) && !props.snoozed(item));
-    return (
-      <section className="dx-section">
-        <div className="sec-h">
-          <button type="button" className="btn sm" onClick={() => props.onArea(null)}><ChevronLeft className="i sm" aria-hidden />{t("back")}</button>
-          <h2>{props.areaLabel(props.area)}</h2>
-        </div>
-        <Filters t={t} value={filter} onChange={setFilter} />
-        {rows.length ? <ul className="dx-list card">{rows.map((item) => <DashRow key={item.id} {...props} item={item} />)}</ul> : <Empty text={filter === "done" ? t("emptyDone") : t("emptyCategory")} />}
-      </section>
-    );
-  }
+  const now = new Date(props.now);
+  const filters: Array<[PendingFilter, string]> = [
+    ["open", tr(lang, "Pendientes", "To do")],
+    ["snoozed", tr(lang, "Pospuestos", "Snoozed")],
+    ["done", tr(lang, "Hechos y descartados", "Done and dismissed")],
+    ["history", tr(lang, "Historial", "History")],
+  ];
+  const fold = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  const q = fold(search.trim());
+  const rows = pendingItems(props.items, props.filter, props.category, now, props.snoozed, props.rules)
+    .filter((item) => !q || fold([item.title, item.line, item.sender, item.subject ?? ""].join(" ")).includes(q));
+  const empty: Record<PendingFilter, string> = {
+    open: tr(lang, "No hay pendientes con estos filtros.", "No to-dos match these filters."),
+    snoozed: tr(lang, "No tienes asuntos pospuestos con estos filtros.", "You have no snoozed matters with these filters."),
+    done: tr(lang, "No hay asuntos hechos o descartados con estos filtros.", "No done or dismissed matters with these filters."),
+    history: tr(lang, "No hay asuntos antiguos con estos filtros.", "No older matters with these filters."),
+  };
   return (
-    <section className="dx-section" data-testid="dx-categories">
-      <div className="sec-h"><h2>{t("categoriesTitle")}</h2><span className="cc-note">{t("categoriesHint")}</span></div>
-      <div className="dx-cats">
-        {groups.map((group) => (
-          <button key={group.area} type="button" className={group.items.length ? "card dx-cat" : "card dx-cat is-empty"} onClick={() => props.onArea(group.area)}>
-            <b>{props.areaLabel(group.area)}</b>
-            <small>{group.items.length ? t("categoryOpen", { count: group.open }) : t("categoryNone")}</small>
-            {group.items[0] ? <span className="dx-cat-line">{group.items[0].line || group.items[0].title}</span> : null}
-          </button>
-        ))}
+    <section className="dx-section" data-testid="dx-pending" data-help-key="pending">
+      <div className="sec-h"><h2>{tr(lang, "Pendientes", "To-dos")}</h2></div>
+      <div className="filters dx-filters" role="toolbar" aria-label={tr(lang, "Filtrar pendientes", "Filter to-dos")}>
+        {filters.map(([id, label]) => {
+          const n = pendingItems(props.items, id, props.category, now, props.snoozed, props.rules).length;
+          return (
+            <button key={id} type="button" className={props.filter === id ? "btn primary sm" : "btn sm"} aria-pressed={props.filter === id} data-testid={"dx-pending-" + id} onClick={() => props.onFilter(id)}>
+              {label} ({n})
+            </button>
+          );
+        })}
       </div>
+      {props.filter === "history" ? (
+        <p className="dx-muted">{tr(lang, "Asuntos sin actividad en más de 180 días. No se borraron ni se cerraron: siguen disponibles aquí.", "Matters with no activity for more than 180 days. They were not deleted or closed: they are still available here.")}</p>
+      ) : null}
+      <div className="dx-filter-row">
+        <select className="dx-select" data-help-key="pendingFilter" aria-label={tr(lang, "Filtrar por categoría", "Filter by category")} value={props.category} onChange={(e) => props.onCategory(e.target.value as CategoryId | "all")}>
+          <option value="all">{tr(lang, "Todas las categorías", "All categories")}</option>
+          <option value="family">{t("themeFamily")}</option>
+          {LIFE_AREA_IDS.map((area) => <option key={area} value={area}>{props.areaLabel(area)}</option>)}
+        </select>
+        <input className="dx-select" type="search" data-help-key="pendingFilter" aria-label={tr(lang, "Buscar en esta lista", "Search this list")} placeholder={tr(lang, "Buscar en esta lista", "Search this list")} value={search} onChange={(e) => setSearch(e.target.value)} />
+      </div>
+      {props.loading && !props.items.length ? <p className="dx-muted" role="status">{tr(lang, "Cargando…", "Loading…")}</p>
+        : rows.length ? <PagedList key={props.filter + "|" + props.category + "|" + q} {...props} rows={rows} />
+        : <Empty text={empty[props.filter]} />}
     </section>
   );
 }
 
-function isOpen(item: LifeItem): boolean {
-  return !["resolved", "closed", "archived", "no_action"].includes(item.status);
-}
+/* ---------------- Categorías ---------------- */
 
-/* ---------------- Pagos y cargos / Pedidos / Seguridad ---------------- */
-
-export function SectionAC(props: RowActions & {
-  view: "payments" | "orders" | "security";
+export function CategoriesAC(props: RowActions & {
   items: LifeItem[];
-  notes: AppNotification[];
-  now: number;
+  area: CategoryId | null;
+  onArea: (area: CategoryId | null) => void;
   snoozed: (item: LifeItem) => boolean;
   connected: boolean;
   onConnect: () => void;
-  onReadNote: (id: string) => void;
+  now: number;
 }) {
-  const { t } = props;
+  const { t, lang } = props;
   const [filter, setFilter] = useState<ListFilter>("open");
-  const [tab, setTab] = useState<"payments" | "subscriptions">("payments");
+  const groups = categoryGroups(props.items, props.snoozed);
   if (!props.connected) return <Empty text={t("emptyConnect")} action={{ label: t("connect"), run: props.onConnect }} />;
-  const rows = sectionItems(props.items, props.view, filter, props.snoozed, tab);
-  if (props.view === "orders") rows.sort((a, b) => Number(inTransit(b)) - Number(inTransit(a)) || b.when.localeCompare(a.when));
-  const totals = monthTotals(props.items, new Date(props.now));
-  const money = (Object.entries(totals) as Array<[Currency, { out: number; refunds: number; count: number }]>).filter(([, bucket]) => bucket.count > 0);
-  const notes = props.view === "security" ? realNotes(props.notes) : [];
-  const title = props.view === "payments" ? t("navPayments") : props.view === "orders" ? t("navOrders") : t("navSecurity");
-  const empty = filter === "done" ? t("emptyDone") : props.view === "payments" ? (tab === "subscriptions" ? t("emptySubs") : t("emptyPayments")) : props.view === "orders" ? t("emptyOrders") : t("emptySecurity");
-  return (
-    <section className="dx-section" data-testid={"dx-" + props.view}>
-      <div className="sec-h"><h2>{title}</h2></div>
-      {props.view === "payments" ? (
-        <>
-          <div className="card dx-money" aria-label={t("monthTitle")}>
+  const family = props.items.filter(isFamily).sort((a, b) => b.when.localeCompare(a.when));
+  const familyGroup = { area: "family" as CategoryId, items: family, open: family.filter((item) => isOpenStatus(item.status) && !props.snoozed(item)).length };
+  const payments = props.items.filter(isPayment).sort((a, b) => b.when.localeCompare(a.when));
+  const paymentGroup = { area: "payments" as CategoryId, items: payments, open: payments.filter((item) => isOpenStatus(item.status) && !props.snoozed(item)).length };
+  const all: Array<{ area: CategoryId; items: LifeItem[]; open: number }> = [
+    paymentGroup,
+    familyGroup,
+    ...groups,
+  ];
+  const label = (area: CategoryId) => area === "family" ? t("themeFamily") : area === "payments" ? t("themePayments") : props.areaLabel(area);
+  if (props.area) {
+    const group = all.find((entry) => entry.area === props.area);
+    const rows = (group?.items ?? []).filter((item) => filter === "all" ? true : filter === "done" ? !isOpen(item) : isOpen(item) && !props.snoozed(item));
+    if (props.area === "orders") rows.sort((a, b) => Number(inTransit(b)) - Number(inTransit(a)) || b.when.localeCompare(a.when));
+    const showMoney = props.area === "payments" || props.area === "money" || props.area === "bills" || props.area === "subscriptions";
+    const totals = monthTotals(props.items, new Date(props.now));
+    const money = (Object.entries(totals) as Array<[Currency, { out: number; refunds: number; count: number }]>).filter(([, bucket]) => bucket.count > 0);
+    return (
+      <section className="dx-section" data-testid="dx-category-detail">
+        <div className="sec-h">
+          <button type="button" className="btn sm" onClick={() => props.onArea(null)}><ChevronLeft className="i sm" aria-hidden />{t("back")}</button>
+          <h2>{label(props.area)}</h2>
+        </div>
+        {props.area === "family" ? <p className="dx-muted">{tr(lang, "Incluye hogar, salud, educación y otros correos sobre tu familia.", "Includes home, health, education, and other family emails.")}</p> : null}
+        {showMoney ? (
+          <div className="card dx-money" aria-label={t("monthTitle")} data-help-key="money">
             <b>{t("monthTitle")}</b>
             {money.length ? (
               <div className="dx-money-row">
@@ -340,29 +521,79 @@ export function SectionAC(props: RowActions & {
             ) : <p className="dx-muted">{t("monthEmpty")}</p>}
             <small className="dx-muted">{t("monthNote")}</small>
           </div>
-          <div className="filters dx-tabs" role="tablist">
-            {(["payments", "subscriptions"] as const).map((value) => (
-              <button key={value} type="button" role="tab" aria-selected={tab === value} className={tab === value ? "btn primary sm" : "btn sm"} onClick={() => setTab(value)}>{t(value === "payments" ? "tabPayments" : "tabSubs")}</button>
-            ))}
-          </div>
-        </>
-      ) : null}
-      {notes.length ? (
-        <div className="card dx-notes">
-          <b>{t("securityNotes")}</b>
-          {notes.map((note) => (
-            <button key={note.id} type="button" className={note.read_at ? "dx-note" : "dx-note is-unread"} onClick={() => props.onReadNote(note.id)}>
-              <span>{note.title}</span><small>{note.body}</small>
+        ) : null}
+        <div className="filters dx-filters" role="toolbar">
+          {(["open", "done", "all"] as ListFilter[]).map((f) => (
+            <button key={f} type="button" className={filter === f ? "btn primary sm" : "btn sm"} aria-pressed={filter === f} onClick={() => setFilter(f)}>
+              {t(f === "open" ? "filterOpen" : f === "done" ? "filterDone" : "filterAll")}
             </button>
           ))}
         </div>
+        {rows.length ? <PagedList key={props.area + filter} {...props} rows={rows} /> : <Empty text={filter === "done" ? t("emptyDone") : t("emptyCategory")} />}
+      </section>
+    );
+  }
+  const filled = all.filter((g) => g.items.length > 0);
+  const empty = all.filter((g) => g.items.length === 0);
+  const card = (group: { area: CategoryId; items: LifeItem[]; open: number }) => (
+    <button key={group.area} type="button" className={group.items.length ? "card dx-cat" : "card dx-cat is-empty"} data-help-key="areaTile" data-testid={"dx-cat-" + group.area} onClick={() => { setFilter("open"); props.onArea(group.area); }}>
+      <b>{label(group.area)}</b>
+      <small>{group.items.length ? t("categoryOpen", { count: group.open }) : t("categoryNone")}</small>
+      {group.items[0] ? <span className="dx-cat-line">{group.items[0].line || group.items[0].title}</span> : null}
+    </button>
+  );
+  return (
+    <section className="dx-section" data-testid="dx-categories" data-help-key="areas">
+      <div className="sec-h"><h2>{t("categoriesTitle")}</h2><span className="cc-note">{t("categoriesHint")}</span></div>
+      {filled.length ? <div className="dx-cats">{filled.map(card)}</div> : <Empty text={tr(lang, "Todavía no hay correos en tus categorías.", "There are no emails in your categories yet.")} />}
+      {empty.length ? (
+        <details className="dx-empty-cats" data-testid="dx-empty-categories">
+          <summary>{tr(lang, "Categorías sin correos ({n})", "Categories without emails ({n})", { n: empty.length })}</summary>
+          <div className="dx-cats">{empty.map(card)}</div>
+        </details>
       ) : null}
-      <Filters t={t} value={filter} onChange={setFilter} />
-      {rows.length ? (
+    </section>
+  );
+}
+
+function isOpen(item: LifeItem): boolean {
+  return !["resolved", "closed", "archived", "no_action"].includes(item.status);
+}
+
+/* ---------------- Alertas ---------------- */
+
+export function AlertsAC(props: RowActions & {
+  alerts: AlertEntry<AppNotification>[];
+  now: number;
+  onReadNote: (id: string) => void;
+  onRules: () => void;
+}) {
+  const { lang } = props;
+  const [limit, setLimit] = useState(PAGE);
+  return (
+    <section className="dx-section" data-testid="dx-alerts" data-help-key="alerts">
+      <div className="sec-h">
+        <h2>{tr(lang, "Alertas", "Alerts")} ({props.alerts.length})</h2>
+        <button type="button" className="btn sm" data-help-key="rules" onClick={props.onRules}>{tr(lang, "Administrar reglas", "Manage rules")}</button>
+      </div>
+      <p className="dx-muted">{tr(lang, "Seguridad, prioridad alta, cambios de precio, tus reglas y avisos sin leer.", "Security, high priority, price changes, your rules, and unread notices.")}</p>
+      {props.alerts.length ? (
         <ul className="dx-list card">
-          {rows.map((item) => <DashRow key={item.id} {...props} item={item} extra={props.view === "orders" ? t(("stage_" + stageOf(item)) as DashKey) : themeOf(item) === "payments" && item.area === "subscriptions" && item.priceIncrease ? "↑" : undefined} />)}
+          {props.alerts.slice(0, limit).map((alert) => alert.type === "item" ? (
+            <DashRow key={alert.key} {...props} item={alert.item} reason={reasonText({ item: alert.item, bucket: "recent", reason: alert.reason, rule: alert.rule }, lang, props.locale)} />
+          ) : (
+            <li key={alert.key} className="dx-row" data-testid="dx-alert-note">
+              <div className="dx-row-text"><b>{alert.note.title}</b><small>{alert.note.body}</small></div>
+              <button type="button" className="btn sm" data-help-key="readNote" onClick={() => props.onReadNote(alert.note.id)}>{tr(lang, "Marcar como leído", "Mark as read")}</button>
+            </li>
+          ))}
         </ul>
-      ) : <Empty text={empty} />}
+      ) : <Empty text={tr(lang, "No tienes alertas pendientes.", "You have no pending alerts.")} />}
+      {props.alerts.length > limit ? (
+        <button type="button" className="btn sm dx-more" onClick={() => setLimit((n) => n + PAGE)}>
+          {tr(lang, "Mostrar más ({shown} de {total})", "Show more ({shown} of {total})", { shown: limit, total: props.alerts.length })}
+        </button>
+      ) : null}
     </section>
   );
 }
@@ -371,23 +602,33 @@ export function SectionAC(props: RowActions & {
 
 export function AgendaPanel(props: {
   t: DashT;
+  lang: string;
   locale: string;
   items: AgendaItem[];
   now: number;
   extraction: boolean;
   loading: boolean;
+  error?: boolean;
+  onRetry?: () => void;
   onOpenSource: (item: AgendaItem) => void;
   onClose?: () => void;
+  full?: boolean;
 }) {
-  const { t } = props;
+  const { t, lang } = props;
   const days = agendaDays(props.items, new Date(props.now));
   return (
-    <aside className="dx-agenda" aria-labelledby="dx-agenda-h" data-testid="dx-agenda">
+    <aside className={props.full ? "dx-agenda dx-agenda-full card" : "dx-agenda"} aria-labelledby={props.full ? "dx-agenda-full-h" : "dx-agenda-h"} data-testid="dx-agenda" data-help-key="agenda">
       <header>
-        <h2 id="dx-agenda-h"><CalendarDays className="i" aria-hidden />{t("agendaTitle")}</h2>
+        <h2 id={props.full ? "dx-agenda-full-h" : "dx-agenda-h"}><CalendarDays className="i" aria-hidden />{t("agendaTitle")}</h2>
         {props.onClose ? <button type="button" className="x" aria-label={t("back")} onClick={props.onClose}><X className="i sm" /></button> : null}
       </header>
       <small className="dx-muted">{t("agendaHint")}</small>
+      {props.error ? (
+        <div className="dx-notice" role="alert" data-testid="dx-agenda-error">
+          <p>{tr(lang, "No se pudo cargar la agenda. Esto no significa que no tengas fechas.", "The agenda could not be loaded. This does not mean you have no dates.")}</p>
+          {props.onRetry ? <button type="button" className="btn sm" onClick={props.onRetry}>{tr(lang, "Reintentar", "Retry")}</button> : null}
+        </div>
+      ) : null}
       {days.length ? days.map((day) => (
         <section key={day.bucket} className="dx-agenda-day">
           <h3>{t(("bucket_" + day.bucket) as DashKey)}</h3>
@@ -402,8 +643,8 @@ export function AgendaPanel(props: {
             ))}
           </ul>
         </section>
-      )) : props.loading ? null : <p className="dx-muted">{t("agendaEmpty")}</p>}
-      {!props.extraction ? <p className="dx-muted dx-agenda-note">{t("agendaOff")}</p> : null}
+      )) : props.error ? null : props.loading ? <p className="dx-muted" role="status">{tr(lang, "Cargando agenda…", "Loading agenda…")}</p> : <p className="dx-muted">{t("agendaEmpty")}</p>}
+      {!props.extraction && !props.error ? <p className="dx-muted dx-agenda-note">{t("agendaOff")}</p> : null}
     </aside>
   );
 }

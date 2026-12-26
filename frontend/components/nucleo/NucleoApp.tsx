@@ -12,6 +12,7 @@ import {
   ChevronRight,
   CircleHelp,
   LayoutGrid,
+  ListChecks,
   LoaderCircle,
   Lock,
   LogOut,
@@ -22,7 +23,6 @@ import {
   Repeat,
   RotateCcw,
   Settings,
-  ShieldCheck,
   Sun,
   Volume2,
   Wallet,
@@ -81,18 +81,26 @@ import { supabase } from "@/lib/supabase";
 
 import { AttachmentList } from "@/components/nucleo/AttachmentList";
 import { CommandCenter, areaLabel } from "@/components/nucleo/CommandCenter";
-import { AgendaPanel, CategoriesAC, SectionAC, TodayAC } from "@/components/nucleo/DashboardAC";
+import { AgendaPanel, AlertsAC, CategoriesAC, LoadNotice, PendingAC, TodayAC, type LoadState } from "@/components/nucleo/DashboardAC";
+import { MailInbox } from "@/components/MailInbox";
+import "@/components/mail-inbox.css";
+import {
+  pendingItems,
+  todayEntries,
+  tr,
+  unifiedAlerts,
+  type CategoryId,
+  type DownloadIssue,
+  type PendingFilter,
+} from "@/lib/nucleo/dashboardV3";
 import {
   applyDone,
-  dailyBriefing,
-  dashBadges,
   markDoneIds,
   nextoSwitch,
   pruneSnooze,
   suggestions as buildSuggestions,
   unmarkDoneIds,
   type AgendaItem,
-  type DashView,
   type Suggestion,
 } from "@/lib/nucleo/dashboardAC";
 import { dx, type DashKey } from "@/lib/nucleo/dashboardCopy";
@@ -116,7 +124,9 @@ import {
   type BubbleGate,
 } from "@/lib/nucleo/nextoDock";
 import { rankTopTen, shouldShowTopTen, type TopItem } from "@/lib/nucleo/topTen";
-import { helpForKey, matchHelp, type HelpMatch, type HelpTarget } from "@/lib/nucleo/helpKb";
+import { helpEntry, helpForKey, type HelpTarget } from "@/lib/nucleo/helpKb";
+import { detectInstallPlatform, installIdFor, routeQuestion, type HelpContext, type HelpRoute, type InstallPlatformId } from "@/lib/nucleo/helpRouter";
+import { HelpAnswer, HelpPanel } from "@/components/nucleo/HelpPanel";
 import { cleanDisplayText, stripCssNoise } from "@/lib/nucleo/cleanText";
 import { Onboarding } from "@/components/nucleo/Onboarding";
 import type { PushOnboardingState } from "@/lib/nucleo/onboardingGate";
@@ -126,6 +136,12 @@ import "./nucleo.css";
 import "./shell.css";
 
 const inter = Inter({ subsets: ["latin"], display: "swap" });
+
+function mergeBy<T>(current: T[], next: T[], key: (row: T) => string): T[] {
+  const map = new Map(current.map((row) => [key(row), row]));
+  for (const row of next) map.set(key(row), row);
+  return Array.from(map.values());
+}
 
 /** "Traer correo nuevo" progress/result, owned by the page. */
 /** Result of hecho / posponer / reabrir, shown as a fixed toast. */
@@ -137,7 +153,7 @@ export type MailSyncState =
   | { phase: "done"; inserted: number; createdCases?: number }
   | { phase: "error"; reason: "auth" | "failed" | "timeout"; message?: string };
 
-type ViewId = "today" | "areas" | "money" | "orders" | "subs" | "alerts" | "settings" | "categories" | "payments" | "security";
+type ViewId = "today" | "areas" | "money" | "orders" | "subs" | "alerts" | "settings" | "categories" | "payments" | "security" | "pending" | "agenda" | "mail";
 type StatusFilter = "open" | "done" | "all" | "high" | "review";
 
 export type NucleoAppProps = {
@@ -157,6 +173,7 @@ export type NucleoAppProps = {
   onSignOut: () => void;
   onConnect: () => void;
   onRefreshMail: () => void;
+  downloadIssue?: DownloadIssue;
   onOpenInbox: (messageId?: string | null) => void;
   onOpenImport: () => void;
   onPlan: () => void;
@@ -191,14 +208,14 @@ const NAV: Array<{ id: ViewId; icon: typeof Sun; label: NxKey }> = [
 /** Tablero A+C: máximo 6 opciones (NEW_DASHBOARD_ENABLED). */
 const NAV_AC: Array<{ id: ViewId; icon: typeof Sun; label: DashKey }> = [
   { id: "today", icon: Sun, label: "navToday" },
+  { id: "pending", icon: ListChecks, label: "navPending" },
+  { id: "agenda", icon: CalendarDays, label: "navAgenda" },
+  { id: "mail", icon: Mail, label: "navMail" },
   { id: "categories", icon: LayoutGrid, label: "navCategories" },
-  { id: "payments", icon: Wallet, label: "navPayments" },
-  { id: "orders", icon: Package, label: "navOrders" },
-  { id: "security", icon: ShieldCheck, label: "navSecurity" },
   { id: "settings", icon: Settings, label: "navSettings" },
 ];
-const LEGACY_TO_AC: Partial<Record<ViewId, ViewId>> = { areas: "categories", money: "payments", subs: "payments", alerts: "security" };
-const AC_TO_LEGACY: Partial<Record<ViewId, ViewId>> = { categories: "areas", payments: "money", security: "alerts" };
+const LEGACY_TO_AC: Partial<Record<ViewId, ViewId>> = { areas: "categories", money: "payments", subs: "payments" };
+const AC_TO_LEGACY: Partial<Record<ViewId, ViewId>> = { categories: "areas", payments: "money", security: "alerts", pending: "areas", agenda: "today", mail: "today" };
 
 export function NucleoApp(props: NucleoAppProps) {
   const { language, setLanguage } = useLanguage();
@@ -251,7 +268,11 @@ export function NucleoApp(props: NucleoAppProps) {
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [askHits, setAskHits] = useState<AskResult | null>(null);
-  const [askHelp, setAskHelp] = useState<HelpMatch[]>([]);
+  const [askRoute, setAskRoute] = useState<HelpRoute | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [panelRoute, setPanelRoute] = useState<HelpRoute | null>(null);
+  const [panelHits, setPanelHits] = useState<AskResult | null>(null);
+  const helpContext = useRef<HelpContext>(null);
   const [pendingFocus, setPendingFocus] = useState<string | null>(null);
   const [caseId, setCaseId] = useState<string | null>(null);
   const [areaFilter, setAreaFilter] = useState<LifeAreaId | "all">("all");
@@ -279,7 +300,11 @@ export function NucleoApp(props: NucleoAppProps) {
   const [agendaExtraction, setAgendaExtraction] = useState(Boolean(props.fixtureAgenda?.length));
   const [agendaLoading, setAgendaLoading] = useState(false);
   const [agendaSheet, setAgendaSheet] = useState(false);
-  const [catArea, setCatArea] = useState<LifeAreaId | null>(null);
+  const [catArea, setCatArea] = useState<CategoryId | null>(null);
+  const [agendaError, setAgendaError] = useState(false);
+  const [pendingFilter, setPendingFilter] = useState<PendingFilter>("open");
+  const [pendingCategory, setPendingCategory] = useState<CategoryId | "all">("all");
+  const [mailRequest, setMailRequest] = useState<{ seq: number; messageId: string | null; search: string }>({ seq: 0, messageId: null, search: "" });
   const [dismissedSug, setDismissedSug] = useState<string[]>([]);
   const [clock, setClock] = useState(() => Date.now());
   const [prefsReady, setPrefsReady] = useState(Boolean(props.preview));
@@ -379,7 +404,20 @@ export function NucleoApp(props: NucleoAppProps) {
     };
   }, [props.preview, props.userId, uploadPrefs]);
 
+  const [loadState, setLoadState] = useState<LoadState>({
+    casesLoaded: 0, casesTotal: 0, threadsLoaded: 0, threadsTotal: 0, threadsError: false, busy: false, error: null,
+  });
+  const pageData = useRef<{ cases: InboxCase[]; threads: InboxThread[]; caseOffset: number; threadOffset: number }>({
+    cases: [], threads: [], caseOffset: 0, threadOffset: 0,
+  });
+  const loadGeneration = useRef(0);
+  const moreBusy = useRef(false);
+  const stopLoading = useRef(false);
+  const wantedPages = useRef({ cases: 200, threads: 80 });
+
   const loadItems = useCallback(async () => {
+    const generation = ++loadGeneration.current;
+    moreBusy.current = false;
     if (props.preview) {
       setItems(props.fixtureItems ?? []);
       setLoading(false);
@@ -387,23 +425,144 @@ export function NucleoApp(props: NucleoAppProps) {
     }
     if (!props.connected) {
       setItems([]);
+      pageData.current = { cases: [], threads: [], caseOffset: 0, threadOffset: 0 };
+      setLoadState({ casesLoaded: 0, casesTotal: 0, threadsLoaded: 0, threadsTotal: 0, threadsError: false, busy: false, error: null });
       setLoading(false);
       return;
     }
     setLoading(true);
     try {
-      const [casePayload, threadPayload] = await Promise.all([
-        hmsJson<{ cases: InboxCase[] }>("/api/hms/cases?limit=100", { cache: "no-store" }),
-        hmsJson<{ conversations: InboxThread[] }>("/api/hms/messages/threads?limit=80", { cache: "no-store" }).catch(() => ({ conversations: [] as InboxThread[] })),
+      const [casePayload, threadResult] = await Promise.all([
+        hmsJson<{ cases: InboxCase[]; total?: number }>("/api/hms/cases?limit=200", { cache: "no-store" }),
+        hmsJson<{ conversations: InboxThread[]; total?: number }>("/api/hms/messages/threads?limit=80", { cache: "no-store" })
+          .then((data) => ({ ok: true as const, data }))
+          .catch(() => ({ ok: false as const, data: { conversations: [] as InboxThread[], total: 0 } })),
       ]);
-      setItems(buildLifeItems(casePayload.cases ?? [], threadPayload.conversations ?? []));
+      if (generation !== loadGeneration.current) return;
+      let cases = [...(casePayload.cases ?? [])];
+      let caseOffset = cases.length;
+      let casesTotal = casePayload.total ?? cases.length;
+      let threads = [...(threadResult.data.conversations ?? [])];
+      let threadOffset = threads.length;
+      let threadsTotal = threadResult.data.total ?? threads.length;
+      let partialError: string | null = null;
+      try {
+        while (caseOffset < Math.min(wantedPages.current.cases, casesTotal)) {
+          const next = await hmsJson<{ cases: InboxCase[]; total?: number }>(
+            "/api/hms/cases?limit=200&offset=" + caseOffset, { cache: "no-store" },
+          );
+          if (generation !== loadGeneration.current) return;
+          const rows = next.cases ?? [];
+          if (!rows.length) { casesTotal = cases.length; break; }
+          caseOffset += rows.length;
+          cases = mergeBy(cases, rows, (row) => row.id);
+          casesTotal = next.total ?? casesTotal;
+        }
+        if (threadResult.ok) {
+          while (threadOffset < Math.min(wantedPages.current.threads, threadsTotal)) {
+            const next = await hmsJson<{ conversations: InboxThread[]; total?: number }>(
+              "/api/hms/messages/threads?limit=100&offset=" + threadOffset, { cache: "no-store" },
+            );
+            if (generation !== loadGeneration.current) return;
+            const rows = next.conversations ?? [];
+            if (!rows.length) { threadsTotal = threads.length; break; }
+            threadOffset += rows.length;
+            threads = mergeBy(threads, rows, (row) => row.latest_message_id);
+            threadsTotal = next.total ?? threadsTotal;
+          }
+        }
+      } catch {
+        if (generation !== loadGeneration.current) return;
+        partialError = tr(language, "No se pudieron cargar todas las páginas. Inténtalo de nuevo.", "Some pages could not be loaded. Try again.");
+      }
+      if (generation !== loadGeneration.current) return;
+      if (!threadResult.ok) {
+        threads = pageData.current.threads;
+        threadOffset = pageData.current.threadOffset;
+        threadsTotal = threads.length;
+      }
+      pageData.current = { cases, threads, caseOffset, threadOffset };
+      setItems(buildLifeItems(cases, threads));
+      setLoadState({
+        casesLoaded: cases.length,
+        casesTotal: Math.max(casesTotal, cases.length),
+        threadsLoaded: threads.length,
+        threadsTotal: Math.max(threadsTotal, threads.length),
+        threadsError: !threadResult.ok,
+        busy: false,
+        error: partialError,
+      });
       setError(null);
     } catch (reason) {
+      if (generation !== loadGeneration.current) return;
+      setLoadState((current) => ({ ...current, busy: false }));
       setError(reason instanceof Error ? reason.message : t("loadError"));
     } finally {
-      setLoading(false);
+      if (generation === loadGeneration.current) setLoading(false);
     }
-  }, [props.connected, props.fixtureItems, props.preview, t]);
+  }, [language, props.connected, props.fixtureItems, props.preview, t]);
+
+  async function loadMore(kind: "cases" | "all" | "threads") {
+    if (moreBusy.current || loading || props.preview || !props.connected) return;
+    const generation = loadGeneration.current;
+    moreBusy.current = true;
+    stopLoading.current = false;
+    setLoadState((current) => ({ ...current, busy: true, error: null }));
+    let casesTotal = loadState.casesTotal;
+    let threadsTotal = loadState.threadsTotal;
+    let failure: string | null = null;
+    try {
+      do {
+        const data = pageData.current;
+        if (kind === "threads") {
+          const next = await hmsJson<{ conversations: InboxThread[]; total?: number }>(
+            "/api/hms/messages/threads?limit=100&offset=" + data.threadOffset, { cache: "no-store" },
+          );
+          if (generation !== loadGeneration.current) return;
+          const rows = next.conversations ?? [];
+          const threads = mergeBy(data.threads, rows, (row) => row.latest_message_id);
+          pageData.current = { ...data, threads, threadOffset: data.threadOffset + rows.length };
+          threadsTotal = rows.length ? next.total ?? threads.length : threads.length;
+          wantedPages.current.threads = pageData.current.threadOffset;
+        } else {
+          const next = await hmsJson<{ cases: InboxCase[]; total?: number }>(
+            "/api/hms/cases?limit=200&offset=" + data.caseOffset, { cache: "no-store" },
+          );
+          if (generation !== loadGeneration.current) return;
+          const rows = next.cases ?? [];
+          const cases = mergeBy(data.cases, rows, (row) => row.id);
+          pageData.current = { ...data, cases, caseOffset: data.caseOffset + rows.length };
+          casesTotal = rows.length ? next.total ?? cases.length : cases.length;
+          wantedPages.current.cases = pageData.current.caseOffset;
+        }
+        const rebuilt = buildLifeItems(pageData.current.cases, pageData.current.threads);
+        // Conserva los cambios locales (Hecho, Descartar) de los elementos ya cargados.
+        setItems((current) => {
+          const existing = new Map(current.map((item) => [item.id, item]));
+          return rebuilt.map((item) => existing.get(item.id) ?? item);
+        });
+        const done = kind === "threads"
+          ? pageData.current.threads.length >= threadsTotal
+          : pageData.current.cases.length >= casesTotal;
+        const c = pageData.current;
+        setLoadState((current) => ({
+          ...current,
+          casesLoaded: c.cases.length,
+          casesTotal: Math.max(casesTotal, c.cases.length),
+          threadsLoaded: c.threads.length,
+          threadsTotal: Math.max(threadsTotal, c.threads.length),
+        }));
+        if (done || kind !== "all" || stopLoading.current) break;
+      } while (generation === loadGeneration.current);
+    } catch {
+      failure = tr(language, "No se pudo cargar más. Lo que ya ves se conserva; inténtalo de nuevo.", "Could not load more. What you already see is kept; try again.");
+    } finally {
+      if (generation === loadGeneration.current) {
+        moreBusy.current = false;
+        setLoadState((current) => ({ ...current, busy: false, error: failure }));
+      }
+    }
+  }
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -436,8 +595,9 @@ export function NucleoApp(props: NucleoAppProps) {
       const payload = await hmsJson<{ items?: AgendaItem[]; extraction?: boolean }>("/api/hms/agenda", { cache: "no-store" });
       setAgenda(payload.items ?? []);
       setAgendaExtraction(Boolean(payload.extraction));
+      setAgendaError(false);
     } catch {
-      /* la agenda es opcional: el tablero sigue sin ella */
+      setAgendaError(true);
     } finally {
       setAgendaLoading(false);
     }
@@ -547,7 +707,7 @@ export function NucleoApp(props: NucleoAppProps) {
         setShortcuts(false);
         setSnoozeFor(null);
         setAskHits(null);
-        setAskHelp([]);
+        setAskRoute(null);
         setDrawer(false);
       }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
@@ -678,7 +838,9 @@ export function NucleoApp(props: NucleoAppProps) {
   /** Help answer CTA: open the view/tab and highlight the exact option. */
   function goToHelp(target: HelpTarget) {
     setAskHits(null);
-    setAskHelp([]);
+    setAskRoute(null);
+    setHelpOpen(false);
+    setDrawer(false);
     if (target.action === "shortcuts") {
       setShortcuts(true);
       return;
@@ -687,7 +849,31 @@ export function NucleoApp(props: NucleoAppProps) {
       askRef.current?.focus();
       return;
     }
-    if (target.view) show(target.view);
+    if (target.action === "connect") {
+      show("settings");
+      setSettingsTab("mail");
+      props.onConnect();
+      return;
+    }
+    if (target.action === "import") {
+      props.onOpenImport();
+      return;
+    }
+    if (target.view) {
+      if (!newDash && target.view === "mail") {
+        props.onOpenInbox(null);
+        return;
+      }
+      show(target.view);
+    }
+    if (newDash && target.category) {
+      show("categories");
+      setCatArea(target.category);
+    }
+    if (newDash && target.pending) {
+      setPendingFilter(target.pending);
+      setPendingCategory("all");
+    }
     if (target.tab) setSettingsTab(target.tab);
     if (target.focus) setPendingFocus(target.focus);
   }
@@ -712,6 +898,11 @@ export function NucleoApp(props: NucleoAppProps) {
       window.clearInterval(timer);
       setPendingFocus(null);
       if (!node) return;
+      let parent = node.parentElement;
+      while (parent) {
+        if (parent instanceof HTMLDetailsElement) parent.open = true;
+        parent = parent.parentElement;
+      }
       node.scrollIntoView({ block: "center", behavior: prefs.reducedMotion ? "auto" : "smooth" });
       const focusable = node.matches("button, a, input, select, textarea, [tabindex]") ? node : node.querySelector<HTMLElement>("button, a, input, select, textarea, [tabindex]");
       focusable?.focus({ preventScroll: true });
@@ -730,17 +921,66 @@ export function NucleoApp(props: NucleoAppProps) {
    * "Pregunta a Donexto" is a local, rule-based search over the cases and
    * threads already loaded from the user's own mailbox. No LLM, no new call.
    */
+  function currentPlatform(): InstallPlatformId {
+    if (typeof navigator === "undefined") return "android";
+    return detectInstallPlatform(navigator.userAgent, navigator.maxTouchPoints || 0);
+  }
+
+  function routeHelp(clean: string): HelpRoute {
+    const route = routeQuestion(clean, helpContext.current, currentPlatform(), view);
+    helpContext.current = route.context;
+    return route;
+  }
+
+  function selectedRoute(id: string): HelpRoute | null {
+    const platform = currentPlatform();
+    const entry = helpEntry(id === "install" ? installIdFor(platform) : id);
+    if (!entry) return null;
+    const title = entry.copy[language]?.title ?? entry.copy.es.title;
+    const context = { topic: entry.id, question: title };
+    helpContext.current = context;
+    return { kind: "help", entries: [entry], suggestions: [], query: title, mailQuery: title, context, followUp: false };
+  }
+
   function submitAsk(text: string) {
     const clean = text.trim();
     setQuery(clean);
     if (!clean) {
       setAskHits(null);
-      setAskHelp([]);
+      setAskRoute(null);
       return;
     }
-    // How-to questions about the app first (local rules), then the user's cases.
-    setAskHelp(matchHelp(clean, 3));
-    setAskHits(askLocal(items, clean, new Date()));
+    const route = routeHelp(clean);
+    setAskRoute(route);
+    setAskHits(route.kind === "mail" || route.kind === "unknown" ? askLocal(items, route.mailQuery || clean, new Date()) : null);
+  }
+
+  function askPanel(text: string) {
+    const clean = text.trim();
+    if (!clean) return;
+    const route = routeHelp(clean);
+    setPanelRoute(route);
+    setPanelHits(route.kind === "mail" || route.kind === "unknown" ? askLocal(items, route.mailQuery || clean, new Date()) : null);
+  }
+
+  function openHelp(id?: string) {
+    setBubble(null);
+    setDrawer(false);
+    setAskHits(null);
+    setAskRoute(null);
+    if (id) {
+      setPanelRoute(selectedRoute(id));
+      setPanelHits(null);
+    }
+    setHelpOpen(true);
+  }
+
+  function searchAllMail(text: string) {
+    setAskHits(null);
+    setAskRoute(null);
+    setHelpOpen(false);
+    if (newDash && props.connected && !props.preview) openMail(text, null);
+    else props.onOpenInbox(null);
   }
 
   function dictate() {
@@ -900,6 +1140,16 @@ export function NucleoApp(props: NucleoAppProps) {
     setCaseNote({ tone: "error", text: `${t("caseErrSnooze")} ${t(result.key)}`, action: { label: t("caseRetry"), run: () => void snooze(item, hours) } });
   }
 
+  async function unsnooze(item: LifeItem) {
+    const previous = prefs.snooze[item.id] ?? null;
+    setSnoozePref(item.id, null);
+    const result = await sendCaseAction(item, "unsnooze");
+    if (!result.ok) {
+      setSnoozePref(item.id, previous);
+      setCaseNote({ tone: "error", text: t(result.key), action: { label: t("caseRetry"), run: () => void unsnooze(item) } });
+    }
+  }
+
   async function finishOnboarding(enabled: boolean) {
     const stamp = new Date().toISOString();
     updatePrefs({ ...prefs, pushOnboardingCompletedAt: stamp });
@@ -1000,11 +1250,16 @@ export function NucleoApp(props: NucleoAppProps) {
   const openItems = items.filter((item) => isOpenStatus(item.status) && !snoozed(item));
   const actionToday = needsActionToday(items, new Date(clock), snoozed);
   const ordersOpen = openItems.filter((item) => item.area === "orders").length;
-  const alertCount = openItems.filter((item) => item.area === "security" || item.priority === "high" || item.priority === "critical" || itemMatchesRules(item, prefs.alertRules)).length + notes.filter((note) => !note.read_at).length;
+  const todayRows = todayEntries(items, new Date(clock), snoozed, prefs.alertRules);
+  const pendingRows = pendingItems(items, "open", "all", new Date(clock), snoozed, prefs.alertRules);
+  const alerts = unifiedAlerts(items, notes, prefs.alertRules, new Date(clock), snoozed);
+  const downloadIssue: DownloadIssue = props.mailSync?.phase === "error"
+    ? { kind: "failed" }
+    : props.downloadIssue ?? (props.importPending ? { kind: "pending" } : props.mailSync?.phase === "running" ? { kind: "running" } : null);
+  const legacyAlertCount = openItems.filter((item) => item.area === "security" || item.priority === "high" || item.priority === "critical" || itemMatchesRules(item, prefs.alertRules)).length + notes.filter((note) => !note.read_at).length;
+  const alertCount = newDash ? alerts.length : legacyAlertCount;
   const brainActive = items.some((item) => item.source === "case" && BRAIN_V1_STATUSES.has(item.status));
   const nowDate = new Date(clock);
-  const acBadges = dashBadges(items, nowDate, snoozed);
-  const briefing = dailyBriefing(items, agenda, nowDate, snoozed);
   const nextoSuggestions = buildSuggestions(items, agenda, prefs.alertRules, nowDate, dismissedSug);
   const visible = filterItems(items, view, areaFilter, brainActive || statusFilter !== "review" ? statusFilter : "open", prefs);
   const spoken = summaryParts(actionToday.map((item) => item.line), actionToday.length, 3);
@@ -1021,11 +1276,11 @@ export function NucleoApp(props: NucleoAppProps) {
   const pose = loading ? "thinking" : bubble ? "explaining" : "idle";
   const platformLabel = t(platformKey(device.platform));
   const topRows: TopItem[] = useMemo(
-    () => rankTopTen(items, new Date(clock), (item) => {
+    () => rankTopTen(newDash ? todayRows.map((entry) => entry.item) : items, new Date(clock), (item) => {
       const until = prefs.snooze[item.id];
       return Boolean(until && new Date(until).getTime() > clock);
     }),
-    [items, clock, prefs.snooze],
+    [items, clock, prefs.snooze, newDash, todayRows],
   );
   const topBlocked = Boolean(props.overlayOpen) || onboard || shortcuts || Boolean(caseId);
   const topReady = prefsReady && props.connected && !props.importPending;
@@ -1061,59 +1316,114 @@ export function NucleoApp(props: NucleoAppProps) {
   const navItems = newDash
     ? NAV_AC.map((item) => ({ id: item.id, icon: item.icon, text: d(item.label) }))
     : NAV.map((item) => ({ id: item.id, icon: item.icon, text: t(item.label) }));
-  const showAgenda = newDash && !caseId && view !== "settings";
+  const showAgenda = newDash && !caseId && view === "today";
   const acConnected = props.connected || Boolean(props.preview);
   const acRow = {
     t: d,
+    lang: language,
     locale,
     areaLabel: (area: LifeAreaId) => areaLabel(t, area),
     onOpen: openItem,
     onDone: (item: LifeItem) => void markDone(item),
     onSnooze: (item: LifeItem, hours: number) => void snooze(item, hours),
     onDismiss: (item: LifeItem) => void dismissCase(item),
+    onReopen: (item: LifeItem) => void reopenCase(item),
+    onUnsnooze: (item: LifeItem) => void unsnooze(item),
   };
   const dashContent =
     view === "categories" ? (
-      <CategoriesAC {...acRow} items={items} area={catArea} onArea={setCatArea} snoozed={snoozed} connected={acConnected} onConnect={props.onConnect} />
-    ) : view === "payments" || view === "orders" || view === "security" ? (
-      <SectionAC
+      <CategoriesAC {...acRow} items={items} area={catArea} onArea={setCatArea} snoozed={snoozed} connected={acConnected} onConnect={props.onConnect} now={clock} />
+    ) : view === "pending" ? (
+      <PendingAC
         {...acRow}
-        view={view}
         items={items}
-        notes={notes}
+        filter={pendingFilter}
+        onFilter={setPendingFilter}
+        category={pendingCategory}
+        onCategory={setPendingCategory}
         now={clock}
         snoozed={snoozed}
+        snoozeMap={prefs.snooze}
+        rules={prefs.alertRules}
         connected={acConnected}
+        loading={loading}
         onConnect={props.onConnect}
+      />
+    ) : view === "alerts" ? (
+      <AlertsAC
+        {...acRow}
+        alerts={alerts}
+        now={clock}
         onReadNote={(id) => {
           void markPushRead(id).then(refreshPush).catch(() => undefined);
         }}
+        onRules={() => { show("settings"); setSettingsTab("alerts"); }}
       />
+    ) : view === "agenda" ? (
+      <AgendaPanel t={d} lang={language} locale={locale} items={agenda} now={clock} extraction={agendaExtraction} loading={agendaLoading} error={agendaError} onRetry={() => void loadAgenda()} onOpenSource={openAgendaSource} full />
+    ) : view === "mail" ? (
+      props.connected && !props.preview ? (
+        <>
+          {props.importPending ? (
+            <div className="card dx-notice" role="status">
+              <p>{tr(language, "La primera descarga aún no termina. Aquí ves los correos que ya se guardaron.", "The first download is not finished. Here you can see the emails already saved.")}</p>
+              <div className="dx-notice-acts"><button type="button" className="btn sm" onClick={props.onOpenImport}>{tr(language, "Ver descarga", "View download")}</button></div>
+            </div>
+          ) : null}
+          <MailInbox
+            key={mailRequest.seq}
+            embedded
+            initialCategory={null}
+            initialMessageId={mailRequest.messageId}
+            initialSearch={mailRequest.search}
+            appearance={{
+              theme: prefs.theme === "nucleo-claro" || prefs.theme === "day" ? "light" : "dark",
+              highContrast: prefs.highContrast,
+              reducedMotion: prefs.reducedMotion,
+              fontScale: prefs.fontScale,
+              readAloud: prefs.readAloud,
+              speechRate: prefs.speechRate,
+            }}
+            onClose={() => show("today")}
+          />
+        </>
+      ) : (
+        <div className="dx-empty" role="note">
+          <p>{d("emptyConnect")}</p>
+          <button type="button" className="btn primary sm" onClick={props.onConnect}>{d("connect")}</button>
+        </div>
+      )
     ) : (
       <TodayAC
         {...acRow}
         items={items}
-        briefing={briefing}
+        entries={todayRows}
         suggestions={nextoSuggestions}
         now={clock}
         connected={acConnected}
         loading={loading}
+        loadError={Boolean(error) || loadState.threadsError}
+        partial={loadState.casesLoaded < loadState.casesTotal}
+        download={downloadIssue}
         readAloud={prefs.readAloud}
-        greeting={`${greet}, ${firstName(props.name, props.email)}`}
-        snoozed={snoozed}
+        greeting={greet + ", " + firstName(props.name, props.email)}
         onSpeak={(text) => {
           speakText(text, language, prefs.speechRate);
           setCaption(text);
         }}
-        onNavigate={(next, area) => {
-          show(next);
-          if (area) setCatArea(area);
+        onPending={(filter) => {
+          show("pending");
+          setPendingFilter(filter);
+          setPendingCategory("all");
         }}
         onSuggestion={(suggestion) => void runSuggestion(suggestion)}
         onDismissSuggestion={(id) => setDismissedSug((current) => [...current, id])}
         onConnect={props.onConnect}
         onRefreshMail={props.onRefreshMail}
+        onOpenImport={props.onOpenImport}
+        onRetry={() => void loadItems()}
         refreshBusy={props.mailSync?.phase === "running"}
+        rules={prefs.alertRules}
       />
     );
 
@@ -1173,7 +1483,7 @@ export function NucleoApp(props: NucleoAppProps) {
             {navItems.map((item) => {
               const Icon = item.icon;
               const count = newDash
-                ? acBadges[item.id as DashView] ?? 0
+                ? item.id === "today" ? todayRows.length : item.id === "pending" ? pendingRows.length : 0
                 : item.id === "today" ? actionToday.length : item.id === "orders" ? ordersOpen : item.id === "alerts" ? alertCount : 0;
               return (
                 <button
@@ -1194,6 +1504,14 @@ export function NucleoApp(props: NucleoAppProps) {
             })}
           </nav>
           <div className="side-spacer" />
+          {newDash ? (
+            <nav className="nav dx-side-help" aria-label={tr(language, "Ayuda e instalación", "Help and installation")}>
+              <button type="button" data-testid="nav-help" data-help-key="ask" onClick={() => openHelp()}>
+                <CircleHelp aria-hidden />
+                <span>{tr(language, "Ayuda e instalación", "Help and installation")}</span>
+              </button>
+            </nav>
+          ) : null}
           <div className="mailbox" data-help-key="mailbox">
             <div className="mb-row">
               <div className="ms-tile" aria-hidden>{provider.slice(0, 1)}</div>
@@ -1246,7 +1564,7 @@ export function NucleoApp(props: NucleoAppProps) {
                   setQuery(event.target.value);
                   if (!event.target.value.trim()) {
                     setAskHits(null);
-                    setAskHelp([]);
+                    setAskRoute(null);
                   }
                 }}
               />
@@ -1254,51 +1572,27 @@ export function NucleoApp(props: NucleoAppProps) {
               <button type="button" className="mic" data-help-key="dictate" aria-label={t("askMic")} onClick={dictate}><Mic className="i" /></button>
               <button type="submit" className="btn primary go" aria-label={t("askSubmit")}><span className="go-t">{t("askSubmit")}</span><ArrowUp className="i" /></button>
             </form>
-            <button type="button" className="icon-btn" data-help-key="alerts" aria-label={t("navAlerts")} onClick={() => show("alerts")}>
+            <button type="button" className="icon-btn dx-bell" data-help-key="alerts" data-testid="dx-bell" aria-label={newDash ? t("navAlerts") + " (" + alertCount + ")" : t("navAlerts")} onClick={() => show("alerts")}>
               <Bell className="i lg" />
-              {alertCount > 0 && prefs.badges ? <span className="dot" /> : null}
+              {alertCount > 0 && prefs.badges ? (newDash ? <span className="dx-bell-count" data-testid="dx-bell-count">{alertCount}</span> : <span className="dot" />) : null}
             </button>
-            {askHits || askHelp.length ? (
+            {askRoute ? (
               <div className="results" role="region" aria-live="polite" aria-label={t("askResults")}>
                 <div className="results-top">
                   <span className="results-q" title={query}>“{query}”</span>
                   <button type="button" className="btn sm results-clear" onClick={clearAsk}><X className="i sm" />{t("searchClear")}</button>
                 </div>
                 <div className="results-body">
-                  {askHelp.length ? (
-                    <section className="results-help" aria-label={t("askHelpTitle")}>
-                      <h3 className="results-sec"><CircleHelp className="i sm" aria-hidden />{t("askHelpTitle")}</h3>
-                      {askHelp.map(({ entry }) => {
-                        const copy = entry.copy[language] ?? entry.copy.es;
-                        return (
-                          <article key={entry.id} className="help-card">
-                            <b>{copy.title}</b>
-                            <p>{copy.body}</p>
-                            {copy.cta ? (
-                              <button type="button" className="btn primary sm help-go" onClick={() => goToHelp(entry.target)}>
-                                {copy.cta}<ChevronRight className="i sm" aria-hidden />
-                              </button>
-                            ) : null}
-                          </article>
-                        );
-                      })}
-                    </section>
-                  ) : null}
-                  {askHits && !(askHelp.length && (askHits.vague || askHits.hits.length === 0)) ? (
-                    <section className="results-cases" aria-label={t("askCasesTitle")}>
-                      <div className="results-h">
-                        {askHelp.length ? <span className="results-sec">{t("askCasesTitle")}</span> : null}
-                        {askHits.vague ? null : <span className="results-n">{askHits.hits.length === 1 ? t("askCountOne") : t("askCount", { count: askHits.hits.length })}</span>}
-                        {intentLabels(t, askHits.intent).length ? <span className="results-f">{t("askFilters", { filters: intentLabels(t, askHits.intent).join(" · ") })}</span> : null}
-                      </div>
-                      {askHits.vague ? <p className="results-empty">{t("askVague")}</p> : askHits.hits.length === 0 ? <p className="results-empty">{t("askEmpty")}</p> : askHits.hits.slice(0, 8).map((item) => (
-                        <button key={item.id} type="button" className="result" data-help-key="openCase" onClick={() => openItem(item)}>
-                          <span>{cleanDisplayText(item.line || item.title, item.sender || "—")}</span>
-                          <small>{areaLabel(t, item.area)}{item.sender ? ` · ${item.sender}` : ""}{item.amountRaw ? ` · ${item.amountRaw}` : ""}</small>
-                        </button>
-                      ))}
-                    </section>
-                  ) : null}
+                  <HelpAnswer
+                    lang={language}
+                    route={askRoute}
+                    hits={askHits}
+                    onGo={goToHelp}
+                    onSelect={(id) => { setAskRoute(selectedRoute(id)); setAskHits(null); }}
+                    onSearchMail={searchAllMail}
+                    onOpenItem={(item) => openItem(item)}
+                    areaLabel={(item) => areaLabel(t, item.area)}
+                  />
                 </div>
                 <div className="results-f2">
                   <small>{t("askLocalNote")}</small>
@@ -1365,7 +1659,7 @@ export function NucleoApp(props: NucleoAppProps) {
               refreshNote={syncNote(t, props.mailSync)}
               nextoHiddenLocally={nextoHiddenLocally}
               onNextoHiddenLocally={setNextoHidden}
-              onInbox={() => props.onOpenInbox(null)}
+              onInbox={() => newDash && props.connected && !props.preview ? openMail() : props.onOpenInbox(null)}
               onImport={props.onOpenImport}
               showPlan={props.showPlan}
               planBusy={props.planBusy}
@@ -1387,7 +1681,20 @@ export function NucleoApp(props: NucleoAppProps) {
               }}
             />
           ) : newDash ? (
-            dashContent
+            <>
+              {dashContent}
+              {acConnected && (view === "pending" || view === "categories" || view === "alerts") ? (
+                <LoadNotice
+                  lang={language}
+                  state={loadState}
+                  onMoreCases={() => void loadMore("cases")}
+                  onAllCases={() => void loadMore("all")}
+                  onMoreThreads={() => void loadMore("threads")}
+                  onRetryThreads={() => void loadItems()}
+                  onStop={() => { stopLoading.current = true; }}
+                />
+              ) : null}
+            </>
           ) : (
             <>
               {view === "today" ? (
@@ -1455,17 +1762,17 @@ export function NucleoApp(props: NucleoAppProps) {
           )}
         </main>
         {showAgenda ? (
-          <AgendaPanel t={d} locale={locale} items={agenda} now={clock} extraction={agendaExtraction} loading={agendaLoading} onOpenSource={openAgendaSource} />
+          <AgendaPanel t={d} lang={language} locale={locale} items={agenda} now={clock} extraction={agendaExtraction} loading={agendaLoading} error={agendaError} onRetry={() => void loadAgenda()} onOpenSource={openAgendaSource} />
         ) : null}
       </div>
       <nav className="tabbar" aria-label={t("menu")}>
         {newDash ? (
           <>
             <Tab icon={<Sun />} helpKey="nav-today" label={d("navToday")} on={view === "today" && !agendaSheet} onClick={() => show("today")} />
-            <Tab icon={<Wallet />} helpKey="nav-money" label={d("tabPayments")} on={view === "payments" && !agendaSheet} onClick={() => show("payments")} />
-            <Tab icon={<Package />} helpKey="nav-orders" label={d("navOrders")} on={view === "orders" && !agendaSheet} onClick={() => show("orders")} />
-            <Tab icon={<CalendarDays />} helpKey="agenda" label={d("navAgenda")} on={agendaSheet} onClick={() => setAgendaSheet(true)} />
-            <Tab icon={<Menu />} helpKey="nav-settings" label={t("menu")} on={drawer} onClick={() => setDrawer(true)} />
+            <Tab icon={<ListChecks />} helpKey="nav-pending" label={d("navPending")} on={view === "pending" && !agendaSheet} onClick={() => show("pending")} />
+            <Tab icon={<CalendarDays />} helpKey="agenda" label={d("navAgenda")} on={view === "agenda" || agendaSheet} onClick={() => show("agenda")} />
+            <Tab icon={<Mail />} helpKey="nav-mail" label={d("navMail")} on={view === "mail" && !agendaSheet} onClick={() => show("mail")} />
+            <Tab icon={<Menu />} helpKey="nav-menu" label={t("menu")} on={drawer} onClick={() => setDrawer(true)} />
           </>
         ) : (
           <>
@@ -1479,7 +1786,7 @@ export function NucleoApp(props: NucleoAppProps) {
       </nav>
       {newDash && agendaSheet ? (
         <div className="dx-sheet overlay" role="dialog" aria-modal="true" aria-label={d("agendaTitle")} onClick={(event) => { if (event.target === event.currentTarget) setAgendaSheet(false); }}>
-          <AgendaPanel t={d} locale={locale} items={agenda} now={clock} extraction={agendaExtraction} loading={agendaLoading} onOpenSource={openAgendaSource} onClose={() => setAgendaSheet(false)} />
+          <AgendaPanel t={d} lang={language} locale={locale} items={agenda} now={clock} extraction={agendaExtraction} loading={agendaLoading} error={agendaError} onRetry={() => void loadAgenda()} onOpenSource={openAgendaSource} onClose={() => setAgendaSheet(false)} />
         </div>
       ) : null}
       {nextoVisible(prefs.guide, nextoHiddenLocally) ? (
@@ -1491,7 +1798,7 @@ export function NucleoApp(props: NucleoAppProps) {
           onActivate={() => {
             gateRef.current = { ...gateRef.current, muted: false, quietUntil: 0 };
             setMuted(false);
-            setBubble({ title: t("guideTitle"), body: `${t("helpGuide")} ${t("guideDragHint")}` });
+            openHelp();
           }}
           onExplain={explainDropped}
           onApproach={approachRobot}
@@ -1537,6 +1844,38 @@ export function NucleoApp(props: NucleoAppProps) {
         >
           <span aria-hidden="true" style={{ display: "contents" }}><Nexto pose="idle" label="Nexto" /></span>
         </button>
+      ) : null}
+      {helpOpen ? (
+        <HelpPanel
+          lang={language}
+          view={view}
+          settingsTab={settingsTab}
+          route={panelRoute}
+          answer={(route) => (
+            <HelpAnswer
+              lang={language}
+              route={route}
+              hits={panelHits}
+              onGo={goToHelp}
+              onSelect={(id) => { setPanelRoute(selectedRoute(id)); setPanelHits(null); }}
+              onSearchMail={searchAllMail}
+              onOpenItem={(item) => { setHelpOpen(false); openItem(item); }}
+              areaLabel={(item) => areaLabel(t, item.area)}
+            />
+          )}
+          onAsk={askPanel}
+          onSelect={(id) => { setPanelRoute(selectedRoute(id)); setPanelHits(null); }}
+          onClose={() => setHelpOpen(false)}
+          nextoVisible={nextoVisible(prefs.guide, nextoHiddenLocally)}
+          onToggleNexto={() => {
+            const visible = nextoVisible(prefs.guide, nextoHiddenLocally);
+            if (visible) setNextoHidden(true);
+            else {
+              setNextoHidden(false);
+              if (!prefs.guide) updatePrefs({ ...prefs, guide: true });
+            }
+          }}
+        />
       ) : null}
       <InstallBanner texts={installTextsFrom(t)} dismissLabel={t("installLater")} />
       {props.mailSync && props.mailSync.phase !== "idle" ? (
@@ -1591,8 +1930,13 @@ export function NucleoApp(props: NucleoAppProps) {
   );
 
   function show(next: ViewId) {
-    const target = newDash ? LEGACY_TO_AC[next] ?? next : AC_TO_LEGACY[next] ?? next;
+    let target = newDash ? LEGACY_TO_AC[next] ?? next : AC_TO_LEGACY[next] ?? next;
     if (target !== "categories") setCatArea(null);
+    if (newDash && (target === "payments" || target === "orders" || target === "security")) {
+      setCatArea(target === "payments" ? "payments" : target);
+      target = "categories";
+    }
+    if (newDash && target === "agenda") void loadAgenda();
     setAgendaSheet(false);
     setView(target);
     setCaseId(null);
@@ -1601,7 +1945,7 @@ export function NucleoApp(props: NucleoAppProps) {
 
   function clearAsk() {
     setAskHits(null);
-    setAskHelp([]);
+    setAskRoute(null);
     setQuery("");
     askRef.current?.focus();
   }
@@ -1612,7 +1956,8 @@ export function NucleoApp(props: NucleoAppProps) {
       setCaseId(entry.source_id);
       return;
     }
-    props.onOpenInbox(entry.source_id);
+    if (newDash && props.connected && !props.preview) openMail("", entry.source_id);
+    else props.onOpenInbox(entry.source_id);
   }
 
   /** Varias líneas a la vez (sugerencias de Nexto): un solo guardado de preferencias. */
@@ -1649,14 +1994,22 @@ export function NucleoApp(props: NucleoAppProps) {
     await markManyDone(suggestion.ids);
   }
 
+  function openMail(search = "", messageId: string | null = null) {
+    show("mail");
+    setMailRequest((current) => ({ seq: current.seq + 1, messageId, search }));
+  }
+
   function openItem(item: LifeItem) {
     setAskHits(null);
-    setAskHelp([]);
+    setAskRoute(null);
     if (item.caseId) {
       setCaseId(item.caseId);
       return;
     }
-    if (item.messageId) props.onOpenInbox(item.messageId);
+    if (item.messageId) {
+      if (newDash && props.connected && !props.preview) openMail("", item.messageId);
+      else props.onOpenInbox(item.messageId);
+    }
   }
 }
 
@@ -1949,19 +2302,6 @@ function formatClock(iso: string, locale: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
   return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(date);
-}
-
-function intentLabels(t: (key: NxKey, vars?: Record<string, string | number>) => string, intent: AskResult["intent"]): string[] {
-  const labels = intent.areas.map((area) => areaLabel(t, area));
-  if (intent.time === "today") labels.push(t("askTimeToday"));
-  if (intent.time === "tomorrow") labels.push(t("askTimeTomorrow"));
-  if (intent.time === "week") labels.push(t("askTimeWeek"));
-  if (intent.time === "overdue") labels.push(t("askTimeOverdue"));
-  if (intent.time === "month") labels.push(t("askTimeMonth"));
-  if (intent.status === "open") labels.push(t("askStatusOpen"));
-  if (intent.status === "done") labels.push(t("askStatusDone"));
-  if (intent.amount !== null) labels.push(`$${intent.amount.toFixed(2)}`);
-  return labels;
 }
 
 function initials(value: string): string {

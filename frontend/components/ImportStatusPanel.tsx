@@ -4,6 +4,7 @@ import { AlertTriangle, LoaderCircle, Square, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { hmsJson } from "@/lib/hmsApi";
+import { downloadIssueFrom, type DownloadIssue } from "@/lib/nucleo/dashboardV3";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import {
   closeImportPanel,
@@ -88,7 +89,7 @@ function duration(seconds: number) {
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
 }
 
-export function ImportStatusPanel({ onFinished }: { onFinished?: () => void }) {
+export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () => void; onStatus?: (issue: DownloadIssue) => void }) {
   const { language } = useLanguage();
   const t = language === "es" ? TXT.es : TXT.en;
   const [status, setStatus] = useState<Status | null>(null);
@@ -119,6 +120,7 @@ export function ImportStatusPanel({ onFinished }: { onFinished?: () => void }) {
       const data = await hmsJson<Status>("/api/hms/gmail/import/status", { cache: "no-store" });
       setOffline(false);
       setStatus(data);
+      onStatus?.(downloadIssueFrom(data));
       const active = Boolean(data.active);
       const next = nextImportPanelState(
         { visible, wasActive: wasActive.current, manuallyClosed: manuallyClosed.current },
@@ -144,7 +146,7 @@ export function ImportStatusPanel({ onFinished }: { onFinished?: () => void }) {
       setOffline(true);
       return wasActive.current;
     }
-  }, [clearAutoClose, onFinished, visible]);
+  }, [clearAutoClose, onFinished, onStatus, visible]);
 
   useEffect(() => () => clearAutoClose(), [clearAutoClose]);
 

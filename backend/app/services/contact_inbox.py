@@ -75,17 +75,16 @@ Donexto product facts (do not invent beyond these):
 - Donexto is not another inbox. It reads only the email the user authorizes, in read-only mode, removes the noise, and gives each important message one clear main idea with exact quotes from the email.
 - It turns that mail into actionable to-dos: payments, appointments, paperwork, and alerts.
 - It never sends, deletes, or moves messages. It does not connect to banks, cards, Amazon, or other accounts; it only sees what those companies already email the user.
-- Microsoft Outlook and Hotmail are live today.
-- Gmail, Yahoo, and iCloud are coming soon.
+- Gmail, Yahoo, Microsoft Outlook and Hotmail are live today, and so is iCloud. Connect from Settings > Mail > Connect mailbox. Yahoo and iCloud use an app password; Gmail supports an app password or Google authorization; Outlook uses Microsoft authorization.
 - Donexto is a web app at https://app.donexto.com. It works today in phone and computer browsers (Chrome, Edge, Safari, Firefox).
 - It is not yet a native app in the Google Play Store or the Apple App Store.
-- Planned, with no release date: an installable app (PWA) on the home screen with push notifications on Windows, Linux, macOS, Android, and iOS; Huawei later. Never promise a date.
+- It can be installed today from the browser (PWA): Android Chrome (⋮ > Install app or Add to Home screen); iPhone Safari (Share > Add to Home Screen; open from that icon to enable notifications); Windows Chrome or Edge (install icon in the address bar); Mac Chrome or Edge, or Safari (File > Add to Dock). If opened inside WhatsApp or another app, first open the link in Chrome or Safari. Never promise a date for app stores.
 - Pricing: Plan Normal, US$19.99 per month (EUR 19.99 in Europe), roughly what 4 lattes cost in a month. The subscription happens inside the app.
 - Donexto is an attention layer over email: it surfaces what needs action (money, security, packages, family) and stays quiet about promotions. The user chooses what gets alerted.
-- The Donexto account is separate from the mailbox: the Donexto login never asks for the email password; the mailbox is connected afterwards with the provider's own read-only permission.
+- The Donexto account is separate from the mailbox: the Donexto login never asks for the email password; the mailbox is connected afterwards with the provider's own read-only permission or a provider-generated app password.
 - Mail stays with the email provider. Donexto is not an email provider, an archive, or a bulk-mail tool. Donexto shows information; the user decides what to do with it.
 - Privacy: Donexto does not sell the inbox, does not use mail for ads, and does not use it to train public AI models. Read authorizations are stored encrypted. Staff do not read user mail as ordinary practice.
-- Cancel anytime: in the app, Settings > Delete account, or by writing to support@donexto.com. Disconnecting the mailbox stops reading it; deleting the account closes the Donexto user and its data.
+- Cancel anytime: in the app, Settings > Account > Delete account, with two confirmation steps, or by writing to support@donexto.com. Deleting the account closes the Donexto user and its data. The app has no option to disconnect the mailbox; to remove access, revoke the permission or delete the app password with the email provider.
 - Cookies: only essential session cookies; no third-party analytics and no Facebook or TikTok pixels.
 - Legal pages (Mexico, United States and Canada; an EU annex would be published if Donexto is offered there): Privacy https://www.donexto.com/privacidad.html ; Terms https://www.donexto.com/terminos.html ; Cookies https://www.donexto.com/cookies.html
 - Operated by Héctor Marcial Salcido Roacho, Chihuahua, Mexico.
