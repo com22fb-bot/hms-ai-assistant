@@ -231,7 +231,7 @@ def test_g2_1_multithread_worker_client_isolation_retry_and_claim_release(monkey
     assert attempts_by_msg["m-3"] == 3
 
     # (d) m-3 NO quedó atorado en 'classifying'
-    assert fake_db.messages["m-3"]["triage_category"] is None
+    assert fake_db.messages["m-3"]["triage_category"] == "unreviewed"
     assert fake_db.messages["m-3"]["triage_reason"] is None
     assert fake_db.messages["m-3"]["case_processed"] is False
 

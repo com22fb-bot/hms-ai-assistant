@@ -45,7 +45,11 @@ from app.services.imap_structure import (
     fetch_structures,
 )
 from app.services.yahoo_imap import (
+    ImapConnectionLost,
     YahooImapError,
+    discard_imap_client,
+    imap_reconnect_delays,
+    is_imap_connection_error,
     _decode_header_value,
     _open_yahoo_client,
     classify_yahoo_folder,
@@ -364,12 +368,16 @@ def _folder_uids_since(
     return _uid_search(client, "SINCE", imap_search_date(since))
 
 
+_imap_sleep = time.sleep
+
+
 def _collect_refs(
     client: Any,
     *,
     since: datetime,
     roles: set[str],
     mailbox_provider: str = "yahoo",
+    reconnect: Any = None,
 ) -> dict[str, list[str]]:
     grouped: dict[str, list[str]] = {role: [] for role in roles}
     grouped.setdefault("other", [])
@@ -387,9 +395,16 @@ def _collect_refs(
             continue
         try:
             uids = _folder_uids_since(client, folder, since, mailbox_provider)
-        except (YahooImapError, Exception):
-            continue
-        for uid in uids:
+        except (YahooImapError, Exception) as error:
+            if reconnect is not None and is_imap_connection_error(error):
+                client, uids = reconnect(folder, error)
+            else:
+                continue
+
+        def _uid_order(value: str) -> tuple[int, int, str]:
+            return (1, int(value), "") if str(value).isdigit() else (0, 0, str(value))
+
+        for uid in sorted(uids, key=_uid_order, reverse=True):
             grouped.setdefault(role, []).append(encode_yahoo_ref(folder, uid))
     return grouped
 
@@ -418,12 +433,32 @@ def yahoo_initial_snapshot(
         oauth=oauth,
         mailbox_provider=mailbox_provider,
     )
+    def _inventory_reconnect(folder: str, error: Exception) -> tuple[Any, list[str]]:
+        nonlocal client
+        discard_imap_client(client)
+        client = None
+        for delay in imap_reconnect_delays():
+            _imap_sleep(delay)
+            try:
+                client = _open_mailbox_client(
+                    address, app_password, timeout=YAHOO_IMPORT_TIMEOUT,
+                    oauth=oauth, mailbox_provider=mailbox_provider,
+                )
+                return client, _folder_uids_since(client, folder, start, mailbox_provider)
+            except Exception as retry_error:
+                discard_imap_client(client)
+                client = None
+                if not is_imap_connection_error(retry_error):
+                    raise
+        raise ImapConnectionLost() from error
+
     try:
         grouped = _collect_refs(
             client,
             since=start,
             roles={"inbox", "sent", "other", "draft", "spam", "trash"},
             mailbox_provider=mailbox_provider,
+            reconnect=_inventory_reconnect,
         )
         normal_refs = grouped.get("inbox", []) + grouped.get("sent", [])
         if import_all_folders_enabled():
@@ -641,6 +676,26 @@ def _fetch_uid_batch(
 HEADER_ONLY_SPEC = "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE LIST-ID LIST-UNSUBSCRIBE)])"
 
 
+class _ConnectionWatch:
+    """La compuerta convierte errores en decisiones; aquí se repropaga solo la caída
+    de conexión para que quien llama reconecte y repita el mismo lote."""
+
+    def __init__(self, client: Any) -> None:
+        self._client = client
+        self.connection_error: Exception | None = None
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._client, name)
+
+    def uid(self, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return self._client.uid(*args, **kwargs)
+        except Exception as error:
+            if is_imap_connection_error(error):
+                self.connection_error = error
+            raise
+
+
 def _imap_gate_decisions(
     client: Any,
     uids: list[str],
@@ -655,7 +710,10 @@ def _imap_gate_decisions(
     decisions: dict[str, gate.GateDecision] = {}
     for start in range(0, len(uids), YAHOO_FETCH_CHUNK):
         chunk = uids[start : start + YAHOO_FETCH_CHUNK]
-        for uid, item in gate.imap_header_batch(client, chunk, HEADER_ONLY_SPEC).items():
+        header_items = gate.imap_header_batch(client, chunk, HEADER_ONLY_SPEC)
+        if isinstance(client, _ConnectionWatch) and getattr(client, "connection_error", None) is not None:
+            raise client.connection_error
+        for uid, item in header_items.items():
             if isinstance(item, gate.GateDecision):
                 decisions[uid] = item
                 continue
@@ -776,20 +834,64 @@ def sync_yahoo_page(
     reuse_session = imap_session is not None and imap_reuse_connection_enabled()
     owns_client = not reuse_session
     imap_client = imap_session.get("client") if reuse_session else None
-    if imap_client is None:
-        imap_client = _open_mailbox_client(
+
+    def _open() -> Any:
+        return _open_mailbox_client(
             address,
             app_password,
             timeout=YAHOO_IMPORT_TIMEOUT,
             oauth=oauth,
             mailbox_provider=mailbox_provider,
         )
+
+    def _remember_client() -> None:
         if reuse_session and imap_session is not None:
-            imap_session["client"] = imap_client
-            imap_session["selected_folder"] = None
+            if imap_client is None:
+                imap_session.pop("client", None)
+            else:
+                imap_session["client"] = imap_client
+
+    connection_lost = False
+    reconnects = 0
     selected_folder: str | None = (
         imap_session.get("selected_folder") if reuse_session and imap_session is not None else None
     )
+
+    def _discard() -> None:
+        nonlocal imap_client, selected_folder
+        discard_imap_client(imap_client)
+        imap_client = None
+        selected_folder = None
+        _remember_client()
+
+    def _exhausted(error: BaseException | None = None) -> ImapConnectionLost:
+        nonlocal connection_lost
+        connection_lost = True
+        _discard()
+        if reuse_session and imap_session is not None:
+            imap_session["selected_folder"] = None
+        return ImapConnectionLost()
+
+    delays = imap_reconnect_delays()
+
+    if imap_client is None:
+        selected_folder = None
+        attempt = 0
+        while True:
+            try:
+                imap_client = _open()
+                break
+            except Exception as error:
+                if not is_imap_connection_error(error):
+                    raise
+                if attempt >= len(delays):
+                    raise ImapConnectionLost() from error
+                _imap_sleep(delays[attempt])
+                attempt += 1
+        _remember_client()
+        if reuse_session and imap_session is not None:
+            imap_session["selected_folder"] = None
+
     folder_flags: dict[str, str] | None = (
         imap_session.get("folder_flags") if reuse_session and imap_session is not None else None
     )
@@ -798,31 +900,57 @@ def sync_yahoo_page(
     )
     fetch_chunk = _fetch_chunk_size()
 
-    def _ensure_folder(folder: str) -> None:
-        nonlocal imap_client, selected_folder
-        if selected_folder == folder:
-            return
-        try:
-            _select_folder(imap_client, folder, mailbox_provider)
-            selected_folder = folder
-        except (imaplib.IMAP4.abort, OSError, EOFError):
-            if not reuse_session:
-                raise
+    def _imap_call(folder: str, operation: Any) -> Any:
+        """Ejecuta una lectura IMAP; si cae la conexión, reconecta, reabre la carpeta
+        y repite exactamente la misma operación."""
+        nonlocal imap_client, selected_folder, reconnects
+        if connection_lost:
+            raise ImapConnectionLost()
+        attempt = 0
+        while True:
             try:
-                imap_client.logout()
-            except Exception:
-                pass
-            imap_client = _open_mailbox_client(
-                address,
-                app_password,
-                timeout=YAHOO_IMPORT_TIMEOUT,
-                oauth=oauth,
-                mailbox_provider=mailbox_provider,
-            )
-            if imap_session is not None:
-                imap_session["client"] = imap_client
-            _select_folder(imap_client, folder, mailbox_provider)
-            selected_folder = folder
+                if imap_client is None:
+                    raise ImapConnectionLost()
+                if selected_folder != folder:
+                    _select_folder(imap_client, folder, mailbox_provider)
+                    selected_folder = folder
+                return operation(imap_client)
+            except Exception as error:
+                if not is_imap_connection_error(error):
+                    raise
+                if attempt >= len(delays):
+                    raise _exhausted(error) from error
+                _discard()
+                delay = delays[attempt]
+                attempt += 1
+                logger.warning(
+                    "imap connection lost; reconnect attempt=%d delay=%.1f error=%s",
+                    attempt, delay, type(error).__name__,
+                )
+                _imap_sleep(delay)
+                while True:
+                    try:
+                        imap_client = _open()
+                        _remember_client()
+                        reconnects += 1
+                        break
+                    except Exception as open_error:
+                        imap_client = None
+                        if not is_imap_connection_error(open_error):
+                            _exhausted(open_error)
+                            raise
+                        if attempt >= len(delays):
+                            raise _exhausted(open_error) from open_error
+                        delay = delays[attempt]
+                        attempt += 1
+                        _imap_sleep(delay)
+
+    def _ensure_folder(folder: str) -> None:
+        if connection_lost:
+            raise ImapConnectionLost()
+        if selected_folder == folder and imap_client is not None:
+            return
+        _imap_call(folder, lambda _client: None)
 
     def _role_for(folder: str) -> str:
         nonlocal folder_flags
@@ -832,8 +960,10 @@ def sync_yahoo_page(
         if role == "other":
             if folder_flags is None:
                 try:
-                    folder_flags = dict(_list_folders(imap_client))
+                    folder_flags = dict(_imap_call(folder, _list_folders))
                 except Exception:
+                    # LIST solo aporta el rol especial; si falla se conserva el rol por nombre.
+                    # Si la conexión quedó perdida, las lecturas siguientes no la reutilizan.
                     folder_flags = {}
             role = classify_yahoo_folder(folder, folder_flags.get(folder, ""))
         role_cache[folder] = role
@@ -863,9 +993,12 @@ def sync_yahoo_page(
                     _ensure_folder(folder)
                     # P5: la etiqueta de rol (SENT) llega a la compuerta; un enviado
                     # nunca se descarta por exclusiones pensadas para recibidos.
-                    folder_decisions = _imap_gate_decisions(
-                        imap_client, uids, exclude,
-                        labels=[mailbox_provider.upper(), _role_for(folder).upper()],
+                    gate_labels = [mailbox_provider.upper(), _role_for(folder).upper()]
+                    folder_decisions = _imap_call(
+                        folder,
+                        lambda c, uids=uids, gate_labels=gate_labels: _imap_gate_decisions(
+                            _ConnectionWatch(c), uids, exclude, labels=gate_labels,
+                        ),
                     )
                 except Exception:
                     selected_folder = None
@@ -905,22 +1038,28 @@ def sync_yahoo_page(
                     if chunk:
                         t0 = time.monotonic()
                         try:
-                            _ensure_folder(folder)
-                            for got_uid, value in _fetch_uid_batch(imap_client, chunk).items():
+                            fetched_batch = _imap_call(
+                                folder,
+                                lambda c, chunk=chunk: _fetch_uid_batch(c, chunk),
+                            )
+                            for got_uid, value in fetched_batch.items():
                                 prefetched[(folder, got_uid)] = value
-                        except Exception:
+                        except Exception as batch_error:
+                            if is_imap_connection_error(batch_error):
+                                raise
                             logger.warning("batch fetch failed; per-message fallback", exc_info=True)
-                        timing["imap_s"] += time.monotonic() - t0
+                        finally:
+                            timing["imap_s"] += time.monotonic() - t0
                 cached = prefetched.pop((folder, uid), None)
                 if cached is None:
                     t0 = time.monotonic()
-                    _ensure_folder(folder)
-                    cached = _fetch_uid_message(
-                        imap_client,
-                        uid,
-                        mailbox_provider,
-                    )
-                    timing["imap_s"] += time.monotonic() - t0
+                    try:
+                        cached = _imap_call(
+                            folder,
+                            lambda c, uid=uid: _fetch_uid_message(c, uid, mailbox_provider),
+                        )
+                    finally:
+                        timing["imap_s"] += time.monotonic() - t0
                 parsed, flags_text = cached.headers, cached.flags
                 body_text, body_html = cached.body_text, cached.body_html
                 attachment_metas = cached.attachments
@@ -1032,7 +1171,7 @@ def sync_yahoo_page(
             imap_session["selected_folder"] = selected_folder
             if folder_flags is not None:
                 imap_session["folder_flags"] = folder_flags
-        elif owns_client:
+        elif owns_client and imap_client is not None:
             try:
                 imap_client.logout()
             except Exception:
@@ -1199,6 +1338,8 @@ def sync_yahoo_page(
         "skipped_excluded": skipped_excluded,
         "errors": errors,
         "error_details": error_details,
+        **({"connection_lost": True} if connection_lost else {}),
+        **({"imap_reconnects": reconnects} if reconnects else {}),
         "next_page_token": str(next_offset) if has_more else None,
         "has_more": has_more,
         "started_at": _to_iso(started_at),

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections import deque
+from contextlib import contextmanager
 import logging
 import os
 import queue
@@ -54,7 +56,112 @@ from app.core.config import settings
 
 ACTIVE_STATUSES = {"queued", "running", "interrupted"}
 _registry_lock = threading.Lock()
-_counter_lock = threading.Lock()
+_job_locks_guard = threading.Lock()
+_job_locks: dict[str, list[Any]] = {}
+
+
+@contextmanager
+def _job_lock(job_id: str):
+    """Serializa escrituras del mismo trabajo; trabajos distintos no se bloquean entre sí."""
+    key = str(job_id)
+    with _job_locks_guard:
+        entry = _job_locks.get(key)
+        if entry is None:
+            entry = [threading.RLock(), 0]
+            _job_locks[key] = entry
+        entry[1] += 1
+    try:
+        with entry[0]:
+            yield
+    finally:
+        with _job_locks_guard:
+            entry[1] -= 1
+            if entry[1] <= 0:
+                _job_locks.pop(key, None)
+
+
+def max_concurrent_import_jobs() -> int:
+    raw = os.getenv("MAX_CONCURRENT_IMPORT_JOBS", "").strip()
+    if raw:
+        try:
+            return min(max(int(raw), 1), 256)
+        except ValueError:
+            pass
+    return 8
+
+
+_REF_KEYS = ("refs", "yahoo_refs", "icloud_refs", "microsoft_refs", "imap_refs", "gmail_refs")
+
+
+def _is_ref_key(key: Any) -> bool:
+    name = str(key).lower()
+    return name in _REF_KEYS or name.endswith("_refs") or name.endswith("_message_refs")
+
+
+def _clean_public(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: _clean_public(v) for k, v in value.items() if not _is_ref_key(k)}
+    if isinstance(value, (list, tuple)):
+        return [_clean_public(v) for v in value]
+    return value
+
+
+def public_import_job(job: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Copia del trabajo para el cliente, sin las listas internas de referencias."""
+    if job is None:
+        return None
+    return _clean_public(job)
+
+
+def _is_legacy_incomplete(job: dict[str, Any] | None) -> bool:
+    """Trabajos anteriores a Paquete H que se marcaron completed pese a faltar correos."""
+    if not job or str(job.get("status")) != "completed":
+        return False
+    meta = job.get("metadata") or {}
+    if not isinstance(meta, dict) or not meta.get("guided_import"):
+        return False
+    if "download_errors" in meta:
+        return False
+    if not any(key in meta for key in ("yahoo_refs", "icloud_refs", "microsoft_refs")):
+        return False
+    if int(job.get("errors") or 0) <= 0:
+        return False
+    found = int(job.get("messages_found") or 0)
+    accounted = (
+        int(job.get("messages_inserted") or 0)
+        + int(job.get("duplicates") or 0)
+        + int(meta.get("skipped_excluded") or 0)
+    )
+    return found > accounted
+
+
+def _is_resumable_incomplete(job: dict[str, Any] | None) -> bool:
+    if not job:
+        return False
+    meta = job.get("metadata") or {}
+    if not isinstance(meta, dict):
+        return False
+    if str(job.get("status")) in {"failed", "paused"} and meta.get("partial") and meta.get("resumable"):
+        return True
+    return _is_legacy_incomplete(job)
+
+
+def _historical_classifier_kwargs(job: dict[str, Any]) -> dict[str, Any]:
+    meta = job.get("metadata") or {}
+    mode = str(meta.get("guided_mode") or "")
+    if mode == "incremental" or str(job.get("mode") or "") == "incremental":
+        return {}
+    if mode != "initial" and str(job.get("mode") or "") != "historical":
+        return {}
+    try:
+        days = int(meta.get("history_days"))
+    except (TypeError, ValueError):
+        return {}
+    # Solo importaciones históricas sin límite: el plan anual normal (183 días)
+    # conserva su comportamiento anterior.
+    if days == -1:
+        return {"historical_backfill": True}
+    return {}
 
 
 class _Cancelled(Exception):
@@ -70,6 +177,8 @@ def _is_cancelled(job: dict[str, Any] | None) -> bool:
 def _is_active(job: dict[str, Any] | None) -> bool:
     return bool(job) and str(job.get("status")) in ACTIVE_STATUSES and not _is_cancelled(job)
 _running_jobs: set[str] = set()
+_import_queue: "deque[str]" = deque()
+_active_import_slots = [0]
 
 
 _import_logger = logging.getLogger(__name__)
@@ -251,13 +360,56 @@ def _merge_classification(
         totals[key] = int(totals.get(key) or 0) + int(value or 0)
 
     metadata["classification_totals"] = totals
+    metadata.setdefault("download_errors", 0)
+    metadata["classification_errors"] = int(metadata.get("classification_errors") or 0) + int(
+        result.get("errors") or 0
+    )
     metadata["without_case"] = int(
         metadata.get("without_case") or 0
     ) + int(result.get("without_case") or 0)
     return metadata
 
 
+def _launch_scheduled(job_id: str) -> None:
+    """Arranca un trabajo que ya reservó un lugar. Se llama con _registry_lock."""
+    thread = threading.Thread(
+        target=_run_scheduled,
+        args=(job_id,),
+        name=f"hms-guided-import-{job_id[:8]}",
+        daemon=True,
+    )
+    thread.start()
+
+
+def _dispatch_queued_locked() -> None:
+    while _import_queue and _active_import_slots[0] < max_concurrent_import_jobs():
+        next_id = _import_queue.popleft()
+        _active_import_slots[0] += 1
+        try:
+            _launch_scheduled(next_id)
+        except Exception:
+            _active_import_slots[0] -= 1
+            _running_jobs.discard(next_id)
+            _import_logger.warning("guided_import could not start queued job=%s", next_id[:8], exc_info=True)
+
+
+_scheduled_context = threading.local()
+
+
+def _run_scheduled(job_id: str) -> None:
+    _scheduled_context.job_id = job_id
+    try:
+        _run_job(job_id)
+    finally:
+        _scheduled_context.job_id = None
+        with _registry_lock:
+            _active_import_slots[0] = max(0, _active_import_slots[0] - 1)
+            _running_jobs.discard(job_id)
+            _dispatch_queued_locked()
+
+
 def _start_thread(job_id: str) -> bool:
+    """Ejecuta hasta MAX_CONCURRENT_IMPORT_JOBS; el resto espera en cola FIFO sin crear hilos."""
     if not _enabled():
         return False
 
@@ -265,20 +417,23 @@ def _start_thread(job_id: str) -> bool:
         if job_id in _running_jobs:
             return False
         _running_jobs.add(job_id)
-
-    thread = threading.Thread(
-        target=_run_job,
-        args=(job_id,),
-        name=f"hms-guided-import-{job_id[:8]}",
-        daemon=True,
-    )
-    thread.start()
+        if _active_import_slots[0] >= max_concurrent_import_jobs() or _import_queue:
+            _import_queue.append(job_id)
+            _dispatch_queued_locked()
+            return True
+        _active_import_slots[0] += 1
+        try:
+            _launch_scheduled(job_id)
+        except Exception:
+            _active_import_slots[0] -= 1
+            _running_jobs.discard(job_id)
+            raise
     return True
 
 
 def _bump(job_id: str, increments: dict[str, int], extra: Any = None) -> None:
     """Suma contadores del job sin pisar los del otro hilo (descarga / identificación)."""
-    with _counter_lock:
+    with _job_lock(job_id):
         current = _job(job_id)
         values: dict[str, Any] = {
             key: int(current.get(key) or 0) + int(value or 0) for key, value in increments.items()
@@ -296,7 +451,8 @@ def _classifier_worker(job_id: str, work: "queue.Queue[list[str] | None]", accou
         try:
             if ids is None:
                 return
-            if _is_cancelled(_job(job_id)):
+            current_job = _job(job_id)
+            if _is_cancelled(current_job):
                 continue
             t0 = time.monotonic()
             apply_active_rules_to_unprocessed_messages(
@@ -304,6 +460,7 @@ def _classifier_worker(job_id: str, work: "queue.Queue[list[str] | None]", accou
             )
             result = classify_pending_messages(
                 account_id=account_id, workspace_id=workspace_id, limit=len(ids), message_ids=ids,
+                **_historical_classifier_kwargs(current_job),
             )
             match_watch_rules_for_account(account_id=account_id, workspace_id=workspace_id)
             _notify_or_suppress(account_id=account_id, workspace_id=workspace_id, candidates=len(ids))
@@ -324,7 +481,14 @@ def _classifier_worker(job_id: str, work: "queue.Queue[list[str] | None]", accou
         except Exception:
             _import_logger.warning("guided_import identify batch failed job=%s", job_id[:8], exc_info=True)
             try:
-                _bump(job_id, {"errors": len(ids or [])})
+                failed_n = len(ids or [])
+                _bump(
+                    job_id,
+                    {"errors": failed_n},
+                    extra=lambda current, failed_n=failed_n: {
+                        "metadata": _merge_classification(current, {"errors": failed_n})
+                    },
+                )
             except Exception:
                 pass
         finally:
@@ -468,13 +632,22 @@ def _run_job(job_id: str) -> None:
                 # acumulado en metadata sin pisar los totales de clasificación.
                 skipped = int(sync_page.get("skipped_excluded") or 0)
                 no_engine_n = int(sync_page.get("no_engine_inserted") or 0)
-                if skipped or no_engine_n:
-                    metadata = dict(current.get("metadata") or {})
-                    if skipped:
-                        metadata["skipped_excluded"] = int(metadata.get("skipped_excluded") or 0) + skipped
-                    if no_engine_n:
-                        metadata["no_engine_inserted"] = int(metadata.get("no_engine_inserted") or 0) + no_engine_n
-                    values["metadata"] = metadata
+                page_meta = dict(current.get("metadata") or {})
+                page_meta["download_errors"] = int(page_meta.get("download_errors") or 0) + int(
+                    sync_page.get("errors") or 0
+                )
+                page_meta.setdefault("classification_errors", 0)
+                if sync_page.get("imap_reconnects"):
+                    page_meta["imap_reconnects"] = int(page_meta.get("imap_reconnects") or 0) + int(
+                        sync_page.get("imap_reconnects") or 0
+                    )
+                if sync_page.get("connection_lost"):
+                    page_meta["connection_lost"] = True
+                if skipped:
+                    page_meta["skipped_excluded"] = int(page_meta.get("skipped_excluded") or 0) + skipped
+                if no_engine_n:
+                    page_meta["no_engine_inserted"] = int(page_meta.get("no_engine_inserted") or 0) + no_engine_n
+                values["metadata"] = page_meta
                 return values
 
             _bump(
@@ -503,60 +676,124 @@ def _run_job(job_id: str) -> None:
             if inserted_message_ids:
                 work.put(inserted_message_ids)
 
-            if not bool(sync_page.get("has_more")):
+            connection_lost = bool(sync_page.get("connection_lost"))
+            if connection_lost or not bool(sync_page.get("has_more")):
                 # F1 (Gmail API): pasada de spam/papelera sin disparar el motor.
                 current_meta = dict((_job(job_id) or {}).get("metadata") or {})
                 spam_trash_q = str(current_meta.get("spam_trash_query") or "").strip()
                 if (
-                    spam_trash_q
+                    not connection_lost
+                    and spam_trash_q
                     and not current_meta.get("spam_trash_phase")
                     and not is_icloud_provider(account)
                     and not is_yahoo_provider(account)
                     and not is_microsoft_provider(account)
                 ):
-                    current_meta["spam_trash_phase"] = True
-                    _update_job(
-                        job_id,
-                        {
-                            "query": spam_trash_q,
-                            "next_page_token": None,
-                            "metadata": current_meta,
-                            "heartbeat_at": _iso(),
-                        },
-                    )
+                    with _job_lock(job_id):
+                        latest_for_phase = _job(job_id)
+                        current_meta = dict(latest_for_phase.get("metadata") or {})
+                        current_meta["spam_trash_phase"] = True
+                        current_meta.setdefault("original_query", latest_for_phase.get("query"))
+                        _update_job(
+                            job_id,
+                            {
+                                "query": spam_trash_q,
+                                "next_page_token": None,
+                                "metadata": current_meta,
+                                "heartbeat_at": _iso(),
+                            },
+                        )
                     time.sleep(0.08)
                     continue
 
                 _finish_classifier()
                 if _is_cancelled(_job(job_id)):
                     raise _Cancelled()
-                # Barrido final: lo descargado que quedó sin identificar (p. ej. tras un reinicio).
+                # Barrido final: vacía lo descargado que quedó sin identificar
+                # (p. ej. tras un reinicio), con un tope contra bucles infinitos.
+                sweep_job = _job(job_id)
+                historical_kwargs = _historical_classifier_kwargs(sweep_job)
                 try:
-                    sweep = classify_pending_messages(
-                        account_id=account_id, workspace_id=workspace_id, limit=1000,
-                    )
-                    if int(sweep.get("processed") or 0):
-                        _bump(
-                            job_id,
-                            {
-                                "cases_processed": int(sweep.get("processed") or 0),
-                                "created_cases": int(sweep.get("created_cases") or 0),
-                                "linked_cases": int(sweep.get("linked_cases") or 0),
-                            },
-                            extra=lambda current: {"metadata": _merge_classification(current, sweep)},
+                    for _sweep_round in range(_final_sweep_max_rounds()):
+                        if _is_cancelled(_job(job_id)):
+                            raise _Cancelled()
+                        sweep = classify_pending_messages(
+                            account_id=account_id, workspace_id=workspace_id, limit=500,
+                            **historical_kwargs,
                         )
+                        processed_n = int(sweep.get("processed") or 0)
+                        sweep_errors = int(sweep.get("errors") or 0)
+                        if processed_n or sweep_errors:
+                            _bump(
+                                job_id,
+                                {
+                                    "cases_processed": processed_n,
+                                    "created_cases": int(sweep.get("created_cases") or 0),
+                                    "linked_cases": int(sweep.get("linked_cases") or 0),
+                                    **({"errors": sweep_errors} if sweep_errors else {}),
+                                },
+                                extra=lambda current, sweep=sweep: {
+                                    "metadata": _merge_classification(current, sweep)
+                                },
+                            )
+                        if processed_n <= 0:
+                            break
+                        if "found" in sweep and int(sweep.get("found") or 0) < 500:
+                            break
+                except _Cancelled:
+                    raise
                 except Exception:
                     _import_logger.warning("guided_import final sweep failed job=%s", job_id[:8], exc_info=True)
                 completed_at = _now()
-                _update_job(
-                    job_id,
-                    {
-                        "status": "completed",
-                        "completed_at": _iso(completed_at),
-                        "heartbeat_at": _iso(completed_at),
-                        "next_page_token": None,
-                    },
-                )
+                with _job_lock(job_id):
+                    final_job = _job(job_id)
+                    if _is_cancelled(final_job):
+                        cancelled_at_end = True
+                    else:
+                        cancelled_at_end = False
+                        final_meta = dict(final_job.get("metadata") or {})
+                        download_errors = int(final_meta.get("download_errors") or 0)
+                        lost = bool(final_meta.get("connection_lost"))
+                        if download_errors > 0 or lost:
+                            # La BD no admite "partial"; failed es visible en el frontend
+                            # actual y no bloquea el índice único de trabajos activos.
+                            final_meta.update({
+                                "partial": True,
+                                "resumable": True,
+                                "completion_state": "partial",
+                            })
+                            code = "imap_connection_lost" if lost else "download_incomplete"
+                            _update_job(
+                                job_id,
+                                {
+                                    "status": "failed",
+                                    "completed_at": _iso(completed_at),
+                                    "heartbeat_at": _iso(completed_at),
+                                    "last_error": (
+                                        f"{code}: la descarga quedó incompleta "
+                                        f"({download_errors} errores de descarga). "
+                                        "Puedes reanudarla para bajar solo los correos faltantes."
+                                    ),
+                                    "metadata": final_meta,
+                                },
+                            )
+                            return
+                        final_values: dict[str, Any] = {
+                            "status": "completed",
+                            "completed_at": _iso(completed_at),
+                            "heartbeat_at": _iso(completed_at),
+                            "next_page_token": None,
+                        }
+                        if final_meta.get("partial") or final_meta.get("resumable"):
+                            final_meta.update({
+                                "partial": False,
+                                "resumable": False,
+                                "completion_state": "completed",
+                            })
+                            final_values["metadata"] = final_meta
+                        _update_job(job_id, final_values)
+                if cancelled_at_end:
+                    raise _Cancelled()
                 (
                     _storage().client.table(
                         "communication_accounts"
@@ -585,6 +822,31 @@ def _run_job(job_id: str) -> None:
         _finish_classifier(timeout=120)
         try:
             current = _job(job_id)
+            from app.services.yahoo_imap import ImapConnectionLost
+
+            if isinstance(error, ImapConnectionLost) and not _is_cancelled(current):
+                with _job_lock(job_id):
+                    current = _job(job_id)
+                    lost_meta = dict(current.get("metadata") or {})
+                    lost_meta.update({
+                        "partial": True,
+                        "resumable": True,
+                        "completion_state": "partial",
+                        "connection_lost": True,
+                    })
+                    lost_meta.setdefault("download_errors", 0)
+                    lost_meta.setdefault("classification_errors", 0)
+                    _update_job(job_id, {
+                        "status": "failed",
+                        "last_error": (
+                            "imap_connection_lost: se agotaron los reintentos de conexión. "
+                            "Puedes reanudar la descarga desde los correos faltantes."
+                        ),
+                        "completed_at": _iso(),
+                        "heartbeat_at": _iso(),
+                        "metadata": lost_meta,
+                    })
+                return
             retries = int(current.get("retry_count") or 0) + 1
             max_retries = int(current.get("max_retries") or 3)
             # A revoked/expired permission never heals by retrying.
@@ -615,8 +877,19 @@ def _run_job(job_id: str) -> None:
             pass
     finally:
         _close_imap_session(imap_session)
-        with _registry_lock:
-            _running_jobs.discard(job_id)
+        if getattr(_scheduled_context, "job_id", None) != job_id:
+            with _registry_lock:
+                _running_jobs.discard(job_id)
+
+
+def _final_sweep_max_rounds() -> int:
+    raw = os.getenv("IMPORT_FINAL_SWEEP_MAX_ROUNDS", "").strip()
+    if raw:
+        try:
+            return min(max(int(raw), 1), 10000)
+        except ValueError:
+            pass
+    return 200
 
 
 def _resume_if_needed(job: dict[str, Any] | None) -> None:
@@ -643,6 +916,9 @@ def get_guided_import_status(
     )
     latest = jobs[0] if jobs else None
     completed_initial = _completed_initial_job(account_id)
+    legacy_incomplete = _is_legacy_incomplete(completed_initial)
+    if legacy_incomplete:
+        completed_initial = None
 
     _resume_if_needed(active)
 
@@ -664,7 +940,16 @@ def get_guided_import_status(
         phase = "failed"
 
     failure: dict[str, Any] | None = None
-    if phase == "failed" and latest:
+    if phase == "failed" and latest and _is_resumable_incomplete(latest):
+        failure = {
+            "reason": "download_incomplete",
+            "reconnect_required": False,
+            "message": (
+                "La descarga quedó incompleta. Lo ya descargado se conserva; "
+                "puedes reanudarla para bajar los correos faltantes."
+            ),
+        }
+    elif phase == "failed" and latest:
         reason = failure_reason(latest.get("last_error"))
         failure = {
             "reason": reason,
@@ -673,6 +958,20 @@ def get_guided_import_status(
         }
 
     job = active or latest
+    if legacy_incomplete and not active:
+        # Muestra la inicial incompleta aunque después haya habido incrementales.
+        legacy_job = _completed_initial_job(account_id)
+        if legacy_job:
+            job = legacy_job
+            phase = "failed"
+            failure = {
+                "reason": "download_incomplete",
+                "reconnect_required": False,
+                "message": (
+                    "La descarga anterior quedó incompleta. "
+                    "Inicia la descarga para bajar los correos faltantes."
+                ),
+            }
     metadata = dict((job or {}).get("metadata") or {})
     expected = int((job or {}).get("unique_estimate") or 0)
     downloaded = int((job or {}).get("messages_inserted") or 0)
@@ -734,9 +1033,12 @@ def get_guided_import_status(
         "initial_import_complete": initial_complete,
         "phase": phase,
         "failure": failure,
-        "active": active,
-        "latest": latest,
+        "active": public_import_job(active),
+        "latest": public_import_job(latest),
+        "resumable": bool(not active and (_is_resumable_incomplete(job) or legacy_incomplete)),
         "progress": {
+            "download_errors": int(metadata.get("download_errors") or 0),
+            "classification_errors": int(metadata.get("classification_errors") or 0),
             "expected": expected,
             "found": int((job or {}).get("messages_found") or 0),
             "downloaded": downloaded,
@@ -762,7 +1064,9 @@ def get_guided_import_status(
             ),
         },
         "message": (
-            "La importación inicial está pendiente."
+            "La descarga quedó incompleta. Puedes reanudarla para bajar los correos faltantes."
+            if not active and (_is_resumable_incomplete(job) or legacy_incomplete)
+            else "La importación inicial está pendiente."
             if needs_initial
             else "La cuenta está lista para descargar correo nuevo."
         ),
@@ -776,14 +1080,193 @@ def cancel_guided_import(account: dict[str, Any]) -> dict[str, Any]:
     for row in _guided_jobs(account_id):
         if str(row.get("status")) in ACTIVE_STATUSES and not _is_cancelled(row):
             values: dict[str, Any] = {"cancel_requested": True, "heartbeat_at": _iso()}
+            row_id = str(row["id"])
             with _registry_lock:
-                running_here = str(row["id"]) in _running_jobs
+                if row_id in _import_queue:
+                    _import_queue.remove(row_id)
+                    _running_jobs.discard(row_id)
+                running_here = row_id in _running_jobs
             if not running_here:
                 # Sin worker vivo en este proceso: se cierra de inmediato.
                 values.update({"status": "cancelled", "completed_at": _iso()})
             _update_job(str(row["id"]), values)
             stopped.append(str(row["id"]))
     return {"status": "ok", "cancelled_jobs": stopped}
+
+
+def _find_resumable_job(account_id: str, mode: str) -> dict[str, Any] | None:
+    """Busca el último trabajo incompleto del mismo modo, sin depender de la ventana de 30."""
+    job_mode = "historical" if mode == "initial" else "incremental"
+    try:
+        rows = _rows(
+            _storage().client.table("gmail_sync_jobs")
+            .select("*")
+            .eq("account_id", account_id)
+            .eq("mode", job_mode)
+            .order("created_at", desc=True)
+            .limit(30)
+            .execute()
+        )
+    except Exception:
+        raise
+    for row in rows:
+        meta = row.get("metadata") or {}
+        if not isinstance(meta, dict) or not meta.get("guided_import"):
+            continue
+        if _is_resumable_incomplete(row):
+            return row
+        # Solo el trabajo guiado más reciente de este modo puede reanudarse.
+        return None
+    return None
+
+
+def _remaining_imap_refs(
+    account: dict[str, Any],
+    refs: list[str],
+) -> list[str]:
+    """Conserva solo referencias IMAP que aún no están guardadas, de más reciente a más antigua."""
+    from app.services.gmail_full_sync import _existing_message_ids
+    from app.services.yahoo_imap import decode_yahoo_ref
+
+    provider = _app_password_provider(account) if is_icloud_provider(account) else "yahoo"
+    grouped: dict[str, list[str]] = {}
+    for ref in refs:
+        folder, _uid = decode_yahoo_ref(str(ref))
+        grouped.setdefault(folder, []).append(str(ref))
+
+    ordered: list[str] = []
+    for folder_refs in grouped.values():
+        def key(ref: str) -> tuple[int, int, str]:
+            uid = decode_yahoo_ref(ref)[1]
+            return (1, int(uid), "") if uid.isdigit() else (0, 0, uid)
+        ordered.extend(sorted(folder_refs, key=key, reverse=True))
+
+    client = _storage().client
+    remaining: list[str] = []
+    for start in range(0, len(ordered), 100):
+        chunk = ordered[start : start + 100]
+        external = {}
+        for ref in chunk:
+            folder, uid = decode_yahoo_ref(ref)
+            external[ref] = f"{provider}:{folder}:{uid}"
+        try:
+            existing = _existing_message_ids(
+                client=client,
+                account_id=str(account["id"]),
+                external_ids=list(external.values()),
+            )
+        except Exception:
+            # Cada página vuelve a comprobar duplicados; no se pierde ningún correo.
+            remaining.extend(chunk)
+            continue
+        remaining.extend(ref for ref in chunk if external[ref] not in existing)
+    return remaining
+
+
+def _resume_incomplete_job(
+    account: dict[str, Any],
+    job: dict[str, Any],
+    exclude: list[str] | None,
+) -> dict[str, Any]:
+    job_id = str(job["id"])
+    # El hilo anterior puede estar cerrando justo después de guardar su estado final.
+    for _ in range(50):
+        with _registry_lock:
+            busy = job_id in _running_jobs
+        if not busy:
+            break
+        time.sleep(0.02)
+    else:
+        raise ValueError("La descarga anterior todavía está terminando. Inténtalo de nuevo.")
+
+    with _job_lock(job_id):
+        current = _job(job_id)
+        if not _is_resumable_incomplete(current):
+            if _is_active(current):
+                return {**current, "reused": True}
+            raise ValueError("La descarga ya no se puede reanudar.")
+        meta = dict(current.get("metadata") or {})
+        values: dict[str, Any] = {}
+
+        ref_key = next(
+            (key for key in ("yahoo_refs", "icloud_refs", "microsoft_refs") if key in meta),
+            None,
+        )
+        if ref_key in ("yahoo_refs", "icloud_refs"):
+            original = [str(item) for item in (meta.get(ref_key) or []) if item]
+            remaining = _remaining_imap_refs(account, original)
+            meta[ref_key] = remaining
+            values["unique_estimate"] = len(remaining)
+        elif ref_key == "microsoft_refs":
+            values["unique_estimate"] = len(meta.get(ref_key) or [])
+
+        if meta.get("spam_trash_phase"):
+            if meta.get("original_query"):
+                values["query"] = meta["original_query"]
+                meta.pop("spam_trash_phase", None)
+
+        if exclude is not None and str(current.get("mode") or "") == "historical":
+            chosen = clean_exclude(exclude)
+            if chosen:
+                # Al reanudar se conservan las exclusiones originales y se agregan las nuevas.
+                merged = list(dict.fromkeys([*exclusions_from_job(current), *chosen]))
+                meta["exclude"] = merged
+                if ref_key is None:
+                    extra_query = gmail_query_exclusions(chosen)
+                    if extra_query:
+                        base_query = str(values.get("query", current.get("query")) or "")
+                        if extra_query not in base_query:
+                            values["query"] = f"{base_query} {extra_query}".strip()
+
+        meta["previous_attempt"] = {
+            "messages_found": int(current.get("messages_found") or 0),
+            "messages_inserted": int(current.get("messages_inserted") or 0),
+            "errors": int(current.get("errors") or 0),
+            "download_errors": int(meta.get("download_errors") or 0),
+            "classification_errors": int(meta.get("classification_errors") or 0),
+        }
+        meta.update({
+            "download_errors": 0,
+            "classification_errors": 0,
+            "connection_lost": False,
+            "partial": False,
+            "resumable": False,
+            "resume_count": int(meta.get("resume_count") or 0) + 1,
+            "skipped_excluded": 0,
+            "no_engine_inserted": 0,
+        })
+        meta.pop("completion_state", None)
+        values.update({
+            "status": "queued",
+            "next_page_token": None,
+            "cancel_requested": False,
+            "retry_count": 0,
+            "last_error": None,
+            "completed_at": None,
+            "heartbeat_at": _iso(),
+            "pages_completed": 0,
+            "messages_found": 0,
+            "messages_inserted": 0,
+            "duplicates": 0,
+            "cases_processed": 0,
+            "errors": 0,
+            "metadata": meta,
+        })
+        updated = _first(
+            _storage().client.table("gmail_sync_jobs")
+            .update(values)
+            .eq("id", job_id)
+            .eq("status", str(current.get("status")))
+            .execute()
+        )
+        if not updated:
+            latest = _job(job_id)
+            if _is_active(latest):
+                return {**latest, "reused": True}
+            raise RuntimeError("No fue posible reanudar la descarga.")
+
+    _start_thread(job_id)
+    return {**updated, "reused": False, "resumed": True}
 
 
 def start_guided_import(
@@ -808,6 +1291,20 @@ def start_guided_import(
 
     completed_initial = _completed_initial_job(account_id)
     now = _now()
+
+    if mode == "initial":
+        if _is_legacy_incomplete(completed_initial):
+            return _resume_incomplete_job(account, completed_initial, exclude)
+        if not completed_initial:
+            resumable = _find_resumable_job(account_id, "initial")
+            if resumable:
+                return _resume_incomplete_job(account, resumable, exclude)
+    elif mode == "incremental":
+        resumable = _find_resumable_job(account_id, "incremental")
+        if resumable and completed_initial and not _is_legacy_incomplete(completed_initial):
+            return _resume_incomplete_job(account, resumable, None)
+        if _is_legacy_incomplete(completed_initial):
+            completed_initial = None
 
     if mode == "initial":
         if completed_initial:

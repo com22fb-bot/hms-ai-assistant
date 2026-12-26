@@ -213,8 +213,9 @@ class TestF1AllFoldersAndSpamTrashNoEngine:
         with mock.patch.object(yi, "_open_mailbox_client", return_value=_Imap()),              mock.patch.dict(os.environ, {"IMPORT_ALL_FOLDERS_ENABLED": "false", "IMPORT_SPAM_TRASH_NO_ENGINE_ENABLED": "false"}):
             snap_off = yi.yahoo_initial_snapshot("user@yahoo.com", "abcdefghijklmnop", history_days=90)
         assert snap_off["yahoo_refs"] == [
-            encode_yahoo_ref("INBOX", "10"),
+            # Paquete H: de más reciente a más antiguo.
             encode_yahoo_ref("INBOX", "11"),
+            encode_yahoo_ref("INBOX", "10"),
             encode_yahoo_ref("Sent", "20"),
         ]
 

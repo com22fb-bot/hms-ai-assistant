@@ -119,6 +119,7 @@ class BufferedClient:
     def __init__(self, inner: Any):
         self.inner = inner
         self.ops: list[dict[str, Any]] = []
+        self.preloaded_case_lookup: Any = None
 
     def table(self, name: str) -> _BufferedTable:
         return _BufferedTable(self, name)
