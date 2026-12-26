@@ -12,6 +12,7 @@ from typing import Any
 
 from google.oauth2.credentials import Credentials
 
+from app.services.supabase_retry import is_transient_supabase_error, retry_supabase
 from app.services.import_categories import clean_exclude, gmail_query_exclusions
 from app.services.import_exclusion_policy import completed_initial_job, exclusions_from_job
 from app.services.import_failure import (
@@ -251,7 +252,10 @@ def _app_password_provider(account: dict[str, Any]) -> str:
 
 def _icloud_secret(account: dict[str, Any]) -> tuple[str, str]:
     email = str(account.get("email") or "").strip()
-    stored = _storage().get_credentials(str(account["id"])) or {}
+    stored = retry_supabase(
+        lambda: _storage().get_credentials(str(account["id"])),
+        label="import_credentials_read",
+    ) or {}
     secret = str(stored.get("access_token") or "")
     if not email or not secret or not stored_icloud_uses_app_password(stored):
         label = "Gmail" if _app_password_provider(account) == "gmail_imap" else "iCloud"
@@ -263,17 +267,23 @@ def _icloud_secret(account: dict[str, Any]) -> tuple[str, str]:
 
 
 def _yahoo_secret(account: dict[str, Any]) -> tuple[str, str, bool]:
-    stored = _storage().get_credentials(str(account["id"])) or {}
+    stored = retry_supabase(
+        lambda: _storage().get_credentials(str(account["id"])),
+        label="import_credentials_read",
+    ) or {}
     return yahoo_imap_access(stored, str(account.get("email") or ""))
 
 
 def _job(job_id: str) -> dict[str, Any]:
     row = _first(
-        _storage().client.table("gmail_sync_jobs")
-        .select("*")
-        .eq("id", job_id)
-        .limit(1)
-        .execute()
+        retry_supabase(
+            lambda: _storage().client.table("gmail_sync_jobs")
+            .select("*")
+            .eq("id", job_id)
+            .limit(1)
+            .execute(),
+            label="import_job_read",
+        )
     )
     if not row:
         raise RuntimeError("Trabajo de importación no encontrado.")
@@ -282,12 +292,15 @@ def _job(job_id: str) -> dict[str, Any]:
 
 def _guided_jobs(account_id: str) -> list[dict[str, Any]]:
     rows = _rows(
-        _storage().client.table("gmail_sync_jobs")
-        .select("*")
-        .eq("account_id", account_id)
-        .order("created_at", desc=True)
-        .limit(30)
-        .execute()
+        retry_supabase(
+            lambda: _storage().client.table("gmail_sync_jobs")
+            .select("*")
+            .eq("account_id", account_id)
+            .order("created_at", desc=True)
+            .limit(30)
+            .execute(),
+            label="import_jobs_read",
+        )
     )
     return [
         row
@@ -341,11 +354,15 @@ def _update_job(
     job_id: str,
     values: dict[str, Any],
 ) -> dict[str, Any] | None:
+    # Valores absolutos: repetir la misma escritura no duplica contadores.
     return _first(
-        _storage().client.table("gmail_sync_jobs")
-        .update(values)
-        .eq("id", job_id)
-        .execute()
+        retry_supabase(
+            lambda: _storage().client.table("gmail_sync_jobs")
+            .update(values)
+            .eq("id", job_id)
+            .execute(),
+            label="import_job_update",
+        )
     )
 
 
@@ -538,7 +555,10 @@ def _run_job(job_id: str) -> None:
 
             account_id = str(job["account_id"])
             workspace_id = str(job["workspace_id"])
-            account = _storage().get_account(account_id)
+            account = retry_supabase(
+                lambda: _storage().get_account(account_id),
+                label="import_account_read",
+            )
             if not account:
                 raise RuntimeError("La cuenta de importación ya no existe.")
             if classifier is None:
@@ -551,75 +571,87 @@ def _run_job(job_id: str) -> None:
                 classifier.start()
             page_t0 = time.monotonic()
 
-            if is_icloud_provider(account):
-                metadata = dict(job.get("metadata") or {})
-                refs = [
-                    str(item)
-                    for item in (metadata.get("icloud_refs") or [])
-                    if item
-                ]
-                offset = int(job.get("next_page_token") or 0)
-                _email, app_password = _icloud_secret(account)
-                sync_page = sync_yahoo_page(
-                    account=account,
-                    app_password=app_password,
-                    refs=refs,
-                    offset=offset,
-                    batch_size=int(job.get("batch_size") or imap_page_size()),
-                    oauth=False,
-                    mailbox_provider=_app_password_provider(account),
-                    exclude=exclusions_from_job(job),
-                    imap_session=imap_session,
-                )
-            elif is_yahoo_provider(account):
-                metadata = dict(job.get("metadata") or {})
-                refs = [
-                    str(item)
-                    for item in (metadata.get("yahoo_refs") or [])
-                    if item
-                ]
-                offset = int(job.get("next_page_token") or 0)
-                _email, app_password, oauth = _yahoo_secret(account)
-                sync_page = sync_yahoo_page(
-                    account=account,
-                    app_password=app_password,
-                    refs=refs,
-                    offset=offset,
-                    batch_size=int(job.get("batch_size") or imap_page_size()),
-                    oauth=oauth,
-                    exclude=exclusions_from_job(job),
-                    imap_session=imap_session,
-                )
-            elif is_microsoft_provider(account):
-                metadata = dict(job.get("metadata") or {})
-                refs = [
-                    str(item)
-                    for item in (metadata.get("microsoft_refs") or [])
-                    if item
-                ]
-                offset = int(job.get("next_page_token") or 0)
-                sync_page = sync_microsoft_page(
-                    account=account,
-                    refs=refs,
-                    offset=offset,
-                    batch_size=int(job.get("batch_size") or MICROSOFT_PAGE_SIZE),
-                    exclude=exclusions_from_job(job),
-                )
-            else:
-                credentials = get_google_credentials_for_account(
-                    account_id,
-                    expected_workspace_id=workspace_id,
-                )
-                metadata = dict(job.get("metadata") or {})
-                sync_page = sync_gmail_page(
-                    credentials=credentials,
-                    batch_size=int(job.get("batch_size") or 100),
-                    page_token=job.get("next_page_token"),
-                    query=job.get("query"),
-                    account_id=account_id,
-                    exclude=exclusions_from_job(job),
-                    include_spam_trash=bool(metadata.get("spam_trash_phase")),
-                )
+            for _page_attempt in range(3):
+                try:
+                    if is_icloud_provider(account):
+                        metadata = dict(job.get("metadata") or {})
+                        refs = [
+                            str(item)
+                            for item in (metadata.get("icloud_refs") or [])
+                            if item
+                        ]
+                        offset = int(job.get("next_page_token") or 0)
+                        _email, app_password = _icloud_secret(account)
+                        sync_page = sync_yahoo_page(
+                            account=account,
+                            app_password=app_password,
+                            refs=refs,
+                            offset=offset,
+                            batch_size=int(job.get("batch_size") or imap_page_size()),
+                            oauth=False,
+                            mailbox_provider=_app_password_provider(account),
+                            exclude=exclusions_from_job(job),
+                            imap_session=imap_session,
+                        )
+                    elif is_yahoo_provider(account):
+                        metadata = dict(job.get("metadata") or {})
+                        refs = [
+                            str(item)
+                            for item in (metadata.get("yahoo_refs") or [])
+                            if item
+                        ]
+                        offset = int(job.get("next_page_token") or 0)
+                        _email, app_password, oauth = _yahoo_secret(account)
+                        sync_page = sync_yahoo_page(
+                            account=account,
+                            app_password=app_password,
+                            refs=refs,
+                            offset=offset,
+                            batch_size=int(job.get("batch_size") or imap_page_size()),
+                            oauth=oauth,
+                            exclude=exclusions_from_job(job),
+                            imap_session=imap_session,
+                        )
+                    elif is_microsoft_provider(account):
+                        metadata = dict(job.get("metadata") or {})
+                        refs = [
+                            str(item)
+                            for item in (metadata.get("microsoft_refs") or [])
+                            if item
+                        ]
+                        offset = int(job.get("next_page_token") or 0)
+                        sync_page = sync_microsoft_page(
+                            account=account,
+                            refs=refs,
+                            offset=offset,
+                            batch_size=int(job.get("batch_size") or MICROSOFT_PAGE_SIZE),
+                            exclude=exclusions_from_job(job),
+                        )
+                    else:
+                        credentials = get_google_credentials_for_account(
+                            account_id,
+                            expected_workspace_id=workspace_id,
+                        )
+                        metadata = dict(job.get("metadata") or {})
+                        sync_page = sync_gmail_page(
+                            credentials=credentials,
+                            batch_size=int(job.get("batch_size") or 100),
+                            page_token=job.get("next_page_token"),
+                            query=job.get("query"),
+                            account_id=account_id,
+                            exclude=exclusions_from_job(job),
+                            include_spam_trash=bool(metadata.get("spam_trash_phase")),
+                        )
+
+                    break
+                except Exception as page_error:
+                    if _page_attempt >= 2 or not is_transient_supabase_error(page_error):
+                        raise
+                    _import_logger.warning(
+                        "guided_import page retry job=%s attempt=%d err=%s",
+                        job_id[:8], _page_attempt + 1, type(page_error).__name__,
+                    )
+                    time.sleep((1.0, 3.0)[_page_attempt])
 
             def _page_values(current: dict[str, Any]) -> dict[str, Any]:
                 values: dict[str, Any] = {
@@ -794,8 +826,8 @@ def _run_job(job_id: str) -> None:
                         _update_job(job_id, final_values)
                 if cancelled_at_end:
                     raise _Cancelled()
-                (
-                    _storage().client.table(
+                retry_supabase(
+                    lambda: _storage().client.table(
                         "communication_accounts"
                     )
                     .update(
@@ -805,7 +837,8 @@ def _run_job(job_id: str) -> None:
                         }
                     )
                     .eq("id", account_id)
-                    .execute()
+                    .execute(),
+                    label="import_account_update",
                 )
                 return
 

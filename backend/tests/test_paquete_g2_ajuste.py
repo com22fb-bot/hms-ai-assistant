@@ -139,9 +139,9 @@ class _FakeMultiThreadClient:
         return _T()
 
 
-def test_g2_1_multithread_worker_client_isolation_retry_and_claim_release(monkeypatch):
-    """Valida: (a) cada worker usa su propio cliente HTTP (no comparten instancia),
-    (b) fallo transitorio de lectura tras commit NO suma a errors,
+def test_g2_1_sequential_fallback_retry_and_claim_release(monkeypatch):
+    """Respaldo secuencial: (a) no crea clientes ni hilos adicionales,
+    (b) fallo transitorio después del commit NO suma a errors,
     (c) fallo transitorio recuperado en reintento NO suma a errors,
     (d) fallo persistente libera la reserva y NO deja el mensaje en 'classifying'."""
     msgs = [
@@ -161,6 +161,7 @@ def test_g2_1_multithread_worker_client_isolation_retry_and_claim_release(monkey
     fake_db = _FakeMultiThreadClient(msgs)
     monkeypatch.setenv("BATCH_CLASSIFY_ENABLED", "true")
     monkeypatch.setenv("BATCH_CLASSIFY_COMMIT_WORKERS", "4")
+    monkeypatch.setenv("BATCH_COMMIT_RPC_ENABLED", "false")
     monkeypatch.setattr(safe_case_classifier.time, "sleep", lambda _s: None)
 
     seen_clients_by_thread: dict[int, set[int]] = {}
@@ -173,16 +174,17 @@ def test_g2_1_multithread_worker_client_isolation_retry_and_claim_release(monkey
             seen_clients_by_thread.setdefault(tid, set()).add(id(worker_client))
             attempts_by_msg[message_id] = attempts_by_msg.get(message_id, 0) + 1
             attempt = attempts_by_msg[message_id]
-        # Verificar que ningún worker comparte el cliente base
-        assert worker_client is not fake_db
+        # El respaldo usa el cliente existente, en el mismo hilo.
+        assert worker_client is fake_db
         time.sleep(0.01)
 
         if message_id == "m-1" and attempt == 1:
             # Simula HTTP 200 en Postgres seguido de corte de lectura en httpx
-            fake_db.messages[message_id]["case_processed"] = True
-            fake_db.messages[message_id]["triage_category"] = "promotional"
-            fake_db.messages[message_id]["triage_reason"] = "ok"
+            fake_db.messages[message_id].update(ops[0]["set"])
             raise RuntimeError("httpx.ReadError: connection reset after commit")
+
+        if message_id == "m-1" and attempt > 1:
+            raise conc01_fenced_writes.ClaimLost("ya confirmado")
 
         if message_id == "m-2" and attempt == 1:
             # Simula fallo transitorio antes de guardar: el intento 2 debe triunfar
@@ -190,7 +192,7 @@ def test_g2_1_multithread_worker_client_isolation_retry_and_claim_release(monkey
 
         if message_id == "m-3":
             # Simula fallo persistente en los 3 intentos: debe liberar la reserva
-            raise RuntimeError("persistent network error")
+            raise RuntimeError("httpx.ConnectError: persistent network error")
 
         fake_db.messages[message_id]["case_processed"] = True
         fake_db.messages[message_id]["triage_category"] = "promotional"
@@ -217,16 +219,18 @@ def test_g2_1_multithread_worker_client_isolation_retry_and_claim_release(monkey
         limit=100,
     )
 
-    # (a) Cada hilo usó su propio cliente aislado y todos los worker clients se cerraron
-    assert len(fake_db.worker_clients) >= 1
-    assert all(wc.closed for wc in fake_db.worker_clients)
-    all_client_ids = [cid for cids in seen_clients_by_thread.values() for cid in cids]
-    assert len(all_client_ids) == len(set(all_client_ids)), "Dos hilos compartieron la misma instancia de cliente"
+    # (a) Sin clientes adicionales ni hilos concurrentes.
+    assert fake_db.worker_clients == []
+    assert set(seen_clients_by_thread) == {threading.get_ident()}
 
-    # (b) y (c) m-1 (guardado antes del corte) y m-2 (reintento exitoso) contaron como OK; solo m-3 dio error
-    assert result["without_case"] == 5
-    assert result["errors"] == 1
-    assert attempts_by_msg["m-1"] == 1  # Verificado en BD sin reintentar en vano
+    # (b) y (c) m-1 (guardado antes del corte) y m-2 (reintento exitoso) contaron como OK.
+    # Tras agotar reintentos en m-3 se detiene el respaldo para no saturar Supabase.
+    assert result["without_case"] == 3
+    assert result["errors"] == 3
+    for mid in ("m-4", "m-5"):
+        assert fake_db.messages[mid]["triage_category"] == "unreviewed"
+        assert fake_db.messages[mid]["case_processed"] is False
+    assert attempts_by_msg["m-1"] == 2  # El reintento fenced reconoce el commit previo
     assert attempts_by_msg["m-2"] == 2
     assert attempts_by_msg["m-3"] == 3
 

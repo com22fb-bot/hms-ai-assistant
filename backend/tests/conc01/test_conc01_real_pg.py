@@ -40,6 +40,8 @@ def env(monkeypatch):
     admin.conn().execute((Path(__file__).parent / "schema.sql").read_text())
     admin.conn().execute("drop function if exists conc01_commit_message(uuid,text,jsonb)")
     admin.conn().execute(RPC_SQL.read_text())
+    admin.conn().execute((ROOT / "supabase/migrations/20261226_001_conc01_commit_messages_batch.sql").read_text())
+    admin.conn().execute("grant execute on function public.conc01_commit_messages_batch(jsonb) to conc01_anon")
     # conc01_anon = rol de PostgREST local; como service_role en producción: BYPASSRLS.
     admin.conn().execute("alter role conc01_anon bypassrls; grant usage on schema public to conc01_anon;"
                          " grant all on all tables in schema public to conc01_anon;"

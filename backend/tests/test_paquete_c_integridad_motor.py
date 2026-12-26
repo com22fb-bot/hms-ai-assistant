@@ -214,6 +214,21 @@ class _IntegrityFakeDB:
     def rpc(self, name: str, params: dict[str, Any]) -> Any:
         db = self
 
+        if name == "conc01_commit_messages_batch":
+            class _BatchCall:
+                def execute(self) -> Any:
+                    if db.rpc_hook:
+                        hook_res = db.rpc_hook(name, params)
+                        if hook_res is not None:
+                            return hook_res
+                    results = []
+                    for item in params["p_items"]:
+                        result = db.rpc("conc01_commit_message", item).execute().data
+                        status = "committed" if result.get("status") == "ok" else "claim_lost"
+                        results.append({"id": str(item["p_message_id"]), "status": status})
+                    return type("R", (), {"data": {"status": "ok", "results": results}})()
+            return _BatchCall()
+
         class _RpcCall:
             def execute(self) -> Any:
                 if db.rpc_hook:
