@@ -388,7 +388,11 @@ def fetch_sections_batch(
         spec = "(UID " + " ".join(f"BODY.PEEK[{section}]" for section in section_tuple) + ")"
         try:
             status, fetched = client.uid("FETCH", ",".join(group_uids), spec)
-        except Exception:
+        except Exception as error:
+            from app.services.yahoo_imap import is_imap_connection_error
+
+            if is_imap_connection_error(error):
+                raise
             continue
         if status != "OK" or not fetched:
             continue

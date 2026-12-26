@@ -463,6 +463,61 @@ def parse_list_mailbox_name(raw: bytes | str) -> str | None:
     return parts[-1] if parts else None
 
 
+class ImapConnectionLost(YahooImapError):
+    """Se agotaron los reintentos de conexión IMAP; el trabajo puede reanudarse."""
+
+    def __init__(self, message: str = "imap_connection_lost") -> None:
+        super().__init__(message, code="imap_connection_lost")
+
+
+DEFAULT_IMAP_RECONNECT_DELAYS = (2.0, 5.0, 10.0, 30.0)
+
+
+def imap_reconnect_delays() -> tuple[float, ...]:
+    import math
+    import os
+
+    raw = os.getenv("IMAP_RECONNECT_BACKOFF_SECONDS", "").strip()
+    if not raw:
+        return DEFAULT_IMAP_RECONNECT_DELAYS
+    try:
+        values = tuple(float(x.strip()) for x in raw.split(",") if x.strip())
+    except ValueError:
+        return DEFAULT_IMAP_RECONNECT_DELAYS
+    if not values or len(values) > 10 or any(not math.isfinite(v) or v < 0 or v > 300 for v in values):
+        return DEFAULT_IMAP_RECONNECT_DELAYS
+    return values
+
+
+def is_imap_connection_error(error: BaseException | None) -> bool:
+    """True si la excepción (o su causa) indica que la conexión IMAP murió."""
+    seen: set[int] = set()
+    current = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, (imaplib.IMAP4.abort, OSError, EOFError, ImapConnectionLost)):
+            return True
+        if isinstance(current, ImapMailError) and getattr(current, "code", "") == "network":
+            return True
+        if isinstance(current, imaplib.IMAP4.error) and "illegal in state logout" in str(current).lower():
+            return True
+        current = current.__cause__
+    return False
+
+
+def discard_imap_client(client: Any) -> None:
+    """Cierra una conexión muerta sin enviar otro comando por ella."""
+    if client is None:
+        return
+    try:
+        if isinstance(client, imaplib.IMAP4):
+            client.shutdown()
+        else:
+            client.logout()
+    except Exception:
+        pass
+
+
 def encode_yahoo_ref(folder: str, uid: str) -> str:
     return f"{folder}\x1f{uid}"
 

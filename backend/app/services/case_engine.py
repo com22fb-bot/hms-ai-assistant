@@ -1370,7 +1370,7 @@ def _process_message_unlocked(
         text = f"{subject}\n{body}"
         normalized_subject = normalize_subject(subject)
 
-    existing_case = _find_case_for_message(
+    lookup_args = dict(
         client=client,
         account_id=account_id,
         thread_id=(
@@ -1391,6 +1391,17 @@ def _process_message_unlocked(
         own_reply_parent=message.get("in_reply_to") if direction == "outbound" else None,
         is_outbound=direction == "outbound",
     )
+    cached_lookup = (
+        getattr(client, "preloaded_case_lookup", None)
+        if type(client).__name__ == "BufferedClient"
+        else None
+    )
+    used_cached = False
+    existing_case = None
+    if callable(cached_lookup):
+        used_cached, existing_case = cached_lookup(**lookup_args)
+    if not used_cached:
+        existing_case = _find_case_for_message(**lookup_args)
     link_mechanism = (existing_case or {}).get(LINK_MECHANISM_KEY)
 
     # CONC-01: un caso creado por un intento anterior que falló antes de
@@ -1536,6 +1547,8 @@ def _process_message_unlocked(
                     message_id,
                     message.get("thread_id"),
                 )
+                if type(client).__name__ == "BufferedClient":
+                    client.preloaded_case_lookup = None
                 return _process_message_unlocked(
                     client=client,
                     workspace_id=workspace_id,

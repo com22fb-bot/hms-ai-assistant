@@ -279,9 +279,11 @@ def import_start(payload: ImportStartRequest) -> dict[str, Any]:
             },
         ) from exc
 
+    from app.services.guided_import_job_service import public_import_job
+
     return {
         "status": "ok",
-        "job": job,
+        "job": public_import_job(job),
     }
 
 
@@ -343,9 +345,10 @@ def import_auto() -> dict[str, Any]:
                 raise ValueError(str(detail.get("message") or "")) from error
             raise
 
-    return auto_mail_refresh.auto_refresh(
+    result = auto_mail_refresh.auto_refresh(
         account,
         start_incremental=start,
         active_job=jobs._active_guided_job,
         latest_job=lambda account_id: next(iter(jobs._guided_jobs(account_id)), None),
     )
+    return jobs._clean_public(result)

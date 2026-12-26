@@ -1128,9 +1128,14 @@ def _make_worker_client(base_client: Any) -> Any:
     factory = getattr(base_client, "new_worker_client", None)
     if callable(factory):
         return factory()
-    url = getattr(base_client, "supabase_url", None)
-    key = getattr(base_client, "supabase_key", None)
-    if isinstance(url, str) and isinstance(key, str) and url and key:
+    raw_url = getattr(base_client, "supabase_url", None)
+    raw_key = getattr(base_client, "supabase_key", None)
+    # supabase-py 2.31 expone supabase_url como yarl.URL, no como str.
+    url = str(raw_url or "")
+    key = str(raw_key or "")
+    valid_url = isinstance(raw_url, str) or url.startswith(("https://", "http://"))
+    valid_key = isinstance(raw_key, str)
+    if valid_url and valid_key and url and key:
         from supabase import create_client
         from supabase.lib.client_options import SyncClientOptions
         from app.database.supabase import _keep_admin_on_service_key
@@ -1208,7 +1213,7 @@ def _release_message_claim(client: Any, message_id: str, token: str) -> bool:
             client.table("communication_messages")
             .update(
                 {
-                    "triage_category": None,
+                    "triage_category": "unreviewed",
                     "triage_reason": None,
                     "triaged_at": None,
                 },
@@ -1446,6 +1451,176 @@ def _find_case_in_preloaded(
     return None
 
 
+def _targeted_preload_cases(
+    client: Any,
+    workspace_id: str,
+    account_id: str,
+    messages: list[dict[str, Any]],
+    open_cases: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Completa la precarga cuando el workspace tiene más de 200 casos abiertos."""
+    from app.services.case_engine import (
+        _event_recipient_list,
+        _rows,
+        _sender_parts,
+        event_key_for,
+        legacy_event_key_for,
+        normalize_subject,
+    )
+
+    result = list(open_cases)
+    seen = {str(c.get("id")) for c in result if c.get("id")}
+
+    def add(rows: list[dict[str, Any]]) -> None:
+        for row in rows:
+            cid = str(row.get("id") or "")
+            if cid and cid not in seen and str(row.get("workspace_id") or "") == str(workspace_id):
+                seen.add(cid)
+                result.append(row)
+
+    threads: list[str] = []
+    subjects: list[str] = []
+    events: list[str] = []
+    senders: list[str] = []
+    for msg in messages:
+        if msg.get("thread_id"):
+            threads.append(str(msg["thread_id"]))
+        subject = normalize_subject(str(msg.get("subject") or ""))
+        if subject:
+            subjects.append(subject)
+        sender = _sender_parts(msg.get("sender"))[1]
+        if sender:
+            senders.append(str(sender))
+        evidence = f"{msg.get('subject') or ''}\n{msg.get('body_text') or msg.get('snippet') or ''}"
+        event = event_key_for(sender, evidence, recipient_emails=_event_recipient_list(msg))
+        if event and event[0]:
+            events.append(str(event[0]))
+            legacy = legacy_event_key_for(sender, evidence)
+            if legacy:
+                events.append(str(legacy))
+
+    def base():
+        return (
+            client.table("intelligent_cases")
+            .select("*")
+            .eq("workspace_id", workspace_id)
+            .in_("status", ["new", "analyzing", "in_progress", "delegated", "waiting_internal", "waiting_external", "waiting"])
+        )
+
+    for column, values in (
+        ("primary_thread_id", threads),
+        ("normalized_subject", subjects),
+        ("metadata->>event_key", events),
+        ("requester_email", senders),
+    ):
+        unique = list(dict.fromkeys(values))
+        for idx in range(0, len(unique), 50):
+            chunk = unique[idx : idx + 50]
+            offset = 0
+            while True:
+                query = base().in_(column, chunk)
+                if column == "primary_thread_id":
+                    query = query.eq("account_id", account_id)
+                page_size = 500
+                if callable(getattr(query, "range", None)):
+                    rows = _rows(
+                        query.order("id", desc=False)
+                        .range(offset, offset + page_size - 1)
+                        .execute()
+                    )
+                else:
+                    rows = _rows(query.limit(page_size).execute())
+                before = len(result)
+                add(rows)
+                if len(rows) < page_size or not callable(getattr(query, "range", None)):
+                    break
+                offset += len(rows)
+                if len(result) == before:
+                    break
+
+    add(_rows(
+        base()
+        .order("last_activity_at", desc=True)
+        .order("id", desc=False)
+        .limit(40)
+        .execute()
+    ))
+    return result
+
+
+def _case_after_buffered_write(
+    case_row: Any,
+    open_cases: list[dict[str, Any]],
+    ops: list[dict[str, Any]],
+    existing_case: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Reconstruye en memoria el caso confirmado; process_message devuelve solo su id."""
+    if isinstance(case_row, dict):
+        return case_row
+    cid = str(case_row or "")
+    if not cid:
+        return None
+    found: dict[str, Any] | None = None
+    for case in open_cases:
+        if str(case.get("id") or "") == cid:
+            found = dict(case)
+            break
+    if found is None and isinstance(existing_case, dict) and str(existing_case.get("id") or "") == cid:
+        found = dict(existing_case)
+    for op in ops or []:
+        if op.get("table") != "intelligent_cases":
+            continue
+        if op.get("kind") == "insert":
+            row = op.get("row") or {}
+            if str(row.get("id") or "") == cid:
+                found = dict(row)
+        elif op.get("kind") == "update" and found is not None:
+            where = op.get("where") or {}
+            if str(where.get("id") or "") != cid:
+                continue
+            if any(str(found.get(k)) != str(v) for k, v in where.items() if k != "id"):
+                continue
+            found.update(op.get("set") or {})
+    if found is not None:
+        found.pop("_link_mechanism", None)
+    return found
+
+
+def historical_active_case_days() -> int | None:
+    """Ventana de casos activos para descargas históricas. 0/off desactiva el archivado."""
+    raw = os.getenv("HISTORICAL_ACTIVE_CASE_DAYS", "180").strip().lower()
+    if raw in {"0", "-1", "off", "false", "no", "disabled"}:
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        return 180
+    return value if value > 0 else None
+
+
+def is_historical_archive_message(
+    message: dict[str, Any],
+    *,
+    now: datetime | None = None,
+) -> bool:
+    days = historical_active_case_days()
+    if days is None:
+        return False
+    raw = message.get("received_at")
+    if not raw:
+        return False
+    try:
+        received = raw if isinstance(raw, datetime) else datetime.fromisoformat(
+            str(raw).replace("Z", "+00:00")
+        )
+    except (TypeError, ValueError):
+        return False
+    if received.tzinfo is None:
+        received = received.replace(tzinfo=timezone.utc)
+    current = now or datetime.now(timezone.utc)
+    return received < current - timedelta(days=days)
+
+
 def _preload_reply_case_map(
     client: Any,
     account_id: str,
@@ -1495,6 +1670,26 @@ def _preload_reply_case_map(
             .in_("message_id", list(mid_by_id.keys()))
             .execute()
         )
+        missing_ids = list(dict.fromkeys(
+            str(link.get("case_id"))
+            for link in links
+            if link.get("case_id") and str(link.get("case_id")) not in cases_by_id
+        ))
+        if missing_ids and len(open_cases) >= 200:
+            for idx in range(0, len(missing_ids), 100):
+                extra_cases = _rows(
+                    client.table("intelligent_cases")
+                    .select("*")
+                    .eq("workspace_id", workspace_id)
+                    .in_("id", missing_ids[idx : idx + 100])
+                    .in_("status", ["new", "analyzing", "in_progress", "delegated", "waiting_internal", "waiting_external", "waiting"])
+                    .execute()
+                )
+                for extra_case in extra_cases:
+                    if str(extra_case.get("workspace_id") or "") == str(workspace_id) and extra_case.get("id"):
+                        cases_by_id[str(extra_case["id"])] = extra_case
+                        open_cases.append(extra_case)
+
         out: dict[str, dict[str, Any]] = {}
         for link in links:
             cid = str(link.get("case_id") or "")
@@ -1523,7 +1718,7 @@ _PENDING_SELECT = (
     "id,thread_id,account_id,external_message_id,sender,"
     "recipients,cc,bcc,subject,body_text,snippet,"
     "received_at,labels,is_unread,direction,case_processed,"
-    "in_reply_to,references_header,triage_category"
+    "in_reply_to,references_header,triage_category,internet_message_id"
 )
 
 
@@ -1695,6 +1890,7 @@ def classify_pending_messages(
     message_ids: list[str] | None = None,
     received_after: str | None = None,
     oldest_first: bool = False,
+    historical_backfill: bool = False,
 ) -> dict[str, Any]:
     from app.services.case_engine import (
         _event_recipient_list,
@@ -1768,7 +1964,7 @@ def classify_pending_messages(
                 "id,thread_id,account_id,external_message_id,sender,"
                 "recipients,cc,bcc,subject,body_text,snippet,"
                 "received_at,labels,is_unread,direction,case_processed,"
-                "in_reply_to,references_header,triage_category"
+                "in_reply_to,references_header,triage_category,internet_message_id"
             )
             .eq("account_id", account_id)
             .eq("case_processed", False)
@@ -1809,10 +2005,14 @@ def classify_pending_messages(
                 client.table("intelligent_cases")
                 .select("*")
                 .eq("workspace_id", workspace_id)
-                .in_("status", ["new", "in_progress", "waiting"])
+                .in_("status", ["new", "analyzing", "in_progress", "delegated", "waiting_internal", "waiting_external", "waiting"])
                 .limit(200)
                 .execute()
             )
+            if len(open_cases) >= 200:
+                open_cases = _targeted_preload_cases(
+                    client, workspace_id, account_id, messages, list(open_cases)
+                )
             preloaded_open_cases = list(open_cases)
             for oc in open_cases:
                 if oc.get("primary_thread_id"):
@@ -1893,6 +2093,36 @@ def classify_pending_messages(
             with thread_case_lock(account_id, msg_thread_id):
                 for attempt in range(2):
                     wclient = BufferedClient(client)
+                    if historical_backfill and is_historical_archive_message(message):
+                        category = "informational"
+                        score = 0
+                        reason = (
+                            f"Archivo histórico: correo de más de "
+                            f"{historical_active_case_days()} días; se conserva sin abrir un caso activo."
+                        )
+                        _mark_without_case(
+                            client=wclient,
+                            message=message,
+                            category=category,
+                            score=score,
+                            reason=reason,
+                        )
+                        outcome = "without_case"
+                        if use_batch and batch_commit_workers() > 1:
+                            pending_without_case.append(
+                                (message, claim_token, list(wclient.ops), category)
+                            )
+                            break
+                        commit_fenced(
+                            client,
+                            str(message["id"]),
+                            claim_token,
+                            wclient.ops,
+                            workspace_id=workspace_id,
+                            account_id=account_id,
+                        )
+                        without_case += 1
+                        break
                     normalized_subject = normalize_subject(
                         str(message.get("subject") or "")
                     )
@@ -1916,9 +2146,41 @@ def classify_pending_messages(
                     if (
                         use_batch
                         and attempt == 0
+                        and cache_dirty
+                        and preloaded_open_cases is not None
+                    ):
+                        # Refresca una sola vez por lote en lugar de consultar por cada mensaje.
+                        try:
+                            refreshed = list(_rows(
+                                client.table("intelligent_cases")
+                                .select("*")
+                                .eq("workspace_id", workspace_id)
+                                .in_("status", ["new", "analyzing", "in_progress", "delegated",
+                                                "waiting_internal", "waiting_external", "waiting"])
+                                .limit(200)
+                                .execute()
+                            ))
+                            if len(refreshed) >= 200:
+                                refreshed = _targeted_preload_cases(
+                                    client, workspace_id, account_id, messages, refreshed
+                                )
+                            preloaded_open_cases[:] = refreshed
+                            reply_case_map.clear()
+                            reply_case_map.update(_preload_reply_case_map(
+                                client, account_id, workspace_id, messages, preloaded_open_cases
+                            ))
+                            cache_dirty = False
+                        except Exception:
+                            preloaded_open_cases = None
+
+                    used_preload = False
+                    if (
+                        use_batch
+                        and attempt == 0
                         and not cache_dirty
                         and preloaded_open_cases is not None
                     ):
+                        used_preload = True
                         existing_case = _find_case_in_preloaded(
                             open_cases=preloaded_open_cases,
                             reply_case_map=reply_case_map,
@@ -1955,6 +2217,20 @@ def classify_pending_messages(
                             own_reply_parent=own_reply_parent,
                             is_outbound=msg_is_outbound,
                         )
+                    if used_preload:
+                        def _cached_lookup(_found=existing_case, _msg=message, **lookup: Any):
+                            # Un enviado puede responder a un mensaje de otro buzón del
+                            # workspace; esa búsqueda cruzada conserva la consulta directa.
+                            if (
+                                _found is None
+                                and lookup.get("own_reply_parent")
+                                and lookup.get("is_outbound")
+                            ):
+                                return False, None
+                            return True, (dict(_found) if isinstance(_found, dict) else None)
+
+                        wclient.preloaded_case_lookup = _cached_lookup
+
                     has_reply = (
                         outbound_has_later_reply(
                             message,
@@ -2077,6 +2353,12 @@ def classify_pending_messages(
                             linked_cases += 1
                         # Paquete G2: mantener sincronizado el caché precargado en memoria
                         # para que el 2.º mensaje del mismo tema/hilo en el mismo lote lo encuentre.
+                        if preloaded_open_cases is not None and not isinstance(case_row, dict):
+                            reconstructed = _case_after_buffered_write(
+                                case_row, preloaded_open_cases, wclient.ops, existing_case
+                            )
+                            if reconstructed is not None:
+                                case_row = reconstructed
                         if (
                             preloaded_open_cases is not None
                             and isinstance(case_row, dict)
@@ -2084,16 +2366,30 @@ def classify_pending_messages(
                         ):
                             cid_str = str(case_row["id"])
                             replaced = False
+                            closed = str(case_row.get("status") or "new") in {
+                                "resolved", "closed", "archived"
+                            }
                             for idx_oc, oc in enumerate(preloaded_open_cases):
                                 if str(oc.get("id") or "") == cid_str:
-                                    preloaded_open_cases[idx_oc] = case_row
+                                    if closed:
+                                        preloaded_open_cases.pop(idx_oc)
+                                    else:
+                                        preloaded_open_cases[idx_oc] = case_row
                                     replaced = True
                                     break
-                            if not replaced:
+                            if not replaced and not closed:
                                 preloaded_open_cases.append(case_row)
+                            if closed:
+                                for reply_key in [
+                                    k for k, v in reply_case_map.items()
+                                    if str(v.get("id") or "") == cid_str
+                                ]:
+                                    reply_case_map.pop(reply_key, None)
                             for raw_mid in (
-                                message.get("internet_message_id"),
-                                message.get("rfc_message_id"),
+                                () if closed else (
+                                    message.get("internet_message_id"),
+                                    message.get("rfc_message_id"),
+                                )
                             ):
                                 clean_mid = str(raw_mid or "").strip().strip("<>")
                                 if clean_mid:

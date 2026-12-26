@@ -115,9 +115,169 @@ _OUTBOUND_INFORMATIVE_ONLY_RE = re.compile(
 )
 
 
+def k3_clean_text_enabled() -> bool:
+    return _flag_enabled("MOTOR_K3_CLEAN_TEXT_ENABLED", True)
+
+
+_K3_URL_RE = re.compile(
+    r"""(?ix)
+    (?:
+        <\s*(?:https?://|www\.)[^>\s]+\s*>
+      | (?:https?://|ftp://|www\.)[^\s<>"']+
+      | \b(?:mailto:)[^\s<>"']+
+    )
+    """
+)
+_K3_BARE_QUERY_URL_RE = re.compile(
+    r"(?i)\b(?:[a-z0-9-]+\.)+(?:com|mx|org|net|edu|gob|gov|io|es|ar)(?:/[^\s<>]*)?\?[^\s<>]*"
+)
+
+_K3_QUOTE_START_RE = re.compile(
+    r"""(?ix)
+    ^\s*(?:
+        -{2,}\s*(?:original\s+message|mensaje\s+original|forwarded\s+message|mensaje\s+reenviado)\s*-{2,}
+      | _{5,}\s*$
+      | (?:el|le)\s+.{0,300}?\b(?:escribi[oó]|escribio|a\s+écrit)\s*:\s*$
+      | on\s+.{0,300}?\bwrote\s*:\s*$
+      | .{0,200}\b(?:escribi[oó]|wrote)\s*:\s*$
+      | (?:de|from)\s*:\s*.+
+    )
+    """
+)
+
+_K3_FOOTER_RE = re.compile(
+    r"""(?ix)
+    (?:
+        (?:obt[eé]n|descarga|prueba|actualiza(?:te)?\s+a|usa|get|download|try|upgrade\s+to)
+        [^\n]{0,100}
+        (?:internet\s+explorer|yahoo!?|nuevo\s+correo|new\s+yahoo|hotmail|outlook)
+      | (?:internet\s+explorer\s*\d*)
+      | (?:yahoo!?\s*(?:m[eé]xico|correo|mail)?\s*[:\-–—]?\s*(?:el\s+)?(?:mejor|nuevo|m[aá]s))
+      | (?:enviado\s+desde|sent\s+from|get\s+outlook\s+for|obtener\s+outlook)
+        [^\n]{0,60}
+        (?:yahoo|iphone|ipad|android|outlook|hotmail|samsung|móvil|movil|mail)
+      | (?:¿?\s*(?:quieres|buscas|necesitas)\s+[^\n]{0,80}\byahoo!?)
+      | (?:yahoo!?\s*m[eé]xico)
+      | (?:el\s+nuevo\s+yahoo|the\s+new\s+yahoo)
+    )
+    """
+)
+
+_K3_ACK_RE = re.compile(
+    r"""(?ix)
+    ^\s*
+    (?:(?:hola|buen(?:os|as)?\s+(?:d[ií]as|tardes|noches)|estimado(?:s|a|as)?|hello|hi)
+       [^\n,.:]{0,40}[,.:]?\s*)?
+    (?:
+        s[ií][\s,]+(?:lo\s+|la\s+|los\s+|las\s+)?(?:recib[ií]|recibimos|recibi[oó])
+      | (?:ya\s+)?(?:lo\s+|la\s+|los\s+|las\s+)?(?:recib[ií]|recibimos)
+      | recibid[oa]s?
+      | se\s+(?:anexa|anexan|adjunta|adjuntan|env[ií]a|env[ií]an|comparte|comparten)
+      | (?:les\s+|te\s+)?(?:anexo|adjunto|env[ií]o|comparto)
+      | (?:va|van)\s+(?:anex[oa]s?|adjunt[oa]s?)
+      | (?:received|attached|please\s+find\s+attached|find\s+attached)
+    )
+    \b
+    """
+)
+
+_K3_EXPLICIT_REQUEST_RE = re.compile(
+    r"""(?ix)
+    (?:
+        \?|¿
+      | \bpor\s+favor\b
+      | \bfavor\s+de\b
+      | \bplease\b
+      | \b(?:puedes|podr[ií]as|pueden|podr[ií]an|could\s+you|can\s+you)\b
+      | \b(?:necesito|necesitamos|requiero|requerimos|solicito|solicitamos)\b
+      | \b(?:conf[ií]rm(?:a|e|en|ar|as)|confirm(?:a|ar)?|me\s+confirmas|nos\s+confirmas)\b
+      | \b(?:revis(?:a|e|en|ar)|rev[ií]salo|rev[ií]sela)\b
+      | \b(?:env[ií]a|env[ií]ame|env[ií]en|m[aá]ndame|m[aá]ndenme)\b
+      | \b(?:quedo|quedamos|estoy|estamos)\s+(?:en\s+espera|pendiente|atento|atenta|atentos)\b
+      | \b(?:en\s+espera\s+de|pendiente\s+de\s+(?:tu|su)|pendiente\s+de\s+respuesta)\b
+      | \b(?:av[ií]same|av[ií]senme|inf[oó]rmame|resp[oó]ndeme|let\s+me\s+know)\b
+      | \b(?:urgente|a\s+la\s+brevedad)\b
+    )
+    """
+)
+
+
+def clean_outbound_k3_text(text: str, *, body: bool = True) -> str:
+    """Quita URLs, pies publicitarios y citas antes de decidir si un enviado pide algo."""
+    value = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    value = value.replace("&gt;", ">")
+    value = _K3_URL_RE.sub(" ", value)
+    value = _K3_BARE_QUERY_URL_RE.sub(" ", value)
+    if not body:
+        return value.strip()
+
+    lines = value.split("\n")
+    kept: list[str] = []
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith(">"):
+            continue
+
+        # Encabezado de cita partido en dos líneas:
+        # "El lun, 3 may 2010, Persona" / "escribió:"
+        joined = stripped + " " + (lines[i + 1].strip() if i + 1 < len(lines) else "")
+        if re.match(r"(?i)^(?:el|on)\s+", stripped) and re.search(
+            r"(?i)(?:escribi[oó]|wrote)\s*:\s*$", joined
+        ):
+            break
+
+        quote = _K3_QUOTE_START_RE.match(line)
+        if quote:
+            # "De:" / "From:" solo inicia una cita si le siguen otros encabezados.
+            if re.match(r"(?i)^(?:de|from)\s*:", stripped):
+                following = "\n".join(lines[i + 1 : i + 5])
+                if not re.search(
+                    r"(?im)^\s*(?:enviado|sent|para|to|asunto|subject|fecha|date|cc)\s*:",
+                    following,
+                ):
+                    kept.append(line)
+                    continue
+            if re.fullmatch(r"_{5,}", stripped):
+                following = "\n".join(lines[i + 1 : i + 4])
+                if not re.search(r"(?im)^\s*(?:de|from|mensaje original|original message)\s*:", following):
+                    kept.append(line)
+                    continue
+            break
+
+        footer = _K3_FOOTER_RE.search(line)
+        if footer:
+            # Conserva el texto del usuario si el pie quedó en la misma línea.
+            prefix = line[: footer.start()].rstrip(" \t-–—|[(¿")
+            # Si el pie empieza con una pregunta publicitaria, elimina esa oración.
+            if prefix:
+                kept.append(prefix)
+            # Los pies suelen ocupar una o dos líneas al final; se descarta esta línea.
+            continue
+        kept.append(line)
+    return "\n".join(kept).strip()
+
+
+def _k3_is_simple_acknowledgement(body: str) -> bool:
+    text = (body or "").strip()
+    if not text or len(text) > 500:
+        return False
+    if not _K3_ACK_RE.search(text):
+        return False
+    return not _K3_EXPLICIT_REQUEST_RE.search(text)
+
+
 def outbound_requests_action(subject: str, body: str) -> bool:
     """Indica si un correo enviado pide algo o queda en espera de respuesta."""
-    subj = (subject or "").strip()
+    if k3_clean_text_enabled():
+        subj = clean_outbound_k3_text(subject or "", body=False)
+        clean_body = clean_outbound_k3_text(body or "", body=True)
+        body = clean_body
+        if _k3_is_simple_acknowledgement(clean_body):
+            # El asunto puede conservar un tema de seguimiento heredado del hilo.
+            # Solo una pregunta explícita en el asunto mantiene la solicitud.
+            return "?" in subj or "¿" in subj
+    else:
+        subj = (subject or "").strip()
     txt = f"{subj}\n{(body or '')[:1600]}".lower()
     if any(term in txt for term in _OUTBOUND_REQUEST_TERMS):
         return True

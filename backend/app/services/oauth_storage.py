@@ -35,6 +35,7 @@ from typing import Any
 from uuid import UUID
 
 import logging
+import threading
 
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -384,11 +385,46 @@ def _first_row(response: Any) -> dict[str, Any] | None:
     return None
 
 
+_shared_client_lock = threading.Lock()
+_shared_client: Any = None
+_shared_client_key: tuple[Any, ...] | None = None
+
+
+def _shared_supabase_client() -> Any:
+    """Reutiliza un cliente Supabase de servicio por proceso para OAuthStorage."""
+    global _shared_client, _shared_client_key
+
+    if os.getenv("OAUTH_STORAGE_REUSE_CLIENT", "true").strip().lower() in {"0", "false", "no", "off"}:
+        return _get_supabase_client()
+
+    module = importlib.import_module("app.database.supabase")
+    getter = getattr(module, "get_supabase_client", None)
+    # Las pruebas y adaptadores pueden sustituir la fábrica: respetar esa sustitución.
+    if not (
+        getattr(getter, "__module__", "") == "app.database.supabase"
+        and getattr(getter, "__name__", "") == "get_supabase_client"
+    ):
+        return _get_supabase_client()
+
+    db_settings = getattr(module, "settings", None)
+    key = (
+        os.getpid(),
+        str(getattr(db_settings, "supabase_url", "") or ""),
+        str(getattr(db_settings, "supabase_secret_key", "") or ""),
+    )
+    with _shared_client_lock:
+        if _shared_client is None or _shared_client_key != key:
+            created = _get_supabase_client()
+            _shared_client = created
+            _shared_client_key = key
+        return _shared_client
+
+
 class OAuthStorage:
     """Servicio de persistencia multicanal."""
 
     def __init__(self, client: Any | None = None) -> None:
-        self.client = client or _get_supabase_client()
+        self.client = client or _shared_supabase_client()
 
     # ========================================================
     # WORKSPACES
