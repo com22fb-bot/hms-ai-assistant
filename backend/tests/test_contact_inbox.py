@@ -814,7 +814,8 @@ class ContactReplyTransportTests(unittest.TestCase):
         self.assertIn("read-only", instructions)
         self.assertIn("Outlook", instructions)
         self.assertIn("Hotmail", instructions)
-        self.assertIn("coming soon", instructions)
+        self.assertIn("Gmail, Yahoo, Microsoft Outlook and Hotmail are live today, and so is iCloud.", instructions)
+        self.assertNotIn("coming soon", instructions)
         self.assertIn("app.donexto.com", instructions)
         self.assertIn(DONEXTO_REPLY_FACTS.splitlines()[0], instructions)
 

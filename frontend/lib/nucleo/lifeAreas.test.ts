@@ -17,6 +17,7 @@ import {
 import "./commandCenter.test.ts";
 import "../mailFrame.test.ts";
 import "./helpKb.test.ts";
+import "./helpCoverage.test.ts";
 import "./cleanText.test.ts";
 import "./brainStates.test.ts";
 import "./explain.test.ts";

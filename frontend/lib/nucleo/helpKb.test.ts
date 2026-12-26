@@ -33,8 +33,8 @@ test("help: Héctor's question answers how to sign out", () => {
 test("help: features and settings are found with synonyms and accents", () => {
   assert.equal(top("modo oscuro"), "theme");
   assert.equal(top("tema claro"), "theme");
-  assert.equal(top("conectar gmail"), "connectMail");
-  assert.equal(top("cómo conecto outlook"), "connectMail");
+  assert.equal(top("conectar gmail"), "connectGmail");
+  assert.equal(top("cómo conecto outlook"), "connectOutlook");
   assert.equal(top("desconectar correo"), "disconnectMail");
   assert.equal(top("texto más grande"), "textSize");
   assert.equal(top("alto contraste"), "contrast");
@@ -90,8 +90,8 @@ test("help: provider names and generic verbs alone stay case searches", () => {
   assert.equal(top("gmail"), null);
   assert.equal(top("outlook factura"), null);
   assert.equal(top("salir de netflix"), null);
-  assert.equal(top("cómo conecto gmail"), "connectMail");
-  assert.equal(top("conectar yahoo"), "connectMail");
+  assert.equal(top("cómo conecto gmail"), "connectGmail");
+  assert.equal(top("conectar yahoo"), "connectYahoo");
   assert.equal(top("salir de la app"), "logout");
 });
 

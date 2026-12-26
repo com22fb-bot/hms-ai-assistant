@@ -297,11 +297,15 @@ function MailBody({ html, title, fontScale }: { html: string; title: string; fon
 export function MailInbox({
   initialCategory,
   initialMessageId = null,
+  initialSearch = "",
+  embedded = false,
   appearance,
   onClose,
 }: {
   initialCategory: string | null;
   initialMessageId?: string | null;
+  initialSearch?: string;
+  embedded?: boolean;
   appearance?: MailAppearance;
   onClose: () => void;
 }) {
@@ -319,8 +323,8 @@ export function MailInbox({
   const [rows, setRows] = useState<ConversationRow[]>([]);
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
-  const [searchInput, setSearchInput] = useState("");
-  const [search, setSearch] = useState("");
+  const [searchInput, setSearchInput] = useState(initialSearch);
+  const [search, setSearch] = useState(initialSearch);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [detail, setDetail] = useState<ConversationDetail | null>(null);
@@ -499,9 +503,10 @@ export function MailInbox({
 
   return (
     <div
-      className={detail ? "hms-mailbox-overlay is-reading" : "hms-mailbox-overlay"}
-      role="dialog"
-      aria-modal="true"
+      className={"hms-mailbox-overlay" + (detail ? " is-reading" : "") + (embedded ? " is-embedded" : "")}
+      role={embedded ? "region" : "dialog"}
+      aria-modal={embedded ? undefined : true}
+      data-help-key="inbox"
       aria-label={detail?.subject || T("mails")}
       data-appearance={appearance?.theme ?? "dark"}
       data-contrast={appearance?.highContrast ? "high" : undefined}
@@ -520,7 +525,7 @@ export function MailInbox({
           </button>
         </header>
 
-        <div className="hms-mailbox-toolbar">
+        <div className="hms-mailbox-toolbar" data-help-key="mailSearch">
           <form onSubmit={applySearch}>
             <Search size={19} />
             <input
@@ -555,7 +560,7 @@ export function MailInbox({
           </button>
         </div>
 
-        <nav className="hms-mailbox-filters" aria-label={T("filtersAria")}>
+        <nav className="hms-mailbox-filters" data-help-key="mailFilters" aria-label={T("filtersAria")}>
           {FILTERS.map((filter) => (
             <button
               key={filter.key}

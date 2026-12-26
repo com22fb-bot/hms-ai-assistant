@@ -276,7 +276,7 @@ class ChatTests(unittest.TestCase):
             )["reply"]
         self.assertIn("app web", reply)
         self.assertIn("Play Store", reply)
-        self.assertIn("aún no hay fecha", reply)
+        self.assertIn("Todavía no está publicada", reply)
 
     def test_legal_questions_get_the_live_pages(self) -> None:
         for text in ("cuales son tus políticas?", "políticas", "tus terminos?", "¿Usan cookies?", "aviso de privacidad", "terms of service"):
@@ -616,3 +616,21 @@ class AssistApiTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PaqueteIPublicHelpTests(unittest.TestCase):
+    def test_public_help_matches_current_app(self):
+        from app.services.contact_inbox import DONEXTO_REPLY_FACTS
+
+        for lang in ("es", "en"):
+            install = assist.rule_reply("cómo instalo la app" if lang == "es" else "how do I install the app", lang)
+            for platform in ("Android", "iPhone", "Windows", "Mac"):
+                self.assertIn(platform, install)
+            providers = assist.rule_reply("qué correos puedo conectar" if lang == "es" else "which email providers", lang)
+            for provider in ("Gmail", "Yahoo", "Outlook", "iCloud"):
+                self.assertIn(provider, providers)
+            cancel = assist.rule_reply("eliminar mi cuenta" if lang == "es" else "delete my account", lang)
+            self.assertIn("Eliminar cuenta" if lang == "es" else "Delete account", cancel)
+            self.assertIn("no tiene una opción para desconectar" if lang == "es" else "no option to disconnect", cancel)
+        self.assertIn("no option to disconnect", DONEXTO_REPLY_FACTS)
+        self.assertNotIn("coming soon", DONEXTO_REPLY_FACTS)

@@ -99,3 +99,87 @@
   .nx .dx-row-acts{flex-wrap:wrap;gap:6px}
   .nx .dx-row-acts .btn{min-height:34px}
 }
+
+/* Paquete I: lista única, pendientes, alertas y correo integrado. Solo variables del tema. */
+.nx .dx-reason{color:var(--text-2);font-size:calc(12px*var(--fs));line-height:1.35}
+.nx .dx-row-text b{white-space:normal;overflow-wrap:anywhere}
+.nx .dx-mobile-act{display:none}
+.nx .dx-menu-label{padding:6px 10px;color:var(--text-3);font-size:calc(11.5px*var(--fs))}
+.nx .dx-notice{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid var(--border);border-radius:12px;color:var(--text-2);font-size:calc(13px*var(--fs))}
+.nx .dx-section + .dx-notice{margin-top:14px}
+.nx .dx-notice p{margin:0;line-height:1.45}
+.nx .dx-notice-acts{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.nx .dx-more{align-self:flex-start}
+.nx .dx-filters{flex-wrap:wrap}
+.nx .dx-filter-row{display:flex;gap:8px;flex-wrap:wrap}
+.nx .dx-select{flex:1 1 180px;min-width:0;min-height:38px;padding:6px 10px;border:1px solid var(--border);border-radius:10px;background:var(--card-solid,var(--bg));color:var(--text);font:inherit}
+.nx .dx-empty-cats summary,.nx .dx-suggest summary{cursor:pointer;color:var(--text-2);font-size:calc(13px*var(--fs));padding:6px 0}
+.nx .dx-empty-cats[open] .dx-cats{margin-top:10px}
+.nx .dx-agenda-full{border:1px solid var(--border);border-radius:14px;overflow:visible}
+.nx .dx-bell{position:relative}
+.nx .dx-bell-count{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;padding:0 4px;border-radius:999px;background:var(--card-solid,var(--bg));border:1px solid var(--danger,var(--accent));color:var(--text);font-size:11px;font-weight:600;line-height:16px;text-align:center}
+.nx .dx-side-help{flex:none;margin:8px 0}
+.nx .hms-mailbox-overlay.is-embedded{position:relative;inset:auto;z-index:0;flex:1 0 520px;min-height:520px;border:1px solid var(--border);border-radius:14px;overflow:hidden}
+.nx .hms-mailbox-overlay.is-embedded .hms-mailbox-shell{height:100%;padding:14px}
+.nx .hms-mailbox-overlay.is-embedded .hms-mail-detail,.nx .hms-mailbox-overlay.is-embedded .hms-mail-detail-loading{position:absolute;inset:0;height:100%}
+@media (max-width:960px){
+  .nx .dx-desktop-act{display:none}
+  .nx .dx-mobile-act{display:inline-flex}
+  .nx .dx-row{flex-wrap:nowrap;align-items:flex-start}
+  .nx .dx-row-acts{width:auto;flex-wrap:nowrap}
+  .nx .dx-cats{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:420px){
+  .nx .dx-cats{grid-template-columns:1fr}
+  .nx .hms-mailbox-overlay.is-embedded .hms-mailbox-shell{padding:8px}
+}
+
+
+/* Paquete I: panel de ayuda */
+.nx .hp-panel{position:fixed;z-index:200;right:20px;bottom:20px;width:min(440px,calc(100vw - 24px));max-height:min(760px,calc(100dvh - 40px));display:flex;flex-direction:column;gap:12px;padding:16px;background:var(--card-solid,var(--bg));color:var(--text);border:1px solid var(--border);border-radius:16px;box-shadow:0 12px 40px color-mix(in srgb,var(--text) 18%,transparent)}
+.nx .hp-panel>header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.nx .hp-panel h2{display:flex;align-items:center;gap:8px;margin:0;font-size:calc(16px*var(--fs))}
+.nx .hp-panel h3{margin:4px 0 8px;font-size:calc(13px*var(--fs));color:var(--text-2);font-weight:600}
+.nx .hp-panel>header .x{background:transparent;border:0;color:var(--text-2);cursor:pointer;padding:6px}
+.nx .hp-form{display:flex;gap:8px}
+.nx .hp-form input{flex:1;min-width:0;min-height:40px;padding:8px 10px;border:1px solid var(--border);border-radius:10px;background:var(--bg);color:var(--text);font:inherit}
+.nx .hp-body{overflow-y:auto;display:flex;flex-direction:column;gap:14px;min-height:0}
+.nx .hp-answer{display:flex;flex-direction:column;gap:8px}
+.nx .hp-card{display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.nx .hp-card p,.nx .hp-card ol{margin:0;line-height:1.5;font-size:calc(13.5px*var(--fs));color:var(--text-2)}
+.nx .hp-card ol{padding-left:22px;display:flex;flex-direction:column;gap:6px}
+.nx .hp-card details{width:100%}
+.nx .hp-card summary,.nx .hp-all summary{cursor:pointer;color:var(--text-2);font-size:calc(13px*var(--fs))}
+.nx .hp-card details[open]{display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.nx .hp-chips{display:flex;flex-wrap:wrap;gap:6px}
+.nx .hp-note{margin:0;color:var(--text-2);font-size:calc(13px*var(--fs));line-height:1.45}
+.nx .hp-search{align-self:flex-start}
+.nx .hp-all ul{list-style:none;margin:6px 0 0;padding:0}
+.nx .hp-panel>footer{border-top:1px solid var(--divider);padding-top:10px}
+.nx .hp-panel .nx-switch{display:flex;align-items:center;gap:8px;font-size:calc(12px*var(--fs));color:var(--text-2)}
+.nx .results{max-height:min(520px,70dvh)}
+@media (max-width:960px){
+ .nx .hp-panel{left:8px;right:8px;bottom:calc(76px + env(safe-area-inset-bottom,0px));width:auto;max-height:calc(100dvh - 100px)}
+}
+
+/* Mayor especificidad que .nx .btn.sm para mostrar solo las acciones de cada pantalla. */
+.nx .dx-row-acts .dx-desktop-act{display:inline-flex}
+.nx .dx-row-acts .dx-mobile-act{display:none}
+@media (max-width:960px){
+  .nx .dx-row-acts .dx-desktop-act{display:none}
+  .nx .dx-row-acts .dx-mobile-act{display:inline-flex}
+  .nx .dx-list .dx-row{flex-wrap:wrap;align-items:center}
+  .nx .dx-list .dx-row .dx-row-main{flex:1 1 100%}
+  .nx .dx-list .dx-row .dx-row-acts{width:100%;justify-content:flex-end;flex-wrap:nowrap}
+}
+
+/* Paneles superpuestos legibles con los colores existentes del tema. */
+.nx .hp-panel.hp-panel,.nx .dx-snooze-menu.dx-snooze-menu{background:var(--card-solid,var(--bg));border:1px solid var(--border)}
+.nx .hp-panel{overflow:hidden}
+.nx .hp-panel>header,.nx .hp-panel>.hp-form,.nx .hp-panel>footer{flex:none}
+.nx .dx-group:has(.dx-snooze-menu),.nx .dx-list:has(.dx-snooze-menu){position:relative;z-index:60}
+.nx .dx-row:has(.dx-snooze-menu){position:relative;z-index:61}
+.nx .dx-snooze-menu{min-width:190px}
+@media (max-width:960px){
+ .nx:has(.dx-snooze-menu) .bot-dock{visibility:hidden}
+}

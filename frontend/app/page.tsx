@@ -12,6 +12,7 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { DonextoMark } from "@/components/brand/DonextoMark";
 import { GuidedImportWizard } from "@/components/GuidedImportWizard";
 import { ImportStatusPanel } from "@/components/ImportStatusPanel";
+import type { DownloadIssue } from "@/lib/nucleo/dashboardV3";
 import { ConfirmEmailGate } from "@/components/auth/ConfirmEmailGate";
 import { LoginScreen } from "@/components/auth/LoginScreen";
 import { PasskeyEnrollPrompt } from "@/components/auth/PasskeyEnrollPrompt";
@@ -337,6 +338,10 @@ function Dashboard({
   const [guidedImportOpen, setGuidedImportOpen] = useState(false);
   const [mailboxPickerOpen, setMailboxPickerOpen] = useState(false);
   const [mailOpen, setMailOpen] = useState(false);
+  const [downloadIssue, setDownloadIssue] = useState<DownloadIssue>(null);
+  const updateDownloadIssue = useCallback((next: DownloadIssue) => {
+    setDownloadIssue((current) => current?.kind === next?.kind && current?.errors === next?.errors ? current : next);
+  }, []);
   const [mailInitialMessageId, setMailInitialMessageId] = useState<string | null>(null);
   const [mailCategory, setMailCategory] = useState<string | null>(null);
   const [importFlowStatus, setImportFlowStatus] =
@@ -647,6 +652,7 @@ function Dashboard({
         showPlan={Boolean(isMicrosoftMailbox)}
         planBusy={billingBusy}
         planNotice={planNotice}
+        downloadIssue={connection?.connected ? downloadIssue : null}
         importPending={Boolean(
           usesGuidedImport && importFlowStatus && !importFlowStatus.initial_import_complete,
         )}
@@ -681,6 +687,7 @@ function Dashboard({
 
         {usesGuidedImport ? (
           <ImportStatusPanel
+            onStatus={updateDownloadIssue}
             onFinished={() => {
               void loadDashboard();
               window.dispatchEvent(new Event("hms:data-changed"));

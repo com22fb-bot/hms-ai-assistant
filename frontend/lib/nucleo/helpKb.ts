@@ -8,9 +8,10 @@
  */
 
 import { foldText } from "./lifeAreas.ts";
+import type { CategoryId, PendingFilter } from "./dashboardV3.ts";
 
 export type HelpLang = "es" | "en" | "fr" | "it" | "pt";
-export type HelpView = "today" | "areas" | "money" | "orders" | "subs" | "alerts" | "settings";
+export type HelpView = "today" | "areas" | "money" | "orders" | "subs" | "alerts" | "settings" | "pending" | "agenda" | "mail" | "categories";
 export type HelpTab = "account" | "mail" | "notifications" | "appearance" | "privacy" | "alerts";
 
 export type HelpTarget = {
@@ -18,10 +19,12 @@ export type HelpTarget = {
   tab?: HelpTab;
   /** `data-help-key` of the element to focus and highlight. */
   focus?: string;
-  action?: "shortcuts" | "ask";
+  action?: "shortcuts" | "ask" | "connect" | "import";
+  category?: CategoryId;
+  pending?: PendingFilter;
 };
 
-type Copy = { title: string; body: string; cta: string };
+type Copy = { title: string; body: string; cta: string; steps?: string[] };
 
 export type HelpEntry = {
   id: string;
@@ -313,14 +316,14 @@ export const HELP_ENTRIES: HelpEntry[] = [
       it: { title: "Privacy e sola lettura", body: "Donexto legge solo la posta autorizzata: non invia, non elimina, non sposta nulla. Nessuna IA a pagamento, nessuna banca.", cta: "Vai a Privacy" },
       pt: { title: "Privacidade e somente leitura", body: "A Donexto só lê o e-mail autorizado: não envia, não apaga, não move nada. Sem IA paga, sem conexão bancária.", cta: "Ir para Privacidade" },
     }),
-  e("deleteAccount", { view: "settings", tab: "privacy", focus: "privacy" },
+  e("deleteAccount", { view: "settings", tab: "account", focus: "delete-account-self" },
     ["borrar cuenta", "borrar mi cuenta", "eliminar cuenta", "eliminar mi cuenta", "darme de baja de donexto", "baja de donexto", "cancelar cuenta", "delete account", "delete my account", "close account", "supprimer mon compte", "supprimer le compte", "eliminare account", "cancellare account", "excluir conta", "apagar conta", "borrar mis datos"],
     [],
     {
-      es: { title: "Borrar tu cuenta", body: "Todavía no se borra desde la app. Puedes cerrar sesión y quitar el acceso a tu correo; para borrar la cuenta y tus datos, pídelo desde el formulario de contacto de donexto.com.", cta: "Ir a Privacidad" },
-      en: { title: "Delete your account", body: "It can’t be deleted from the app yet. You can sign out and revoke mail access; to delete the account and data, ask through the contact form on donexto.com.", cta: "Go to Privacy" },
-      fr: { title: "Supprimer votre compte", body: "Pas encore possible depuis l’app. Déconnectez-vous et révoquez l’accès ; pour supprimer compte et données, demandez-le via le formulaire de contact de donexto.com.", cta: "Aller à Confidentialité" },
-      it: { title: "Eliminare l’account", body: "Non ancora dall’app. Puoi uscire e revocare l’accesso alla posta; per eliminare account e dati, chiedilo dal modulo di contatto su donexto.com.", cta: "Vai a Privacy" },
+      es: { title: "Eliminar tu cuenta", body: "Abre Configuración › Cuenta y toca «Eliminar cuenta». Lee la advertencia, continúa y escribe la confirmación que se te pide. La eliminación es permanente.", cta: "Llévame ahí" },
+      en: { title: "Delete your account", body: "Open Settings › Account and tap “Delete account”. Read the warning, continue, and type the requested confirmation. Deletion is permanent.", cta: "Take me there" },
+      fr: { title: "Supprimer votre compte", body: "Ouvrez Réglages › Compte et touchez « Supprimer le compte ». Lisez l’avertissement, continuez et saisissez la confirmation demandée. La suppression est définitive.", cta: "Y aller" },
+      it: { title: "Eliminare l’account", body: "Apri Impostazioni › Account e tocca «Elimina account». Leggi l’avviso, continua e scrivi la conferma richiesta. L’eliminazione è permanente.", cta: "Vai lì" },
       pt: { title: "Excluir sua conta", body: "Ainda não dá pelo app. Você pode sair e revogar o acesso; para excluir conta e dados, peça pelo formulário de contato em donexto.com.", cta: "Ir para Privacidade" },
     }),
   e("rules", { view: "settings", tab: "alerts", focus: "rules" },
@@ -506,6 +509,222 @@ export const HELP_ENTRIES: HelpEntry[] = [
   }, true),
 ];
 
+
+/* ---------- Paquete I: catálogo completo ---------- */
+
+function addHelp(id: string, target: HelpTarget, strong: string[], es: [string, string, string[]?], en: [string, string, string[]?]) {
+  const make = (lang: HelpLang, data: [string, string, string[]?]): Copy => ({
+    title: data[0],
+    body: data[1],
+    cta: lang === "es" ? "Llévame ahí" : "Take me there",
+    ...(data[2] ? { steps: data[2] } : {}),
+  });
+  HELP_ENTRIES.push({ id, target, strong, weak: [], copy: { es: make("es", es), en: make("en", en), fr: make("fr", en), it: make("it", en), pt: make("pt", en) } });
+}
+
+addHelp("install", {"view": "settings", "tab": "appearance", "focus": "install"}, ["instalar", "instalar app", "instalar donexto", "instalar la aplicacion", "descargar donexto", "descargar app", "bajar donexto", "bajar la app", "agregar a pantalla principal", "agregar a inicio", "pantalla de inicio", "acceso directo", "google play", "play store", "app store", "pwa", "install", "install app", "download app", "add to home screen", "tener donexto en mi celular"],
+  ["Instalar Donexto", "Donexto se instala desde el navegador. Todavía no está publicada en Google Play ni en App Store."],
+  ["Install Donexto", "Donexto is installed from the browser. It is not yet published on Google Play or the App Store."]);
+addHelp("installAndroid", {"view": "settings", "tab": "appearance", "focus": "install"}, ["instalar android", "android", "samsung", "galaxy", "celular android", "telefono android", "instalar en android"],
+  ["Instalar en Android con Chrome", "Donexto se instala desde el navegador. Todavía no está publicada en Google Play ni en App Store.", ["Abre Chrome en tu Android y entra a app.donexto.com.", "Inicia sesión en tu cuenta.", "Toca el menú ⋮ de Chrome, arriba a la derecha.", "Elige «Instalar app» o «Agregar a pantalla principal» y confirma.", "Abre Donexto desde su nuevo ícono."]],
+  ["Install on Android with Chrome", "Donexto is installed from the browser. It is not yet published on Google Play or the App Store.", ["Open Chrome on your Android and go to app.donexto.com.", "Sign in to your account.", "Tap Chrome’s ⋮ menu at the top right.", "Choose “Install app” or “Add to Home screen” and confirm.", "Open Donexto from its new icon."]]);
+addHelp("installIos", {"view": "settings", "tab": "appearance", "focus": "install"}, ["instalar iphone", "iphone", "ipad", "ios", "safari iphone", "apple celular", "agregar a inicio iphone", "instalar en iphone"],
+  ["Instalar en iPhone o iPad con Safari", "Donexto se instala desde el navegador. Todavía no está publicada en Google Play ni en App Store.", ["Abre Safari en tu iPhone o iPad y entra a app.donexto.com.", "Toca el botón Compartir (el cuadrado con una flecha hacia arriba).", "Elige «Agregar a inicio». Si no aparece, desliza la lista de opciones.", "Toca «Agregar».", "Abre Donexto desde el ícono de la pantalla de inicio e inicia sesión.", "Para recibir notificaciones, abre Donexto desde ese ícono y ve a Configuración › Notificaciones › «Activar notificaciones» (requiere iOS 16.4 o posterior)."]],
+  ["Install on iPhone or iPad with Safari", "Donexto is installed from the browser. It is not yet published on Google Play or the App Store.", ["Open Safari on your iPhone or iPad and go to app.donexto.com.", "Tap Share (the square with an upward arrow).", "Choose “Add to Home Screen”. Swipe through the options if you don’t see it.", "Tap “Add”.", "Open Donexto from the Home Screen icon and sign in.", "To receive notifications, open Donexto from that icon and go to Settings › Notifications › enable notifications (requires iOS 16.4 or later)."]]);
+addHelp("installWindows", {"view": "settings", "tab": "appearance", "focus": "install"}, ["instalar windows", "windows", "pc", "computadora", "laptop", "microsoft edge", "edge", "instalar en computadora"],
+  ["Instalar en Windows", "Donexto se instala desde el navegador. Todavía no está publicada en Google Play ni en App Store.", ["Abre Chrome o Microsoft Edge y entra a app.donexto.com.", "En Chrome, haz clic en el ícono de instalar de la barra de direcciones, o abre ⋮ › Transmitir, guardar y compartir › «Instalar página como aplicación» (el nombre puede variar según la versión).", "En Edge, abre el menú … › Aplicaciones › «Instalar este sitio como aplicación», o usa el ícono de instalar de la barra de direcciones.", "Confirma con «Instalar».", "Abre Donexto desde el menú Inicio o desde su acceso directo."]],
+  ["Install on Windows", "Donexto is installed from the browser. It is not yet published on Google Play or the App Store.", ["Open Chrome or Microsoft Edge and go to app.donexto.com.", "In Chrome, click the install icon in the address bar, or open ⋮ › Cast, save, and share › “Install page as app” (the name may vary by version).", "In Edge, open … › Apps › “Install this site as an app”, or use the install icon in the address bar.", "Confirm with “Install”.", "Open Donexto from the Start menu or its shortcut."]]);
+addHelp("installMac", {"view": "settings", "tab": "appearance", "focus": "install"}, ["instalar mac", "mac", "macbook", "macos", "imac", "agregar al dock", "dock"],
+  ["Instalar en Mac", "Donexto se instala desde el navegador. Todavía no está publicada en Google Play ni en App Store.", ["Abre app.donexto.com en Chrome, Microsoft Edge o Safari.", "En Chrome, usa el ícono de instalar de la barra de direcciones o el menú ⋮ › Transmitir, guardar y compartir › «Instalar página como aplicación».", "En Edge, abre … › Aplicaciones › «Instalar este sitio como aplicación».", "En Safari (macOS Sonoma 14 o posterior), abre el menú Archivo › «Agregar al Dock» y confirma.", "Abre Donexto desde el Dock o desde Aplicaciones."]],
+  ["Install on Mac", "Donexto is installed from the browser. It is not yet published on Google Play or the App Store.", ["Open app.donexto.com in Chrome, Microsoft Edge, or Safari.", "In Chrome, use the install icon in the address bar or ⋮ › Cast, save, and share › “Install page as app”.", "In Edge, open … › Apps › “Install this site as an app”.", "In Safari (macOS Sonoma 14 or later), open File › “Add to Dock” and confirm.", "Open Donexto from the Dock or Applications."]]);
+addHelp("installInApp", {"view": "settings", "tab": "appearance", "focus": "install"}, ["whatsapp", "abrir en navegador", "dentro de whatsapp", "facebook", "instagram", "messenger", "navegador interno", "no me deja instalar", "no aparece instalar", "no puedo instalar", "no sale instalar", "in-app browser"],
+  ["Si abriste Donexto dentro de WhatsApp u otra app", "Los navegadores internos de WhatsApp, Facebook, Instagram y otras apps pueden no mostrar la opción de instalar. Donexto se instala desde el navegador. Todavía no está publicada en Google Play ni en App Store.", ["Toca el menú de la app donde abriste el enlace (⋮, … o Compartir).", "Elige «Abrir en Chrome», «Abrir en el navegador» o «Abrir en Safari».", "Si no aparece esa opción, elige «Copiar enlace» y pega https://app.donexto.com en Chrome (Android o computadora) o Safari (iPhone).", "Sigue los pasos de instalación de tu dispositivo."]],
+  ["If you opened Donexto inside WhatsApp or another app", "The built-in browsers in WhatsApp, Facebook, Instagram, and other apps may not show the install option. Donexto is installed from the browser. It is not yet published on Google Play or the App Store.", ["Tap the menu of the app where you opened the link (⋮, …, or Share).", "Choose “Open in Chrome”, “Open in browser”, or “Open in Safari”.", "If that option is missing, choose “Copy link” and paste https://app.donexto.com into Chrome (Android or computer) or Safari (iPhone).", "Follow the installation steps for your device."]]);
+addHelp("updateApp", {"view": "settings", "tab": "appearance", "focus": "install"}, ["actualizar app", "actualizar donexto", "actualizar aplicacion", "nueva version", "version nueva", "update app", "update donexto"],
+  ["Actualizar Donexto", "Donexto se actualiza solo cuando tienes conexión; no necesitas descargar nada de una tienda.", ["Conéctate a internet.", "Cierra Donexto por completo y vuelve a abrirlo, o recarga la página en el navegador.", "Para traer correos nuevos, usa «Traer correo nuevo» en Hoy."]],
+  ["Update Donexto", "Donexto updates automatically when you are online; you don’t need to download anything from a store.", ["Connect to the internet.", "Close Donexto completely and reopen it, or reload the page in your browser.", "To fetch new emails, use “Fetch new mail” in Today."]]);
+addHelp("uninstall", {"view": "settings", "tab": "appearance", "focus": "install"}, ["desinstalar", "desinstalar app", "quitar app", "borrar app", "eliminar app", "quitar de pantalla principal", "uninstall", "remove app"],
+  ["Desinstalar Donexto", "Desinstalar solo quita la app de ese dispositivo; no elimina tu cuenta ni tus correos.", ["Android: mantén presionado el ícono de Donexto y elige «Desinstalar» o «Quitar».", "iPhone o iPad: mantén presionado el ícono, toca «Eliminar app» y confirma.", "Windows: abre Donexto y usa el menú de su ventana › «Desinstalar», o quítalo desde Configuración de Windows › Aplicaciones.", "Mac: si lo instalaste con Safari, arrastra Donexto desde Aplicaciones a la Papelera; en Chrome o Edge, usa el menú de la app › «Desinstalar»."]],
+  ["Uninstall Donexto", "Uninstalling only removes the app from that device; it does not delete your account or emails.", ["Android: press and hold the Donexto icon and choose “Uninstall” or “Remove”.", "iPhone or iPad: press and hold the icon, tap “Remove App”, and confirm.", "Windows: open Donexto and use its window menu › “Uninstall”, or remove it from Windows Settings › Apps.", "Mac: if installed with Safari, drag Donexto from Applications to the Trash; in Chrome or Edge, use the app menu › “Uninstall”."]]);
+addHelp("pending", {"view": "pending", "focus": "pending", "pending": "open"}, ["pendientes", "todos mis pendientes", "mis tareas", "tareas", "asuntos abiertos", "casos abiertos", "ver todo lo pendiente", "to do", "todos", "pending"],
+  ["Pendientes", "Pendientes reúne los asuntos abiertos de todas las categorías. Usa los filtros Pendientes, Pospuestos, Hechos y descartados e Historial, elige una categoría o busca dentro de la lista."],
+  ["To-dos", "To-dos gathers open matters from every category. Use the To do, Snoozed, Done and dismissed, and History filters, choose a category, or search the list."]);
+addHelp("pendingFilter", {"view": "pending", "focus": "pendingFilter"}, ["filtrar pendientes", "filtrar por categoria", "filtrar casos", "filter to dos"],
+  ["Filtrar pendientes", "En Pendientes, elige un filtro de estado y una categoría en la lista desplegable. También puedes escribir en «Buscar en esta lista»."],
+  ["Filter to-dos", "In To-dos, choose a status filter and a category from the dropdown. You can also type in “Search this list”."]);
+addHelp("history", {"view": "pending", "focus": "pending", "pending": "history"}, ["historial", "correos antiguos", "casos antiguos", "asuntos antiguos", "pendientes viejos", "correos viejos", "casos viejos", "historico", "history", "old cases"],
+  ["Historial", "Los asuntos sin actividad durante más de 180 días pasan a Pendientes › Historial, salvo que tengan una fecha próxima o reciente. No se borran ni se cierran: puedes abrirlos y actuar sobre ellos."],
+  ["History", "Matters with no activity for more than 180 days move to To-dos › History, unless they have an upcoming or recent date. They are not deleted or closed: you can open them and take action."]);
+addHelp("agenda", {"view": "agenda", "focus": "agenda"}, ["agenda", "calendario", "citas", "mis citas", "proximas fechas", "vencimientos", "fechas proximas", "reuniones", "calendar", "agenda dates"],
+  ["Agenda", "Agenda muestra las fechas de vencimientos, entregas y citas tomadas de tus correos. Toca una fecha para abrir su caso o correo. Si no se pudo cargar, toca «Reintentar»."],
+  ["Agenda", "Agenda shows due dates, deliveries, and appointments taken from your emails. Tap a date to open its case or email. If it could not load, tap “Retry”."]);
+addHelp("menu", {"view": "today", "focus": "nav-menu"}, ["menu", "menu principal", "barra inferior", "navegar", "navegacion", "donde esta cada cosa"],
+  ["Menú de navegación", "En el celular, la barra inferior tiene Hoy, Pendientes, Agenda, Correos y Menú. En Menú están Categorías, Configuración y Ayuda e instalación. En la computadora, todas estas opciones están en la barra lateral."],
+  ["Navigation menu", "On mobile, the bottom bar has Today, To-dos, Agenda, Mail, and Menu. Menu contains Categories, Settings, and Help and installation. On a computer, all these options are in the sidebar."]);
+addHelp("dismiss", {"view": "pending", "focus": "pending", "pending": "open"}, ["descartar", "descartar caso", "descartar pendiente", "ignorar caso", "no me interesa", "quitar pendiente", "ocultar pendiente", "dismiss"],
+  ["Descartar un asunto", "Toca «Descartar» junto al asunto; en el celular está en el menú ⋯. El correo original no se borra. Puedes recuperarlo en Pendientes › Hechos y descartados › «Reabrir»."],
+  ["Dismiss a matter", "Tap “Dismiss” next to the matter; on mobile it is in the ⋯ menu. The original email is not deleted. You can restore it in To-dos › Done and dismissed › “Reopen”."]);
+addHelp("reopen", {"view": "pending", "focus": "pending", "pending": "done"}, ["reabrir", "reabrir caso", "recuperar caso", "deshacer", "marcar como pendiente", "ver hechos", "ver descartados", "asuntos terminados", "lo que ya hice", "reopen", "undo"],
+  ["Reabrir un asunto", "Abre Pendientes › Hechos y descartados y toca «Reabrir». También puedes tocar «Deshacer» en el aviso que aparece justo después de marcar un asunto."],
+  ["Reopen a matter", "Open To-dos › Done and dismissed and tap “Reopen”. You can also tap “Undo” in the notice that appears right after you mark a matter."]);
+addHelp("snoozedList", {"view": "pending", "focus": "pending", "pending": "snoozed"}, ["pospuestos", "ver pospuestos", "asuntos pospuestos", "quitar pospuesto", "snoozed"],
+  ["Asuntos pospuestos", "En Pendientes › Pospuestos ves los asuntos que pospusiste y cuándo volverán. Toca «Mostrar ahora» (en el celular, dentro de ⋯) para traer uno de vuelta."],
+  ["Snoozed matters", "In To-dos › Snoozed you see the matters you postponed and when they return. Tap “Show now” (on mobile, inside ⋯) to bring one back."]);
+addHelp("deactivate", {"view": "pending", "focus": "pending"}, ["desactivar caso", "reactivar caso", "archivar caso", "deactivate case", "reactivate case"],
+  ["Desactivar o reactivar un caso", "Abre el caso y toca «Desactivar caso». No volverá a avisarte hasta que lo reactives con «Reactivar caso»."],
+  ["Deactivate or reactivate a case", "Open the case and tap “Deactivate case”. It will not alert you again until you tap “Reactivate case”."]);
+addHelp("family", {"view": "categories", "category": "family"}, ["familia", "mi familia", "hogar", "salud", "educacion", "escuela", "hijos", "colegio", "medico", "family"],
+  ["Familia", "Categorías › Familia reúne hogar, salud, educación y otros correos sobre tu familia."],
+  ["Family", "Categories › Family brings together home, health, education, and other family emails."]);
+addHelp("security", {"view": "categories", "category": "security"}, ["alertas de seguridad", "categoria seguridad", "correos de seguridad", "accesos sospechosos", "actividad sospechosa", "hackeo", "fraude", "security alerts"],
+  ["Seguridad", "Categorías › Seguridad reúne los avisos de seguridad de tu correo. Las alertas recientes también aparecen en la campana."],
+  ["Security", "Categories › Security gathers security notices from your email. Recent alerts also appear under the bell."]);
+addHelp("work", {"view": "categories", "category": "work"}, ["categoria trabajo", "pendientes de trabajo", "asuntos de trabajo", "trabajo", "work category"],
+  ["Trabajo", "Categorías › Trabajo muestra los asuntos laborales. Los recientes que requieren atención también aparecen en Hoy."],
+  ["Work", "Categories › Work shows work matters. Recent ones that need attention also appear in Today."]);
+addHelp("travel", {"view": "categories", "category": "travel"}, ["viajes", "vuelos", "reservaciones", "categoria viajes", "travel"],
+  ["Viajes", "Categorías › Viajes muestra vuelos, reservaciones y otros asuntos de viaje encontrados en tu correo."],
+  ["Travel", "Categories › Travel shows flights, bookings, and other travel matters found in your email."]);
+addHelp("government", {"view": "categories", "category": "government"}, ["gobierno", "tramites", "categoria gobierno", "government"],
+  ["Gobierno", "Categorías › Gobierno muestra avisos y trámites de gobierno encontrados en tu correo."],
+  ["Government", "Categories › Government shows government notices and procedures found in your email."]);
+addHelp("insurance", {"view": "categories", "category": "insurance"}, ["seguros", "polizas", "categoria seguros", "insurance"],
+  ["Seguros", "Categorías › Seguros muestra pólizas y avisos de aseguradoras encontrados en tu correo."],
+  ["Insurance", "Categories › Insurance shows policies and insurance notices found in your email."]);
+addHelp("mailSearch", {"view": "mail", "focus": "mailSearch"}, ["como busco un correo", "como buscar correos", "como buscar un correo", "buscar en mis correos", "encontrar un correo", "como encuentro un correo", "search emails", "search mail"],
+  ["Buscar correos", "Abre Correos, escribe una palabra, un remitente o un asunto y toca Buscar. La búsqueda revisa todos los correos guardados y puedes avanzar por páginas."],
+  ["Search emails", "Open Mail, type a word, sender, or subject, and tap Search. The search covers all saved emails, and you can move through pages."]);
+addHelp("mailFilters", {"view": "mail", "focus": "mailFilters"}, ["filtrar correos", "filtros de correo", "correos enviados", "ver enviados", "correos recibidos", "filter emails"],
+  ["Filtrar correos", "En Correos, usa la fila de filtros para ver, por ejemplo, recibidos, enviados, favoritos o una categoría."],
+  ["Filter emails", "In Mail, use the filter row to see, for example, received mail, sent mail, favorites, or a category."]);
+addHelp("favorites", {"view": "mail", "focus": "mailFilters"}, ["favoritos", "marcar favorito", "guardar favorito", "favorites"],
+  ["Favoritos", "En Correos, toca el corazón de una conversación para guardarla como favorita. Después usa el filtro de favoritos para verla."],
+  ["Favorites", "In Mail, tap the heart on a conversation to save it as a favorite. Then use the favorites filter to see it."]);
+addHelp("classify", {"view": "mail", "focus": "mailSearch"}, ["clasificar", "clasificar correos", "cambiar categoria", "corregir categoria", "regla de clasificacion", "classify"],
+  ["Clasificar correos", "Abre una conversación en Correos y usa la opción para crear una regla de clasificación. Puedes clasificar por remitente, asunto o ambos."],
+  ["Classify emails", "Open a conversation in Mail and use the option to create a classification rule. You can classify by sender, subject, or both."]);
+addHelp("translate", {"view": "mail", "focus": "mailSearch"}, ["traducir", "traducir correo", "traduccion", "translate"],
+  ["Traducir un correo", "Abre el correo en Correos y usa la opción de traducir cuando esté disponible."],
+  ["Translate an email", "Open the email in Mail and use the translate option when it is available."]);
+addHelp("attachments", {"view": "mail", "focus": "mailSearch"}, ["adjuntos", "archivos adjuntos", "archivo adjunto", "attachments", "pdf"],
+  ["Archivos adjuntos", "Donexto guarda la información de los adjuntos, pero no descarga los archivos. Para obtener el archivo, abre el correo original en tu proveedor de correo."],
+  ["Attachments", "Donexto stores attachment information but does not download the files. To get the file, open the original email with your mail provider."]);
+addHelp("loadMore", {"view": "pending", "focus": "pending"}, ["cargar mas", "ver mas casos", "faltan casos", "no aparecen todos", "mas de 100", "load more"],
+  ["Cargar más casos", "Si hay más casos de los que se cargaron, Pendientes muestra un aviso al final. Toca «Cargar más casos» o «Cargar todos los casos»."],
+  ["Load more cases", "If there are more cases than were loaded, To-dos shows a notice at the bottom. Tap “Load more cases” or “Load all cases”."]);
+addHelp("connectGmail", {"action": "connect"}, ["conectar gmail", "vincular gmail", "agregar gmail", "como conecto gmail", "contrasena de aplicacion gmail", "contrasena de app gmail", "conectar google", "connect gmail"],
+  ["Conectar Gmail", "Puedes conectar Gmail con una contraseña de aplicación o con la autorización de Google. Donexto solo lee.", ["Abre Configuración › Correo y toca «Conectar buzón».", "Elige Gmail.", "Para usar una contraseña de aplicación, activa la verificación en 2 pasos de Google, crea una contraseña de aplicación de 16 letras y pégala en Donexto junto con tu correo.", "Si prefieres autorizar con Google, elige esa opción y acepta el acceso de solo lectura."]],
+  ["Connect Gmail", "You can connect Gmail with an app password or with Google authorization. Donexto only reads.", ["Open Settings › Mail and tap “Connect mailbox”.", "Choose Gmail.", "To use an app password, turn on Google 2-Step Verification, create a 16-letter app password, and paste it into Donexto with your email.", "If you prefer to authorize with Google, choose that option and accept read-only access."]]);
+addHelp("connectYahoo", {"action": "connect"}, ["conectar yahoo", "vincular yahoo", "agregar yahoo", "como conecto yahoo", "contrasena de app yahoo", "contrasena de aplicacion yahoo", "yahoo contrasena", "clave de yahoo", "connect yahoo", "yahoo app password"],
+  ["Conectar Yahoo", "Yahoo se conecta con una contraseña de app, distinta de la contraseña normal de tu correo.", ["Abre login.yahoo.com/account/security e inicia sesión en Yahoo.", "En Conexiones externas, elige Crear contraseña de app. Necesitas tener activa la verificación en dos pasos.", "Nómbrala Donexto y copia la contraseña.", "En Donexto, abre Configuración › Correo › «Conectar buzón», elige Yahoo y pega la contraseña junto con tu correo."]],
+  ["Connect Yahoo", "Yahoo connects with an app password, which is different from your normal email password.", ["Open login.yahoo.com/account/security and sign in to Yahoo.", "Under External connections, choose to create an app password. Two-step verification must be enabled.", "Name it Donexto and copy the password.", "In Donexto, open Settings › Mail › “Connect mailbox”, choose Yahoo, and paste the password with your email."]]);
+addHelp("connectOutlook", {"action": "connect"}, ["conectar outlook", "vincular outlook", "agregar outlook", "conectar hotmail", "conectar microsoft", "como conecto outlook", "hotmail", "connect outlook", "connect microsoft"],
+  ["Conectar Outlook o Hotmail", "Outlook, Hotmail y otras cuentas de Microsoft se conectan autorizando a Donexto en la página de Microsoft.", ["Abre Configuración › Correo y toca «Conectar buzón».", "Elige Outlook/Microsoft.", "Inicia sesión en Microsoft y acepta el acceso de solo lectura."]],
+  ["Connect Outlook or Hotmail", "Outlook, Hotmail, and other Microsoft accounts connect by authorizing Donexto on Microsoft’s page.", ["Open Settings › Mail and tap “Connect mailbox”.", "Choose Outlook/Microsoft.", "Sign in to Microsoft and accept read-only access."]]);
+addHelp("connectIcloud", {"action": "connect"}, ["conectar icloud", "vincular icloud", "agregar icloud", "como conecto icloud", "correo de apple", "contrasena icloud", "connect icloud"],
+  ["Conectar iCloud", "iCloud se conecta con una contraseña específica de app creada en tu cuenta Apple.", ["Entra a account.apple.com › Inicio de sesión y seguridad › Contraseñas específicas de app. Necesitas la verificación en dos pasos.", "Crea una contraseña llamada Donexto y cópiala.", "En Donexto, abre Configuración › Correo › «Conectar buzón», elige iCloud y escribe tu correo completo y esa contraseña."]],
+  ["Connect iCloud", "iCloud connects with an app-specific password created in your Apple account.", ["Go to account.apple.com › Sign-In and Security › App-Specific Passwords. You need two-factor authentication.", "Create a password named Donexto and copy it.", "In Donexto, open Settings › Mail › “Connect mailbox”, choose iCloud, and enter your full email and that password."]]);
+addHelp("appPassword", {"view": "settings", "tab": "mail", "focus": "connect-mail"}, ["contrasena de app", "contrasena de aplicacion", "contrasena especifica", "clave de aplicacion", "app password", "no acepta mi contrasena"],
+  ["Contraseña de aplicación", "Es una clave especial que creas en tu proveedor de correo para que Donexto solo lea tus mensajes. No es la contraseña con la que entras a tu correo. Yahoo, iCloud y Gmail (por IMAP) la usan."],
+  ["App password", "This is a special key you create with your mail provider so Donexto can only read your messages. It is not the password you use to sign in to your email. Yahoo, iCloud, and Gmail (via IMAP) use it."]);
+addHelp("autoRefresh", {"view": "settings", "tab": "mail", "focus": "auto-refresh-mail"}, ["actualizacion automatica", "correo automatico", "cada cuanto se actualiza", "cada cuanto revisa", "frecuencia de actualizacion", "auto refresh", "automatic refresh"],
+  ["Traer correo automáticamente", "En Configuración › Correo, elige cada cuántos minutos Donexto trae correo nuevo en «Traer correo nuevo automáticamente»."],
+  ["Fetch mail automatically", "In Settings › Mail, choose how often Donexto fetches new mail under “Fetch mail automatically”."]);
+addHelp("importIssues", {"action": "import"}, ["incidencias", "error de descarga", "fallo la descarga", "descarga incompleta", "faltan correos", "no descarga", "se detuvo la descarga", "no aparecen mis correos", "errores al importar", "import error", "missing emails"],
+  ["Incidencias de descarga", "Si la descarga falla o queda incompleta, Hoy muestra un aviso. Los correos ya guardados se conservan. Revisa tu conexión a internet y, si tu proveedor pide volver a autorizar, reconecta el buzón en Configuración › Correo."],
+  ["Download issues", "If the download fails or is incomplete, Today shows a warning. Emails already saved are kept. Check your internet connection and, if your provider asks you to authorize again, reconnect the mailbox in Settings › Mail."]);
+addHelp("forwarding", {"view": "settings", "tab": "mail", "focus": "inbound-forward-915"}, ["reenviar correos", "reenvio", "reenviar a donexto", "direccion de reenvio", "forward emails", "forwarding"],
+  ["Reenviar correos a Donexto", "Si tu cuenta tiene disponible el reenvío, en Configuración › Correo verás una dirección propia de Donexto. Cópiala y configura en tu proveedor el reenvío de correos nuevos a esa dirección."],
+  ["Forward emails to Donexto", "If forwarding is available for your account, Settings › Mail shows your own Donexto address. Copy it and set up forwarding of new emails to that address with your provider."]);
+addHelp("returningMailbox", {"view": "settings", "tab": "mail", "focus": "mail-card"}, ["reactivar buzon", "recuperar buzon", "buzon guardado", "bienvenido de nuevo", "reactivar correo"],
+  ["Reactivar un buzón guardado", "Si Donexto conservó tu buzón, Configuración › Correo te ofrece reactivarlo con un código de 6 dígitos. También puedes volver a conectarlo."],
+  ["Reactivate a saved mailbox", "If Donexto kept your mailbox, Settings › Mail offers to reactivate it with a 6-digit code. You can also reconnect it."]);
+addHelp("readOnly", {"view": "settings", "tab": "privacy", "focus": "privacy"}, ["solo lectura", "donexto envia correos", "donexto borra correos", "puede borrar mis correos", "lee mis correos", "es seguro", "seguridad de mis datos", "read only"],
+  ["Solo lectura", "Donexto solo lee el correo que autorizaste: no envía, no borra, no mueve ni marca correos como leídos."],
+  ["Read only", "Donexto only reads the email you authorized: it does not send, delete, move, or mark emails as read."]);
+addHelp("plan", {"view": "settings", "tab": "account"}, ["mi plan", "ver mi plan", "contratar plan", "plan normal", "cancelar plan", "cancelar mi plan", "cancelar suscripcion de donexto", "cancelar donexto", "my plan", "upgrade plan"],
+  ["Tu plan", "En Configuración › Cuenta puedes ver tu cuenta. La opción para contratar el Plan Normal aparece ahí para los buzones de Microsoft. El plan mensual cuesta US$19.99 al mes y el anual US$175.99 en América."],
+  ["Your plan", "You can see your account in Settings › Account. The option to start the Normal plan appears there for Microsoft mailboxes. The monthly plan costs US$19.99 per month and the annual plan US$175.99 in the Americas."]);
+addHelp("sound", {"view": "settings", "tab": "notifications", "focus": "push"}, ["sonido", "silenciar", "quitar sonido", "volumen", "vibracion", "vibrar", "alertas visuales", "sound", "mute", "volume"],
+  ["Sonido y vibración", "En Configuración › Notificaciones activas o apagas el sonido, ajustas el volumen y pruebas una notificación. La vibración y las alertas visuales están en Configuración › Apariencia."],
+  ["Sound and vibration", "In Settings › Notifications you turn sound on or off, adjust the volume, and test a notification. Vibration and visual alerts are in Settings › Appearance."]);
+addHelp("disableNotifications", {"view": "settings", "tab": "notifications", "focus": "push"}, ["desactivar notificaciones", "quitar notificaciones", "apagar notificaciones", "no me llegan notificaciones", "no recibo notificaciones", "dispositivos", "disable notifications"],
+  ["Desactivar o revisar notificaciones", "En Configuración › Notificaciones puedes probar un aviso y quitar un dispositivo de la lista. Si no te llegan, revisa el permiso de notificaciones del navegador. En iPhone, abre Donexto desde el ícono instalado en la pantalla de inicio."],
+  ["Turn off or check notifications", "In Settings › Notifications you can test a notice and remove a device from the list. If notices don’t arrive, check the browser’s notification permission. On iPhone, open Donexto from the icon installed on the Home Screen."]);
+addHelp("accessibility", {"view": "settings", "tab": "appearance", "focus": "accessibility"}, ["accesibilidad", "lector de pantalla", "subtitulos", "insignias", "contadores", "accessibility"],
+  ["Accesibilidad", "En Configuración › Apariencia ajustas el tamaño del texto, el alto contraste, las animaciones, el lector de pantalla, los subtítulos y las insignias del menú."],
+  ["Accessibility", "In Settings › Appearance you adjust text size, high contrast, animations, screen reader, captions, and menu badges."]);
+addHelp("resetPrefs", {"view": "settings", "tab": "appearance", "focus": "reset-prefs"}, ["restablecer", "restablecer valores", "restaurar configuracion", "valores predeterminados", "reset settings"],
+  ["Restablecer apariencia", "En Configuración › Apariencia, «Restablecer valores» devuelve el tema, el texto, la voz y los avisos a sus valores iniciales. Solo cambia si tú lo tocas."],
+  ["Reset appearance", "In Settings › Appearance, “Reset” returns the theme, text, voice, and alerts to their initial values. It only changes if you tap it."]);
+addHelp("hideNexto", {"view": "settings", "tab": "appearance", "focus": "guide"}, ["ocultar nexto", "quitar nexto", "apagar nexto", "mostrar nexto", "activar nexto", "ocultar robot", "quitar robot", "hide nexto"],
+  ["Ocultar o mostrar Nexto", "Usa el interruptor del panel de Nexto para ocultarlo en este dispositivo. Para volver a mostrarlo, ve a Configuración › Apariencia y activa Nexto."],
+  ["Hide or show Nexto", "Use the switch in Nexto’s panel to hide it on this device. To show it again, go to Settings › Appearance and turn Nexto on."]);
+addHelp("offline", {"view": "today"}, ["sin conexion", "sin internet", "offline", "no tengo internet", "se fue el internet", "perdi conexion"],
+  ["Sin conexión", "Donexto necesita internet para cargar y actualizar tu correo. Si pierdes la conexión, verás la pantalla «Sin conexión». Por privacidad, Donexto no guarda tus correos para usarlos sin internet. Vuelve a abrir la app cuando recuperes la conexión."],
+  ["Offline", "Donexto needs internet to load and update your email. If you lose the connection, you will see the offline screen. For privacy, Donexto does not store your emails for offline use. Reopen the app when you are back online."]);
+addHelp("readNote", {"view": "alerts"}, ["marcar como leido", "marcar leido", "quitar aviso", "mark as read"],
+  ["Marcar un aviso como leído", "Abre la campana y toca «Marcar como leído» en el aviso. Desaparece de la lista y del contador."],
+  ["Mark a notice as read", "Open the bell and tap “Mark as read” on the notice. It disappears from the list and the counter."]);
+addHelp("deleteRule", {"view": "settings", "tab": "alerts", "focus": "rules"}, ["borrar regla", "eliminar regla", "quitar regla", "desactivar regla", "delete rule"],
+  ["Eliminar una regla", "Abre Configuración › Reglas y toca el botón para quitar la regla que ya no quieras."],
+  ["Delete a rule", "Open Settings › Rules and tap the button to remove the rule you no longer want."]);
+
+function updateHelp(id: string, target: HelpTarget, es?: [string, string], en?: [string, string]) {
+  const entry = HELP_ENTRIES.find((item) => item.id === id);
+  if (!entry) return;
+  entry.target = target;
+  if (es && en) {
+    entry.copy = {
+      es: { title: es[0], body: es[1], cta: "Llévame ahí" },
+      en: { title: en[0], body: en[1], cta: "Take me there" },
+      fr: { title: en[0], body: en[1], cta: "Take me there" },
+      it: { title: en[0], body: en[1], cta: "Take me there" },
+      pt: { title: en[0], body: en[1], cta: "Take me there" },
+    };
+  }
+}
+
+updateHelp("inbox", {"view": "mail", "focus": "mailSearch"}, ["Ver tus correos", "Abre Correos en el menú principal (en el celular, en la barra inferior). Ahí puedes buscar en todos tus correos guardados y usar filtros."], ["See your mail", "Open Mail from the main menu (on mobile, in the bottom bar). There you can search all your saved emails and use filters."]);
+updateHelp("today", {"view": "today", "focus": "nav-today"}, ["Hoy", "Hoy muestra una sola lista de todas las categorías, ordenada por urgencia: urgente y vencido, para hoy, esta semana y otros asuntos recientes. Cada fila explica por qué requiere atención."], ["Today", "Today shows a single list from all categories, ordered by urgency: urgent and overdue, for today, this week, and other recent matters. Each row explains why it needs attention."]);
+updateHelp("areas", {"view": "categories", "focus": "areas"}, ["Categorías", "Categorías agrupa tus correos: pagos, suscripciones, seguridad, familia, pedidos, trabajo, gobierno, viajes y más. Las categorías sin correos quedan plegadas al final."], ["Categories", "Categories groups your emails: payments, subscriptions, security, family, orders, work, government, travel, and more. Categories without emails are collapsed at the bottom."]);
+updateHelp("money", {"view": "categories", "category": "payments"});
+updateHelp("orders", {"view": "categories", "category": "orders"}, ["Pedidos", "Categorías › Pedidos agrupa tus compras según los correos de la tienda; Donexto no rastrea paquetes. Un pedido solo aparece en Hoy si el correo indica un retraso, cancelación, devolución o falla."], ["Orders", "Categories › Orders groups your purchases based on store emails; Donexto does not track packages. An order only appears in Today if the email indicates a delay, cancellation, return, or failure."]);
+updateHelp("subs", {"view": "categories", "category": "subscriptions"});
+updateHelp("alerts", {"view": "alerts"}, ["Alertas", "La campana abre una sola lista con alertas de seguridad, prioridad alta, cambios de precio, coincidencias con tus reglas y avisos sin leer. El número de la campana es el total de esa lista."], ["Alerts", "The bell opens a single list of security alerts, high priority, price changes, matches with your rules, and unread notices. The number on the bell is the total in that list."]);
+updateHelp("snooze", {"view": "pending", "focus": "pending"}, ["Posponer o recordar", "Toca «Posponer» junto al asunto; en el celular, abre el menú ⋯. Elige en 1 hora, mañana o en 3 días. Los asuntos pospuestos están en Pendientes › Pospuestos."], ["Snooze or remind", "Tap “Snooze” next to the matter; on mobile, open the ⋯ menu. Choose 1 hour, tomorrow, or 3 days. Snoozed matters are in To-dos › Snoozed."]);
+updateHelp("done", {"view": "pending", "focus": "pending"}, ["Marcar como hecho", "Toca «Hecho» junto al asunto o dentro del caso. Sale de tus pendientes y el correo no se toca. Puedes reabrirlo en Pendientes › Hechos y descartados."], ["Mark as done", "Tap “Done” next to the matter or inside the case. It leaves your to-dos and the email is untouched. You can reopen it in To-dos › Done and dismissed."]);
+updateHelp("deleteAccount", {"view": "settings", "tab": "account", "focus": "delete-account-self"}, ["Eliminar tu cuenta", "Abre Configuración › Cuenta y toca «Eliminar cuenta». Lee la advertencia, continúa y escribe la confirmación que se te pide. La eliminación es permanente."], ["Delete your account", "Open Settings › Account and tap “Delete account”. Read the warning, continue, and type the requested confirmation. Deletion is permanent."]);
+updateHelp("disconnectMail", {"view": "settings", "tab": "mail", "focus": "mail-card"}, ["Quitar el acceso a tu correo", "Donexto no tiene una opción para desconectar el buzón desde la app. Para quitarle el acceso, revoca el permiso desde tu proveedor (Google o Microsoft) o borra la contraseña de app (Yahoo, iCloud o Gmail)."], ["Remove access to your mail", "Donexto has no option to disconnect the mailbox from the app. To remove access, revoke permission with your provider (Google or Microsoft) or delete the app password (Yahoo, iCloud, or Gmail)."]);
+updateHelp("guide", {"view": "settings", "tab": "appearance", "focus": "guide"}, ["Nexto, tu guía", "Toca a Nexto para abrir la ayuda: escribe tu pregunta o elige una sugerencia. También puedes arrastrarlo sobre una opción para que te la explique. Puedes ocultarlo con su interruptor."], ["Nexto, your guide", "Tap Nexto to open help: type your question or choose a suggestion. You can also drag it over an option to have it explained. You can hide it with its switch."]);
+updateHelp("privacy", {"view": "settings", "tab": "privacy", "focus": "privacy"});
+updateHelp("settings", {"view": "settings", "focus": "nav-settings"}, ["Configuración", "Configuración tiene seis pestañas: Cuenta, Correo, Notificaciones, Apariencia, Privacidad y Reglas. En el celular está dentro de Menú."], ["Settings", "Settings has six tabs: Account, Mail, Notifications, Appearance, Privacy, and Rules. On mobile it is inside Menu."]);
+
+const HOVER_TARGETS: Record<string, [HelpTarget, string[]]> = {"upcoming": [{"view": "agenda"}, ["proximos vencimientos", "que vence", "vence esta semana"]], "recentAlerts": [{"view": "alerts"}, ["alertas recientes"]], "areaTile": [{"view": "categories"}, ["numero de categoria"]], "summary": [{"view": "today", "focus": "briefing"}, ["resumen del dia"]], "mailbox": [{"view": "settings", "tab": "mail", "focus": "mail-card"}, ["estado del buzon", "que buzon tengo"]], "profile": [{"view": "settings", "tab": "account"}, ["mi perfil", "perfil", "ver mi cuenta"]], "listenItem": [{"view": "settings", "tab": "appearance", "focus": "read-aloud"}, ["escuchar correo"]], "openCase": [{"view": "pending", "focus": "pending"}, ["abrir caso", "ver detalle", "detalle del caso", "ver caso"]], "tabAccount": [{"view": "settings", "tab": "account"}, ["configuracion de cuenta", "pestana cuenta", "mi cuenta"]], "tabMail": [{"view": "settings", "tab": "mail"}, ["configuracion de correo", "pestana correo", "ajustes de correo"]], "tabNotifications": [{"view": "settings", "tab": "notifications"}, ["pestana notificaciones", "configurar notificaciones"]], "tabAppearance": [{"view": "settings", "tab": "appearance"}, ["apariencia", "personalizar apariencia", "appearance"]], "tabPrivacy": [{"view": "settings", "tab": "privacy"}, ["pestana privacidad", "configurar privacidad"]], "tabAlerts": [{"view": "settings", "tab": "alerts", "focus": "rules"}, ["pestana reglas", "reglas de alerta"]], "mail-card": [{"view": "settings", "tab": "mail", "focus": "mail-card"}, ["buzon conectado"]], "top10": [{"view": "today"}, ["top 10", "diez pendientes", "10 pendientes", "lo mas importante"]], "importMail": [{"action": "import"}, ["importar", "importar correo", "importar correos", "importar historial", "traer correos anteriores", "import mail", "import emails"]], "actionToday": [{"view": "today"}, ["que hago hoy", "que hacer hoy"]], "dictate": [{"action": "ask", "focus": "dictate"}, ["dictar", "dictado", "microfono", "hablar a donexto", "usar mi voz", "dictate", "microphone"]], "robot": [{"view": "settings", "tab": "appearance", "focus": "guide"}, ["mover nexto", "mover robot", "arrastrar nexto"]]};
+for (const entry of HELP_ENTRIES) {
+  const extra = HOVER_TARGETS[entry.id];
+  if (!extra) continue;
+  entry.target = extra[0];
+  entry.strong = [...entry.strong, ...extra[1]];
+  entry.hoverOnly = false;
+}
+
+/** Nombres usados por la interfaz (data-help-key) → entrada del catálogo. */
+export const HELP_ALIASES: Record<string, string> = {"nav-today": "today", "nav-pending": "pending", "nav-agenda": "agenda", "nav-mail": "inbox", "nav-categories": "areas", "nav-settings": "settings", "nav-menu": "menu", "nav-payments": "money", "nav-security": "security", "nav-areas": "areas", "nav-money": "money", "nav-orders": "orders", "nav-subs": "subs", "nav-alerts": "alerts", "delete-account": "deleteAccount", "delete-account-self": "deleteAccount", "briefing": "summary", "inbound-forward-915": "forwarding", "returning-mailbox": "returningMailbox", "auto-refresh-mail": "autoRefresh", "open-inbox": "inbox", "moreActions": "dismiss", "unsnooze": "snoozedList", "suggestions": "rules", "connect-mail": "connectMail", "refresh-mail": "refreshMail", "push": "notifications", "read-aloud": "listen", "text-size": "textSize", "plan": "plan", "reset-prefs": "resetPrefs", "accessibility": "accessibility", "case-deactivate": "deactivate", "case-reactivate": "deactivate"};
+
+// Distingue la acción de posponer de la lista de asuntos ya pospuestos.
+{
+  const list = HELP_ENTRIES.find((entry) => entry.id === "snoozedList");
+  if (list) {
+    list.strong = ["ver pospuestos", "asuntos pospuestos", "quitar pospuesto", "lista de pospuestos"];
+    list.weak = [];
+    list.copy.es.title = "Lista de pospuestos";
+    for (const lang of ["en", "fr", "it", "pt"] as const) list.copy[lang].title = "List of snoozed matters";
+  }
+  const snooze = HELP_ENTRIES.find((entry) => entry.id === "snooze");
+  if (snooze) snooze.strong = [...snooze.strong, "posponer asunto", "posponer caso", "posponer pendiente"];
+}
+
 const BY_ID = new Map(HELP_ENTRIES.map((entry) => [entry.id, entry]));
 
 export function helpEntry(id: string | null | undefined): HelpEntry | null {
@@ -513,9 +732,14 @@ export function helpEntry(id: string | null | undefined): HelpEntry | null {
 }
 
 /** Copy for a `data-help-key`: an entry id, or the focus key of an entry's target. */
+export function helpEntryForKey(key: string | null | undefined): HelpEntry | null {
+  if (!key) return null;
+  return BY_ID.get(key) ?? BY_ID.get(HELP_ALIASES[key] ?? "") ?? HELP_ENTRIES.find((item) => item.target.focus === key) ?? null;
+}
+
 export function helpForKey(key: string | null | undefined, lang: HelpLang): Copy | null {
   if (!key) return null;
-  const entry = BY_ID.get(key) ?? HELP_ENTRIES.find((item) => item.target.focus === key) ?? null;
+  const entry = helpEntryForKey(key);
   return entry ? entry.copy[lang] ?? entry.copy.es : null;
 }
 

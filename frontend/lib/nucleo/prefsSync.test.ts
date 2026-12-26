@@ -26,7 +26,7 @@ test("the dashboard does not upload the initial snapshot", () => {
   assert.doesNotMatch(source, /\[prefs, props\.preview\]/);
   assert.match(source, /onClose=\{\(\) => void finishOnboarding\(false\)\}/);
   assert.match(source, /function show\(next: ViewId\) \{[\s\S]*setCaseId\(null\)/);
-  assert.match(source, /aria-label=\{t\("navAlerts"\)\} onClick=\{\(\) => show\("alerts"\)\}/);
+  assert.match(source, /data-testid="dx-bell"[^>]*onClick=\{\(\) => show\("alerts"\)\}/);
   assert.match(source, /onClick=\{\(\) => show\("today"\)\}/);
   assert.match(source, /onClick=\{\(\) => show\("money"\)\}/);
   assert.match(source, /onClick=\{\(\) => show\("orders"\)\}/);

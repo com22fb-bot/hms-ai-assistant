@@ -161,7 +161,7 @@ export function SettingsView(props: {
             </select>
           </div>
           {props.showPlan ? (
-            <div className="set-row">
+            <div className="set-row" data-help-key="plan">
               <span className="ic"><Shield className="i" /></span>
               <div>
                 <div className="t">{t("planTitle")}</div>
@@ -426,7 +426,7 @@ function Appearance({
         </section>
         <section className="card set-card">
           <div className="card-h"><h3><Waves className="i" />{t("voiceTitle")}</h3></div>
-          <ToggleRow icon={<Eye className="i" />} title={t("screenReader")} help={t("screenReaderHelp")} on={prefs.screenReader} t={t} onToggle={() => patch({ screenReader: !prefs.screenReader })} />
+          <ToggleRow icon={<Eye className="i" />} helpKey="accessibility" title={t("screenReader")} help={t("screenReaderHelp")} on={prefs.screenReader} t={t} onToggle={() => patch({ screenReader: !prefs.screenReader })} />
           <ToggleRow icon={<Volume2 className="i" />} helpKey="read-aloud" title={t("readAloud")} help={t("readAloudHelp")} on={prefs.readAloud} t={t} onToggle={() => patch({ readAloud: !prefs.readAloud })} />
           <div className="voice">
             <label className="select">
@@ -442,13 +442,13 @@ function Appearance({
         </section>
         <section className="card set-card" style={{ gridColumn: "1 / span 2" }}>
           <div className="card-h"><h3><Bell className="i" />{t("alertsAudio")}</h3><span className="meta">{t("soundNote")}</span></div>
-          <ToggleRow icon={<Bell className="i" />} title={t("visualAlerts")} help={t("visualHelp")} on={prefs.visualAlerts} t={t} onToggle={() => patch({ visualAlerts: !prefs.visualAlerts })} />
+          <ToggleRow icon={<Bell className="i" />} helpKey="accessibility" title={t("visualAlerts")} help={t("visualHelp")} on={prefs.visualAlerts} t={t} onToggle={() => patch({ visualAlerts: !prefs.visualAlerts })} />
           <div className="subopts" style={{ padding: "0 20px 12px 68px" }}>
             <Opt on={prefs.badges} label={t("badges")} onClick={() => patch({ badges: !prefs.badges })} />
             <Opt on={prefs.flash} label={t("flash")} onClick={() => patch({ flash: !prefs.flash })} />
             <Opt on={prefs.vibrate} label={t("vibrateOpt")} onClick={() => patch({ vibrate: !prefs.vibrate })} />
           </div>
-          <ToggleRow icon={<Captions className="i" />} title={t("captions")} help={t("captionsHelp")} on={prefs.captions} t={t} onToggle={() => patch({ captions: !prefs.captions })} />
+          <ToggleRow icon={<Captions className="i" />} helpKey="accessibility" title={t("captions")} help={t("captionsHelp")} on={prefs.captions} t={t} onToggle={() => patch({ captions: !prefs.captions })} />
           <div className="subopts" style={{ padding: "0 20px 12px 68px" }}>
             <Opt on={prefs.captions} label={t("subtitles")} onClick={() => patch({ captions: !prefs.captions })} />
             <Opt on={prefs.transcript} label={t("transcript")} onClick={() => patch({ transcript: !prefs.transcript })} />
@@ -486,7 +486,7 @@ function Appearance({
         </section>
         <InstallSettingsRow texts={installTexts} />
       </div>
-      <button type="button" className="btn sm" onClick={onReset}><RotateCcw className="i" />{t("reset")}</button>
+      <button type="button" className="btn sm" data-help-key="reset-prefs" onClick={onReset}><RotateCcw className="i" />{t("reset")}</button>
     </>
   );
 }
