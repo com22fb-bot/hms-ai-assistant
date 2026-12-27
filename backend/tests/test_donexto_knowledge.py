@@ -47,7 +47,7 @@ class VersionAndCoverageTests(unittest.TestCase):
             "Categorías y áreas de vida", "Salud", "Pedidos", "Seguridad",
             "Catálogo de dominios bancarios", "banamex.com",
             "chase.com", "rbc.com", "bbva.es",
-            "Reglas de clasificación por evidencia sostenida", "palabra suelta", "«envío»",
+            "Reglas para detectar casos con evidencia sostenida", "palabra suelta", "«envío»",
             "Descarga de correo (IMAP", "más reciente a lo más antiguo", "exclusiones",
             "Adjuntos", "bajo demanda", "capacidad prevista",
             "Búsqueda", "acentos",
@@ -60,6 +60,15 @@ class VersionAndCoverageTests(unittest.TestCase):
         doc = knowledge.DOC_PATH.read_text(encoding="utf-8")
         self.assertEqual(doc, knowledge.render_markdown())
         self.assertIn(knowledge.knowledge_fingerprint(), doc)
+
+
+class UserLanguageTests(unittest.TestCase):
+    def test_user_context_has_no_internal_jargon(self) -> None:
+        user = knowledge.user_knowledge_text()
+        self.assertIsNone(re.search(r"\b[RN][123]\b", user))
+        self.assertIsNone(re.search(r"(?i)clasifica", user))
+        for needle in ("casos reales", "Cómo avisa", "Instalar en Android", "Cómo se conecta"):
+            self.assertIn(needle, user, needle)
 
 
 class PrivacyTests(unittest.TestCase):
