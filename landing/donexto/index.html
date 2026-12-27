@@ -54,6 +54,8 @@
       <nav class="top-nav">
         <a class="nav-link subtle" href="#ayuda" data-i18n="nav_help">En qué te ayuda</a>
         <a class="nav-link subtle" href="#avisos" data-i18n="nav_alerts">Cómo te avisa</a>
+        <a class="nav-link subtle" href="#categorias" data-i18n="nav_cats">Categorías</a>
+        <a class="nav-link subtle" href="#seguridad" data-i18n="nav_security">Seguridad</a>
         <a class="nav-link subtle" href="#how" data-i18n="nav_how">Cómo funciona</a>
         <a class="nav-link subtle" href="#dispositivos" data-i18n="nav_devices">Dispositivos</a>
         <div class="lang-strip" id="langStrip">
@@ -92,10 +94,10 @@
             Donexto detecta los casos reales de tu correo.
           </p>
           <p class="lede" data-i18n="hero_lede">
-            Cobros bancarios, pedidos, alertas de seguridad, citas, documentos y
-            mensajes importantes de familia o trabajo: Donexto los encuentra y te
-            los presenta como casos claros, sin modificar ni borrar nada de tu
-            buzón original.
+            Donexto detecta solo los casos reales de tu correo: cobros bancarios,
+            pedidos, seguridad, citas, facturas, salud, hogar, trabajo y familia.
+            Así no se te pierde nada importante entre las promociones, y tu
+            buzón original no se modifica ni se borra.
           </p>
           <div class="hero-actions">
             <a
@@ -126,7 +128,7 @@
           <ul class="trust">
             <li data-i18n="trust_1">Solo lectura: tu buzón original queda intacto</li>
             <li data-i18n="trust_2">Funciona con Gmail, Yahoo y Outlook</li>
-            <li data-i18n="trust_3">Android, Huawei, iPhone, Windows y web</li>
+            <li data-i18n="trust_3">Android y Huawei, iPhone y iPad, Windows, Mac y web</li>
           </ul>
         </section>
         <div class="hero-side">
@@ -261,6 +263,33 @@
             <h3 data-i18n="alerts_4_t">Notificaciones</h3>
             <p data-i18n="alerts_4_p">Te avisa cuando llega un correo nuevo importante. Durante tu primera descarga del historial no te bombardea.</p>
           </article>
+          <article>
+            <span class="case-ico" aria-hidden="true">🔎</span>
+            <h3 data-i18n="alerts_5_t">Búsqueda rápida</h3>
+            <p data-i18n="alerts_5_p">Busca en segundos dentro de tu historial de correo, por remitente, asunto o contenido.</p>
+          </article>
+          <article>
+            <span class="case-ico" aria-hidden="true">📎</span>
+            <h3 data-i18n="alerts_6_t">Adjuntos a la mano</h3>
+            <p data-i18n="alerts_6_p">Al abrir un correo ves sus adjuntos, con nombre, tipo y tamaño, y puedes abrirlos desde la app.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="panel" id="vistas">
+        <div class="section-head">
+          <h2 data-i18n="views_title">Todo lo que encuentras en la app</h2>
+          <p data-i18n="views_lede">Cada pantalla tiene un propósito claro, para que sepas dónde está cada cosa.</p>
+        </div>
+        <div class="case-grid views-grid">
+          <article class="case-card"><span class="case-ico" aria-hidden="true">☀️</span><h3 data-i18n="views_1_t">Hoy</h3><p data-i18n="views_1_p">Lo que requiere tu atención, agrupado en urgente, hoy, esta semana y reciente.</p></article>
+          <article class="case-card"><span class="case-ico" aria-hidden="true">📌</span><h3 data-i18n="views_2_t">Pendientes</h3><p data-i18n="views_2_p">Todos tus pendientes, con filtros de abiertos, pospuestos, hechos e histórico. Marca Hecho, pospón o descarta.</p></article>
+          <article class="case-card"><span class="case-ico" aria-hidden="true">🗓️</span><h3 data-i18n="views_3_t">Agenda</h3><p data-i18n="views_3_p">Vencimientos, renovaciones, entregas, reservaciones, citas y eventos con fecha que vienen en tus correos.</p></article>
+          <article class="case-card"><span class="case-ico" aria-hidden="true">🧾</span><h3 data-i18n="views_4_t">Casos</h3><p data-i18n="views_4_p">El detalle de cada caso: los correos relacionados y lo que ha pasado recientemente.</p></article>
+          <article class="case-card"><span class="case-ico" aria-hidden="true">✉️</span><h3 data-i18n="views_5_t">Correo y Buzón</h3><p data-i18n="views_5_p">Todas tus conversaciones descargadas, con buscador y filtros. Al abrir un correo ves su contenido, la idea principal y sus adjuntos.</p></article>
+          <article class="case-card"><span class="case-ico" aria-hidden="true">🗂️</span><h3 data-i18n="views_6_t">Categorías</h3><p data-i18n="views_6_p">Tus correos y casos agrupados por área de vida, incluidos los grupos Familia y Pagos.</p></article>
+          <article class="case-card"><span class="case-ico" aria-hidden="true">⚙️</span><h3 data-i18n="views_7_t">Configuración</h3><p data-i18n="views_7_p">Tu cuenta, el idioma, el buzón conectado (solo lectura), las notificaciones y la opción de eliminar tu cuenta.</p></article>
+          <article class="case-card"><span class="case-ico" aria-hidden="true">💬</span><h3 data-i18n="views_8_t">Asistente de ayuda</h3><p data-i18n="views_8_p">Pregunta a Donexto, escribiendo o por voz, cómo usar la app o busca en tu correo. Nexto, el robot de ayuda, te explica para qué sirve cada elemento.</p></article>
         </div>
       </section>
 
@@ -297,6 +326,75 @@
         </ol>
       </section>
 
+      <section class="panel" id="categorias">
+        <div class="section-head">
+          <h2 data-i18n="cats_title">Categorías claras desde el primer día</h2>
+          <p data-i18n="cats_lede">
+            Donexto ordena tus correos en categorías estandarizadas. Próximamente
+            también podrás crear tus propias categorías personalizadas para los
+            correos que tú decidas.
+          </p>
+        </div>
+        <div class="cats-layout">
+          <article class="case-card">
+            <span class="case-ico" aria-hidden="true">🗂️</span>
+            <h3 data-i18n="cats_1_t">Categorías estandarizadas</h3>
+            <p data-i18n="cats_1_p">Cada correo queda en su categoría, para que encuentres rápido lo que buscas.</p>
+            <ul class="store-list cat-list">
+              <li data-i18n="cat_money">Dinero</li>
+              <li data-i18n="cat_orders">Pedidos</li>
+              <li data-i18n="cat_security">Seguridad</li>
+              <li data-i18n="cat_bills">Facturas y vencimientos</li>
+              <li data-i18n="cat_work">Trabajo y negocios</li>
+              <li data-i18n="cat_family">Hogar y familia</li>
+              <li data-i18n="cat_health">Salud</li>
+              <li data-i18n="cat_travel">Viajes</li>
+              <li data-i18n="cat_subs">Suscripciones</li>
+              <li data-i18n="cat_gov">Gobierno e impuestos</li>
+              <li data-i18n="cat_edu">Educación</li>
+              <li data-i18n="cat_events">Eventos</li>
+              <li data-i18n="cat_insurance">Seguros</li>
+              <li data-i18n="cat_social">Social</li>
+              <li data-i18n="cat_promos">Promociones</li>
+              <li data-i18n="cat_other">Otros</li>
+            </ul>
+          </article>
+          <article class="case-card case-card--note">
+            <span class="case-ico" aria-hidden="true">✨</span>
+            <h3 data-i18n="cats_2_t">Tus categorías personalizadas <span class="soon-badge" data-i18n="soon">Próximamente</span></h3>
+            <p data-i18n="cats_2_p">Estamos preparando que puedas crear las categorías que quieras, con el nombre que prefieras, y poner en ellas los correos que tú juzgues convenientes: un proyecto, un cliente, la escuela de tus hijos o lo que necesites tener a la mano.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="panel" id="proveedores">
+        <div class="section-head">
+          <h2 data-i18n="prov_title">Todos tus correos en un solo lugar</h2>
+          <p data-i18n="prov_lede">Conecta Gmail, Outlook, Hotmail, Yahoo e iCloud y revisa tus casos juntos, sin saltar de una bandeja a otra.</p>
+        </div>
+        <ul class="store-list provider-list">
+          <li>Gmail</li>
+          <li>Outlook</li>
+          <li>Hotmail</li>
+          <li>Yahoo</li>
+          <li>iCloud</li>
+        </ul>
+      </section>
+
+      <section class="panel" id="seguridad">
+        <div class="section-head">
+          <h2 data-i18n="sec_title">Seguridad y privacidad de verdad</h2>
+          <p data-i18n="sec_lede">Tu correo es tuyo. Donexto lo lee para ayudarte y nada más.</p>
+        </div>
+        <div class="alert-grid">
+          <article><span class="case-ico" aria-hidden="true">🔒</span><h3 data-i18n="sec_1_t">Estrictamente solo lectura</h3><p data-i18n="sec_1_p">Donexto jamás borra, mueve, envía ni reescribe nada de tu buzón original, y no marca tus correos como leídos.</p></article>
+          <article><span class="case-ico" aria-hidden="true">🛡️</span><h3 data-i18n="sec_2_t">Accesos protegidos</h3><p data-i18n="sec_2_p">Las autorizaciones de lectura y las contraseñas de app se guardan cifradas. Donexto nunca te pide la contraseña de tu cuenta de correo.</p></article>
+          <article><span class="case-ico" aria-hidden="true">🚫</span><h3 data-i18n="sec_3_t">Fuera de redes publicitarias</h3><p data-i18n="sec_3_p">No vendemos tu correo ni tus datos, y no los usamos para anuncios.</p></article>
+          <article><span class="case-ico" aria-hidden="true">🙋</span><h3 data-i18n="sec_4_t">Tú tienes el control</h3><p data-i18n="sec_4_p">Puedes revocar el acceso en tu proveedor de correo o eliminar tu cuenta desde Configuración o escribiendo a support@donexto.com.</p></article>
+        </div>
+        <p class="legal-note"><a href="./privacidad.html" data-i18n="sec_link">Lee el aviso de privacidad</a></p>
+      </section>
+
       <section class="panel" id="dispositivos">
         <div class="section-head">
           <h2 data-i18n="devices_title">En qué dispositivos se instala</h2>
@@ -328,7 +426,7 @@
           </article>
           <article class="device-card">
             <span class="case-ico" aria-hidden="true">💻</span>
-            <h3 data-i18n="devices_2_t">Web, Windows e iPhone</h3>
+            <h3 data-i18n="devices_2_t">iPhone, iPad, Windows, Mac y web</h3>
             <p data-i18n="devices_2_p">Entra de inmediato desde el navegador en app.donexto.com y agrégala a tu pantalla de inicio.</p>
             <div class="device-actions">
               <a
@@ -357,7 +455,17 @@
             </ul>
           </article>
         </div>
-      </section>
+              <div class="intl-box">
+          <h3 data-i18n="intl_title">Hecho para México, Estados Unidos, Canadá y la Unión Europea</h3>
+          <p data-i18n="intl_p">La landing y la app están disponibles en español, inglés, francés, italiano y portugués, y seguimos sumando idiomas.</p>
+          <ul class="store-list">
+            <li>Español</li>
+            <li>English</li>
+            <li>Français</li>
+            <li>Italiano</li>
+            <li>Português</li>
+          </ul>
+        </div></section>
 
       <section class="panel" id="precio">
         <div class="section-head">
@@ -383,50 +491,6 @@
           </article>
         </div>
       </section>
-
-      <section class="video-section" id="video">
-        <div class="section-head">
-          <h2 data-i18n="video_title">Donexto en 40 segundos</h2>
-          <p data-i18n="video_lede">
-            Se dice Do-NEX-to. Conoce la marca y cómo funciona.
-          </p>
-        </div>
-
-        <div
-          class="story-player"
-          id="storyPlayer"
-          role="region"
-          aria-label="Historia Donexto"
-        >
-          <div class="story-stage">
-            <div class="story-visual" id="storyVisual" data-shot="hook" aria-hidden="true"></div>
-            <p class="story-shot" id="storyShotLabel">01 · 0:00</p>
-            <p class="story-line" id="storyLine"></p>
-            <div class="story-progress" aria-hidden="true">
-              <div class="story-progress-bar" id="storyProgress"></div>
-            </div>
-          </div>
-          <div class="story-controls">
-            <button type="button" class="btn primary" id="storyPlay" data-i18n="story_play">
-              Reproducir
-            </button>
-            <button type="button" class="btn ghost" id="storyPrev" data-i18n="story_prev">
-              Anterior
-            </button>
-            <button type="button" class="btn ghost" id="storyNext" data-i18n="story_next">
-              Siguiente
-            </button>
-            <span class="story-time" id="storyTime">0:00 / 0:40</span>
-          </div>
-          <ol class="story-chapters" id="storyChapters" aria-label="Capítulos"></ol>
-        </div>
-
-        <details class="story-vo">
-          <summary data-i18n="story_vo_toggle">Guion (voz en off)</summary>
-          <p id="storyVoText" data-i18n="story_vo_full"></p>
-        </details>
-      </section>
-
 
       <section class="waitlist" id="waitlist">
         <div class="waitlist-box">

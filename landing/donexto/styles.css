@@ -1558,3 +1558,67 @@ main > * { min-width: 0; }
     width: 100%;
   }
 }
+
+/* Sección de categorías del rediseño: usa solo la paleta oficial. */
+.cats-layout {
+  display: grid;
+  gap: 0.9rem;
+  grid-template-columns: 1fr;
+}
+
+@media (min-width: 860px) {
+  .cats-layout {
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  }
+}
+
+.cat-list {
+  margin-top: 0.4rem;
+}
+
+.soon-badge {
+  display: inline-block;
+  margin-left: 0.4rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid rgba(214, 61, 142, 0.45);
+  color: var(--magenta-2);
+  font-family: var(--font);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  vertical-align: middle;
+}
+
+.provider-list {
+  margin-top: 0.4rem;
+}
+
+.provider-list li {
+  font-size: 1rem;
+  padding: 0.45rem 1rem;
+}
+
+.intl-box {
+  margin-top: 1.2rem;
+  padding: 1.05rem 1rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--panel);
+}
+
+.intl-box h3 {
+  margin: 0 0 0.4rem;
+  font-family: var(--display);
+  font-size: 1.15rem;
+}
+
+.intl-box p {
+  margin: 0 0 0.6rem;
+  color: var(--muted);
+}
+
+.legal-note a {
+  color: var(--cyan-2);
+}

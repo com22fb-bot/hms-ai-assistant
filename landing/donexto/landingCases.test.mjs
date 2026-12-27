@@ -30,7 +30,7 @@ function visibleText(source) {
     .replace(/<[^>]+>/g, " ");
 }
 
-const LEVEL_CODES = /\b[RN][123]\b/g;
+const LEVEL_CODES = /\b[RN][1-4]\b/g;
 const CLASSIFICATION_JARGON =
   /clasificaci[oó]n|clasificad|clasifica\b|classification|classified|classement|class[ée]e?\b|classificazione|classificat|classifica[cç][aã]o|classificad/gi;
 
@@ -80,11 +80,11 @@ test("los enlaces clave siguen intactos", () => {
 });
 
 test("la nueva landing explica casos, avisos, pasos y dispositivos", () => {
-  for (const id of ["ayuda", "avisos", "how", "dispositivos", "precio", "video", "waitlist"]) {
+  for (const id of ["ayuda", "avisos", "how", "dispositivos", "vistas", "proveedores", "seguridad", "precio", "waitlist"]) {
     assert.match(html, new RegExp(`id="${id}"`), `falta la sección #${id}`);
   }
   assert.match(html, /id="waitForm"/);
-  assert.match(html, /id="storyPlayer"/);
+  assert.doesNotMatch(html, /id="storyPlayer"|id="video"|video-section/, "el video viejo de 40 s debe estar fuera de la landing");
   assert.match(html, /id="langSelect"/);
 });
 
@@ -114,4 +114,61 @@ test("la paleta oscura oficial de la landing no cambia", () => {
     assert.ok(root.includes(token), `cambió el token ${token}`);
   }
   assert.match(html, /<meta name="theme-color" content="#070b12" \/>/);
+});
+
+const INTERNAL_JARGON =
+  /IA ·|criterio N|\b0[.,]9[0-9]\b|\b0[.,]22\b|>\s?60\s?%|modelo propone|model proposes|hip[oó]tesis de producto|product hypothes|prototipos?\b|prototypes?\b|prototipi|no verificada|not verified|non v[ée]rifi|non verificata|não verificad|Mail\.Read|gmail\.readonly|mail-r|puede equivocarse|can be wrong|voz en off|voiceover|voix off|copione|puntaje|confidence score/gi;
+
+test("la landing no muestra puntajes, porcentajes internos ni jerga técnica auditada", () => {
+  const strings = loadStrings();
+  const hits = visibleText(html).match(INTERNAL_JARGON) ?? [];
+  assert.deepEqual(hits, [], "jerga interna en index.html");
+  for (const lang of LANGS) {
+    const h = Object.values(strings[lang]).join("\n").match(INTERNAL_JARGON) ?? [];
+    assert.deepEqual(h, [], `jerga interna en textos ${lang}`);
+  }
+  const shots = js.slice(js.indexOf("const storyShots"));
+  assert.deepEqual(shots.match(INTERNAL_JARGON) ?? [], [], "jerga interna en la historia de 40 s");
+});
+
+test("la landing presenta la categorización estandarizada y las categorías personalizadas", () => {
+  const strings = loadStrings();
+  assert.match(html, /id="categorias"/);
+  assert.match(html, /href="#categorias"/);
+  for (const lang of LANGS) {
+    assert.ok(strings[lang].cats_1_t && strings[lang].cats_2_t && strings[lang].cats_2_p, `faltan textos de categorías en ${lang}`);
+  }
+  assert.match(strings.es.cats_lede, /categorías estandarizadas/);
+  assert.match(strings.es.cats_lede, /categorías personalizadas/);
+  assert.match(strings.es.cats_lede, /Próximamente/, "las categorías personalizadas se anuncian como próximas");
+});
+
+test("las páginas legales están actualizadas al 27 de diciembre de 2026 y sin botón de desconectar buzón", () => {
+  const pages = [
+    "./privacidad.html", "./terminos.html", "./cookies.html",
+    "./legal/privacidad.en.html", "./legal/privacidad.fr.html", "./legal/privacidad.it.html", "./legal/privacidad.pt.html",
+    "./legal/terminos.en.html", "./legal/terminos.fr.html", "./legal/terminos.it.html", "./legal/terminos.pt.html",
+    "./legal/cookies.en.html", "./legal/cookies.fr.html", "./legal/cookies.it.html", "./legal/cookies.pt.html",
+  ];
+  for (const page of pages) {
+    const text = read(page);
+    assert.match(text, /27 (de diciembre|décembre|dicembre|de dezembro)( de)? 2026|December 27, 2026/, "fecha nueva en " + page);
+    assert.doesNotMatch(text, /9 (de octubre|October|octobre|ottobre|de outubro)( de)? 2026/, "fecha vieja en " + page);
+    assert.doesNotMatch(text, /\b13 (áreas|areas|domaines|aree)\b/, "13 áreas en " + page);
+    assert.doesNotMatch(text, /anexo\.|annex will be published|annexe sera publiée|verrà pubblicato un allegato|será publicado um anexo/, "UE como futura en " + page);
+  }
+  const disconnect = /desconect\w* el buzón en Donexto|disconnect\w* the mailbox in Donexto|déconnect\w* la boîte dans Donexto|scolleg\w* la casella in Donexto|desconect\w* a caixa na Donexto/i;
+  for (const page of pages) {
+    assert.doesNotMatch(read(page), disconnect, "menciona desconectar el buzón en " + page);
+  }
+  for (const page of ["./privacidad.html", "./legal/privacidad.en.html", "./legal/privacidad.fr.html", "./legal/privacidad.it.html", "./legal/privacidad.pt.html"]) {
+    const text = read(page);
+    assert.match(text, /id="eu"/, "falta anexo UE en " + page);
+    assert.match(text, /Cloudflare R2/);
+    assert.match(text, /30 (días|days|jours|giorni|dias)/);
+    assert.match(text, /90 (días|days|jours|giorni|dias)/);
+  }
+  for (const page of ["./terminos.html", "./legal/terminos.en.html", "./legal/terminos.fr.html", "./legal/terminos.it.html", "./legal/terminos.pt.html"]) {
+    assert.match(read(page), /16 (áreas|standardized areas|domaines|aree|áreas)/, "faltan 16 áreas en " + page);
+  }
 });
