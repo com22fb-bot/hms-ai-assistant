@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   Bell,
   Captions,
@@ -27,6 +27,14 @@ import type { NucleoPrefs, NucleoTheme, AlertRuleKind } from "@/lib/nucleo/prefs
 import { AUTO_REFRESH_CHOICES } from "@/lib/nucleo/autoMailRefresh";
 import { NUCLEO_THEMES } from "@/lib/nucleo/prefs";
 import type { PushDevice } from "@/lib/nucleo/pushClient";
+import {
+  DEFAULT_NOTIFICATION_TONE_ID,
+  NOTIFICATION_TONES,
+  NOTIFICATION_TONE_GROUPS,
+  getNotificationToneId,
+  setNotificationToneId,
+  type NotificationToneId,
+} from "@/lib/nucleo/notificationTones";
 
 import { installTextsFrom } from "@/components/pwa/installTexts";
 import { InstallSettingsRow } from "@/components/pwa/InstallSettingsRow";
@@ -37,6 +45,17 @@ import { DeleteAccountSection } from "@/components/nucleo/DeleteAccountModal";
 import { InboundForwardCard } from "@/components/nucleo/InboundForwardCard";
 
 type T = (key: NxKey, vars?: Record<string, string | number>) => string;
+
+const TONE_CHANGE_EVENT = "donexto-notification-tone";
+
+function subscribeToneStorage(onChange: () => void): () => void {
+  window.addEventListener("storage", onChange);
+  window.addEventListener(TONE_CHANGE_EVENT, onChange);
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener(TONE_CHANGE_EVENT, onChange);
+  };
+}
 
 const THEME_COPY: Record<NucleoTheme, { name: NxKey; hint: NxKey }> = {
   nucleo: { name: "themeNucleo", hint: "themeNucleoHint" },
@@ -94,13 +113,24 @@ export function SettingsView(props: {
   onAddRule: () => void;
   onDeleteRule: (id: string) => void;
   onPreviewVoice: () => void;
-  onPreviewSound: () => void;
+  onPreviewSound: (toneId?: NotificationToneId) => void;
   /** Robot guía oculto en este dispositivo (localStorage, no se envía al servidor). */
   nextoHiddenLocally?: boolean;
   onNextoHiddenLocally?: (hidden: boolean) => void;
 }) {
   const { t, prefs, onChange } = props;
   const patch = (partial: Partial<NucleoPrefs>) => onChange({ ...prefs, ...partial });
+  // Tono de aviso elegido en este dispositivo (localStorage). Se lee después de montar para evitar diferencias con el servidor.
+  const storedToneId = useSyncExternalStore(subscribeToneStorage, getNotificationToneId, () => DEFAULT_NOTIFICATION_TONE_ID);
+  // Si el almacenamiento no está disponible, la elección vive solo en esta sesión.
+  const [sessionToneId, setSessionToneId] = useState<NotificationToneId | null>(null);
+  const toneId = sessionToneId ?? storedToneId;
+  const chooseTone = (next: string) => {
+    const saved = setNotificationToneId(next);
+    setSessionToneId(saved);
+    if (typeof window !== "undefined") window.dispatchEvent(new Event(TONE_CHANGE_EVENT));
+    props.onPreviewSound(saved);
+  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
@@ -268,7 +298,27 @@ export function SettingsView(props: {
               value={prefs.volume}
               onChange={(event) => patch({ volume: Number(event.target.value) })}
             />
-            <button type="button" className="listen" data-help-title={t("previewSound")} data-help={t("helpSound")} onClick={props.onPreviewSound}>
+            <button type="button" className="listen" data-help-title={t("previewSound")} data-help={t("helpSound")} onClick={() => props.onPreviewSound()}>
+              <Volume2 className="i" />{t("previewSound")}
+            </button>
+          </div>
+          <div className="field" data-help-title={t("toneLabel")} data-help={t("toneHelp")}>
+            <label htmlFor="nx-tone">{t("toneLabel")}</label>
+            <select
+              id="nx-tone"
+              value={toneId}
+              onChange={(event) => chooseTone(event.target.value)}
+            >
+              {NOTIFICATION_TONE_GROUPS.map((group) => (
+                <optgroup key={group.group} label={t(group.labelKey)}>
+                  {NOTIFICATION_TONES.filter((item) => item.group === group.group).map((item) => (
+                    <option key={item.id} value={item.id}>{t(item.labelKey)}</option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+            <p className="d" style={{ color: "var(--text-2)", margin: 0 }}>{t("toneHelp")}</p>
+            <button type="button" className="listen" data-help-title={t("previewSound")} data-help={t("helpSound")} onClick={() => props.onPreviewSound(toneId)}>
               <Volume2 className="i" />{t("previewSound")}
             </button>
           </div>

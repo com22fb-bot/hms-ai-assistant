@@ -76,7 +76,7 @@ import {
   type PushDevice,
 } from "@/lib/nucleo/pushClient";
 import { itemMatchesRules } from "@/lib/nucleo/rules";
-import { playAlertTone, speakText, stopSpeaking, vibrateDevice } from "@/lib/nucleo/speech";
+import { playAlertTone, previewNotificationTone, speakText, stopSpeaking, vibrateDevice } from "@/lib/nucleo/speech";
 import { supabase } from "@/lib/supabase";
 import { shouldShowImportBanner } from "@/lib/nucleo/importUiState";
 
@@ -1676,8 +1676,8 @@ export function NucleoApp(props: NucleoAppProps) {
                 speakText(t("voiceSample"), language, prefs.speechRate);
                 if (prefs.captions) setCaption(t("voiceSample"));
               }}
-              onPreviewSound={() => {
-                void playAlertTone(language, prefs.volume);
+              onPreviewSound={(toneId) => {
+                void previewNotificationTone(toneId ?? null, prefs.volume);
                 if (prefs.captions) setCaption(ALERT_PHRASE[language]);
               }}
             />
