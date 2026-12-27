@@ -34,6 +34,13 @@ import { INITIAL_MAIL_FRAME, nextMailFrameHeight, withoutViewportUnits, type Mai
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import { mailCategoryLabel, mailFilterLabel, mailPriorityLabel, mailText, type MailKey } from "@/lib/i18n/mailInbox";
 import { cleanDisplayText, stripCssNoise } from "@/lib/nucleo/cleanText";
+import {
+  MAIL_SEARCH_MAX_LENGTH,
+  createLatestRequestGuard,
+  highlightSegments,
+  isAbortError,
+  normalizeSearchQuery,
+} from "@/lib/mailSearch";
 import { nx } from "@/lib/nucleo/copy";
 import { AttachmentList } from "@/components/nucleo/AttachmentList";
 import { insightExcerpts, insightLine, type MailInsight } from "@/lib/nucleo/insights";
@@ -323,8 +330,8 @@ export function MailInbox({
   const [rows, setRows] = useState<ConversationRow[]>([]);
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
-  const [searchInput, setSearchInput] = useState(initialSearch);
-  const [search, setSearch] = useState(initialSearch);
+  const [searchInput, setSearchInput] = useState(() => normalizeSearchQuery(initialSearch));
+  const [search, setSearch] = useState(() => normalizeSearchQuery(initialSearch));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [detail, setDetail] = useState<ConversationDetail | null>(null);
@@ -364,6 +371,9 @@ export function MailInbox({
     }
   }
   const [rulePush, setRulePush] = useState(false);
+  // Solo la petición más reciente puede pintar resultados (evita carreras).
+  const listGuard = useRef(createLatestRequestGuard());
+  const listAbort = useRef<AbortController | null>(null);
 
   const selectedFilter = useMemo(
     () => FILTERS.find((item) => item.key === activeFilter) ?? FILTERS[0],
@@ -371,6 +381,10 @@ export function MailInbox({
   );
 
   const loadThreads = useCallback(async () => {
+    const requestId = listGuard.current.begin();
+    listAbort.current?.abort();
+    const controller = new AbortController();
+    listAbort.current = controller;
     setLoading(true);
     setError(null);
     try {
@@ -385,14 +399,16 @@ export function MailInbox({
 
       const data = await hmsJson<ThreadListResponse>(
         `/api/hms/messages/threads?${params.toString()}`,
-        { cache: "no-store" },
+        { cache: "no-store", signal: controller.signal },
       );
+      if (!listGuard.current.isLatest(requestId)) return;
       setRows(data.conversations);
       setTotal(data.total);
     } catch (reason) {
+      if (!listGuard.current.isLatest(requestId) || isAbortError(reason)) return;
       setError(readableError(reason, mailText(languageRef.current, "loadError")));
     } finally {
-      setLoading(false);
+      if (listGuard.current.isLatest(requestId)) setLoading(false);
     }
   }, [offset, search, selectedFilter]);
 
@@ -401,10 +417,45 @@ export function MailInbox({
     return () => window.clearTimeout(timer);
   }, [loadThreads]);
 
+  useEffect(() => {
+    const guard = listGuard.current;
+    return () => {
+      // Al cerrar la bandeja se descarta cualquier respuesta pendiente.
+      guard.cancelAll();
+      listAbort.current?.abort();
+    };
+  }, []);
+
   function applySearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const next = normalizeSearchQuery(searchInput);
+    setSearchInput(next);
+    if (next === search && offset === 0) {
+      // Misma búsqueda: volver a consultar sin esperar un cambio de estado.
+      void loadThreads();
+      return;
+    }
     setOffset(0);
-    setSearch(searchInput.trim());
+    setSearch(next);
+  }
+
+  function clearSearch() {
+    setSearchInput("");
+    setOffset(0);
+    setSearch("");
+  }
+
+  function renderHighlighted(text: string) {
+    if (!search) return text;
+    const segments = highlightSegments(text, search);
+    if (!segments.some((segment) => segment.hit)) return text;
+    return segments.map((segment, index) =>
+      segment.hit ? (
+        <mark key={index} className="hms-mail-hit">{segment.text}</mark>
+      ) : (
+        <span key={index}>{segment.text}</span>
+      ),
+    );
   }
 
   const openConversation = useCallback(async (messageId: string) => {
@@ -532,17 +583,26 @@ export function MailInbox({
               type="search"
               value={searchInput}
               placeholder={T("searchPh")}
-              onChange={(event) => setSearchInput(event.target.value)}
+              aria-label={T("searchPh")}
+              maxLength={MAIL_SEARCH_MAX_LENGTH}
+              enterKeyHint="search"
+              autoComplete="off"
+              onChange={(event) => {
+                const value = event.target.value;
+                setSearchInput(value);
+                // Borrar todo el texto (incluida la "x" nativa del campo)
+                // también quita la búsqueda aplicada.
+                if (!value.trim() && search) {
+                  setOffset(0);
+                  setSearch("");
+                }
+              }}
             />
-            {search ? (
+            {search || searchInput ? (
               <button
                 className="clear"
                 type="button"
-                onClick={() => {
-                  setSearchInput("");
-                  setSearch("");
-                  setOffset(0);
-                }}
+                onClick={clearSearch}
               >
                 {T("clear")}
               </button>
@@ -609,11 +669,11 @@ export function MailInbox({
                   </span>
                   <span className="hms-mail-row-copy">
                     <span className="hms-mail-row-top">
-                      <strong>{row.sender || T("noSender")}</strong>
+                      <strong>{renderHighlighted(row.sender || T("noSender"))}</strong>
                       <time>{formatDate(row.latest_received_at, locale)}</time>
                     </span>
-                    <b>{cleanDisplayText(row.subject, T("noSubject"))}</b>
-                    <small>{stripCssNoise(row.summary)}</small>
+                    <b>{renderHighlighted(cleanDisplayText(row.subject, T("noSubject")))}</b>
+                    <small>{renderHighlighted(stripCssNoise(row.summary))}</small>
                     <span className="hms-mail-row-meta">
                       <em>{mailCategoryLabel(language, row.triage_category)}</em>
                       <span><MessageSquareText size={13} /> {T("messages", { n: row.message_count })}</span>
