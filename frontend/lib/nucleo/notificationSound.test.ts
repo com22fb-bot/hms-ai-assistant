@@ -15,6 +15,32 @@ type Options = {
   webAudio?: boolean | "webkit";
   blocked?: boolean;
   native?: "ok" | "fail" | "throw";
+  storedTone?: string;
+  storageThrows?: boolean;
+  noWindow?: boolean;
+};
+
+function compile(path: string): string {
+  return ts.transpileModule(text(path), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2017 },
+  }).outputText;
+}
+
+function tonesModule(win: Record<string, unknown> | undefined) {
+  const ctx: Record<string, unknown> = { exports: {}, require: () => ({}) };
+  if (win) ctx.window = win;
+  vm.runInNewContext(compile("./notificationTones.ts"), ctx);
+  return ctx.exports as TonesApi;
+}
+
+type TonesApi = {
+  NOTIFICATION_TONES: { id: string; group: string; labelKey: string; src: string }[];
+  NOTIFICATION_TONE_GROUPS: { group: string; labelKey: string }[];
+  DEFAULT_NOTIFICATION_TONE_ID: string;
+  NOTIFICATION_TONE_STORAGE_KEY: string;
+  getNotificationToneId: () => string;
+  setNotificationToneId: (id: unknown) => string;
+  isNotificationToneId: (id: unknown) => boolean;
 };
 
 function setup(options: Options = {}) {
@@ -64,7 +90,19 @@ function setup(options: Options = {}) {
     }
   }
 
+  const store = new Map<string, string>();
+  if (options.storedTone !== undefined) store.set("donexto_notification_tone", options.storedTone);
   const window: Record<string, unknown> = {
+    localStorage: {
+      getItem(key: string) {
+        if (options.storageThrows) throw new Error("blocked");
+        return store.has(key) ? store.get(key) : null;
+      },
+      setItem(key: string, value: string) {
+        if (options.storageThrows) throw new Error("blocked");
+        store.set(key, value);
+      },
+    },
     speechSynthesis: {
       cancel() {},
       speak() { spoken++; },
@@ -90,17 +128,17 @@ function setup(options: Options = {}) {
     SpeechSynthesisUtterance: class {},
     require: (name: string) => {
       if (name === "@/lib/i18n/languages") return { localeForLanguage: () => "es-MX" };
+      if (name === "@/lib/nucleo/notificationTones") return tonesModule(options.noWindow ? undefined : window);
       throw new Error("Unexpected import " + name);
     },
   };
+  if (options.noWindow) delete context.window;
   if (!options.audioMissing) context.Audio = FakeAudio;
-  const compiled = ts.transpileModule(text("./speech.ts"), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2017 },
-  }).outputText;
-  vm.runInNewContext(compiled, context);
+  vm.runInNewContext(compile("./speech.ts"), context);
   const api = context.exports as {
     playAlertTone: (language: string, volume: number) => Promise<void>;
     ACTIVE_ALERT_TONE: string;
+    previewNotificationTone: (toneId?: string | null, volume?: number) => Promise<void>;
   };
   return {
     api, audio, buffers, gains, native,
@@ -214,4 +252,141 @@ test("settings describe the new alert sound in every language", () => {
   const lines = text("./copy.ts").split("\n").filter((l) => /^\s*(soundHelp|helpSound):/.test(l));
   assert.equal(lines.length, 10);
   for (const line of lines) assert.doesNotMatch(line, /robot|robô/i);
+});
+
+const EXPECTED_TONES: [string, string, string][] = [
+  ["3a-pulso-bot", "musical", "donexto-3a-pulso-bot.mp3"],
+  ["3b-nexto-chime", "musical", "donexto-3b-nexto-chime.mp3"],
+  ["3c-pulso-oro", "musical", "donexto-3c-pulso-oro.mp3"],
+  ["1-cristal", "musical", "donexto-1-cristal.mp3"],
+  ["2-brisa", "musical", "donexto-2-brisa.mp3"],
+  ["3-pulso", "musical", "donexto-3-pulso.mp3"],
+  ["7-rebote-gota", "musical", "donexto-7-rebote-gota.mp3"],
+  ["8-knock-nexto", "musical", "donexto-8-knock-nexto.mp3"],
+  ["9-triada-sello", "musical", "donexto-9-triada-sello.mp3"],
+  ["10-marimba-pulso", "musical", "donexto-10-marimba-pulso.mp3"],
+  ["en-11-nexto-case", "voice", "donexto-en-11-nexto-case.mp3"],
+  ["en-12-nexto-message", "voice", "donexto-en-12-nexto-message.mp3"],
+  ["en-13-nexto-task", "voice", "donexto-en-13-nexto-task.mp3"],
+  ["en-14-nexto-robot", "voice", "donexto-en-14-nexto-robot.mp3"],
+  ["classic", "classic", "donexto-classic.mp3"],
+];
+
+test("catalog lists the 15 selectable tones with Pulso Bot first and as default", () => {
+  const tones = tonesModule({});
+  assert.equal(tones.NOTIFICATION_TONES.length, 15);
+  assert.equal(
+    JSON.stringify(tones.NOTIFICATION_TONES.map((t) => [t.id, t.group, t.src.replace("/sounds/tones/", "")])),
+    JSON.stringify(EXPECTED_TONES),
+  );
+  assert.equal(new Set(tones.NOTIFICATION_TONES.map((t) => t.id)).size, 15);
+  assert.equal(tones.DEFAULT_NOTIFICATION_TONE_ID, "3a-pulso-bot");
+  assert.equal(tones.NOTIFICATION_TONE_STORAGE_KEY, "donexto_notification_tone");
+  assert.equal(tones.NOTIFICATION_TONE_GROUPS.map((g) => g.group).join(","), "musical,voice,classic");
+});
+
+test("the 15 tone files exist, are small, and match their sources", async () => {
+  const { execFileSync } = await import("node:child_process");
+  let total = 0;
+  for (const [, , name] of EXPECTED_TONES) {
+    const data = readFileSync(file("../../public/sounds/tones/" + name));
+    assert.equal(data.length > 1000 && data.length < 100_000, true, name);
+    total += data.length;
+  }
+  assert.ok(total < 600_000);
+  const selloA = readFileSync(file("../../public/sounds/donexto-notify.mp3"));
+  assert.deepEqual(readFileSync(file("../../public/sounds/tones/donexto-3a-pulso-bot.mp3")), selloA);
+  // El clásico es exactamente el tono original de producción (alert-es.mp3 en main).
+  const classic = readFileSync(file("../../public/sounds/tones/donexto-classic.mp3"));
+  try {
+    const original = execFileSync("git", ["show", "origin/main:frontend/public/sounds/alert-es.mp3"], {
+      cwd: new URL("../../../", import.meta.url),
+      maxBuffer: 10_000_000,
+    });
+    assert.deepEqual(classic, original);
+  } catch (error) {
+    if ((error as { code?: string }).code !== "ENOENT" && !(error as { status?: number }).status) throw error;
+  }
+  assert.equal(classic.length, 11955);
+});
+
+test("tone preference defaults to Pulso Bot and ignores invalid or unavailable storage", () => {
+  assert.equal(tonesModule({}).getNotificationToneId(), "3a-pulso-bot");
+  assert.equal(tonesModule(undefined).getNotificationToneId(), "3a-pulso-bot");
+  const blocked = tonesModule({ localStorage: { getItem() { throw new Error("x"); }, setItem() { throw new Error("x"); } } });
+  assert.equal(blocked.getNotificationToneId(), "3a-pulso-bot");
+  assert.equal(blocked.setNotificationToneId("classic"), "classic");
+  const store = new Map<string, string>([["donexto_notification_tone", "no-existe"]]);
+  const mod = tonesModule({ localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } } });
+  assert.equal(mod.getNotificationToneId(), "3a-pulso-bot");
+  assert.equal(mod.setNotificationToneId("8-knock-nexto"), "8-knock-nexto");
+  assert.equal(store.get("donexto_notification_tone"), "8-knock-nexto");
+  assert.equal(mod.getNotificationToneId(), "8-knock-nexto");
+  assert.equal(mod.setNotificationToneId("<script>"), "3a-pulso-bot");
+  assert.equal(mod.getNotificationToneId(), "3a-pulso-bot");
+});
+
+test("alerts play the tone chosen in settings", async () => {
+  for (const [id, , name] of EXPECTED_TONES) {
+    if (id === "3a-pulso-bot") continue;
+    const h = setup({ storedTone: id });
+    await h.api.playAlertTone("es", 0.6);
+    assert.equal(h.audio.length, 1, id);
+    assert.equal(h.audio[0].src, "/sounds/tones/" + name);
+    assert.equal(h.audio[0].volume, 0.6);
+  }
+  for (const storedTone of [undefined, "3a-pulso-bot", "desconocido"]) {
+    const h = setup({ storedTone });
+    await h.api.playAlertTone("fr", 0.6);
+    assert.equal(h.audio[0].src, "/sounds/donexto-notify.mp3");
+  }
+});
+
+test("Android plays its bundled Pulso Bot only while that is the chosen tone", async () => {
+  const other = setup({ native: "ok", storedTone: "en-14-nexto-robot" });
+  await other.api.playAlertTone("es", 0.5);
+  assert.equal(other.native.length, 0);
+  assert.equal(other.audio[0].src, "/sounds/tones/donexto-en-14-nexto-robot.mp3");
+
+  const chosen = setup({ native: "ok", storedTone: "classic" });
+  await chosen.api.previewNotificationTone("3a-pulso-bot", 0.5);
+  assert.deepEqual(chosen.native, [0.5]);
+});
+
+test("preview plays any catalog tone without changing the saved choice", async () => {
+  const h = setup({ storedTone: "2-brisa" });
+  for (const [id, , name] of EXPECTED_TONES) {
+    await h.api.previewNotificationTone(id, 0.4);
+    const last = h.audio[h.audio.length - 1];
+    assert.equal(last.src, id === "3a-pulso-bot" ? "/sounds/donexto-notify.mp3" : "/sounds/tones/" + name);
+  }
+  assert.equal(h.audio.length, 15);
+  await h.api.previewNotificationTone(null, 0.4);
+  assert.equal(h.audio[h.audio.length - 1].src, "/sounds/tones/donexto-2-brisa.mp3");
+  await h.api.previewNotificationTone("inventado", 0.4);
+  assert.equal(h.audio[h.audio.length - 1].src, "/sounds/tones/donexto-2-brisa.mp3");
+  await h.api.playAlertTone("es", 0.4);
+  assert.equal(h.audio[h.audio.length - 1].src, "/sounds/tones/donexto-2-brisa.mp3");
+});
+
+test("a chosen tone that fails to load falls back to the harmonic tone, never speech", async () => {
+  const h = setup({ storedTone: "classic", audioFails: true });
+  await h.api.playAlertTone("es", 0.5);
+  assert.equal(h.started(), 1);
+  assert.equal(h.spoken(), 0);
+});
+
+test("settings offer the 15 tones with labels in every language", () => {
+  const view = text("../../components/nucleo/SettingsView.tsx");
+  assert.match(view, /id="nx-tone"/);
+  assert.match(view, /setNotificationToneId\(next\)/);
+  assert.match(view, /props\.onPreviewSound\(toneId\)/);
+  const copy = text("./copy.ts");
+  const tones = tonesModule({});
+  const keys = [...tones.NOTIFICATION_TONES.map((t) => t.labelKey), ...tones.NOTIFICATION_TONE_GROUPS.map((g) => g.labelKey), "toneLabel", "toneHelp"];
+  for (const key of keys) {
+    const lines = copy.split("\n").filter((l) => l.trim().startsWith(key + ":"));
+    assert.equal(lines.length, 5, key);
+    for (const line of lines) assert.doesNotMatch(line, /\bR[1-4]\b|\bN[1-4]\b|%/);
+  }
 });

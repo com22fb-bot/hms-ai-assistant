@@ -1,6 +1,14 @@
 import type { AppLanguage } from "@/lib/i18n/languages";
 import { localeForLanguage } from "@/lib/i18n/languages";
 
+import {
+  DEFAULT_NOTIFICATION_TONE_ID,
+  getNotificationToneId,
+  isNotificationToneId,
+  notificationToneById,
+  type NotificationToneId,
+} from "@/lib/nucleo/notificationTones";
+
 export function speakText(
   text: string,
   language: AppLanguage,
@@ -188,29 +196,25 @@ async function playHarmonicFallback(volume: number): Promise<void> {
   }
 }
 
-/**
- * Reproduce el tono de aviso de Donexto. El idioma se conserva en la firma
- * porque el mismo tono instrumental se usa en todos los idiomas.
- */
-export async function playAlertTone(
-  _language: AppLanguage,
-  volume: number,
+async function playToneFile(
+  src: string,
+  level: number,
+  allowNative: boolean,
 ): Promise<void> {
-  if (typeof window === "undefined") return;
-  const level = Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 0;
-  if (level === 0) return;
-
-  // APK nuevo: reproduce el recurso incluido en res/raw. Los APK anteriores
-  // no tienen este método y continúan con el audio web.
-  try {
-    const bridge = (window as Window & {
-      DonextoAndroid?: { playNotificationSound?: (volume: number) => boolean };
-    }).DonextoAndroid;
-    if (bridge && typeof bridge.playNotificationSound === "function" && bridge.playNotificationSound(level)) {
-      return;
+  // APK nuevo: reproduce el recurso incluido en res/raw (Pulso Bot, el predeterminado).
+  // Los APK anteriores no tienen este método y continúan con el audio web.
+  // Si el usuario eligió otro tono, el puente nativo se omite para que suene su elección.
+  if (allowNative) {
+    try {
+      const bridge = (window as Window & {
+        DonextoAndroid?: { playNotificationSound?: (volume: number) => boolean };
+      }).DonextoAndroid;
+      if (bridge && typeof bridge.playNotificationSound === "function" && bridge.playNotificationSound(level)) {
+        return;
+      }
+    } catch {
+      // Continúa con el archivo de audio web.
     }
-  } catch {
-    // Continúa con el archivo de audio web.
   }
 
   let fallback: Promise<void> | null = null;
@@ -220,7 +224,7 @@ export async function playAlertTone(
   };
 
   try {
-    const audio = new Audio(ALERT_SOUND_URL);
+    const audio = new Audio(src);
     audio.volume = level;
     audio.onerror = () => {
       audio.onerror = null;
@@ -234,6 +238,44 @@ export async function playAlertTone(
     await playFallbackOnce();
   }
   if (fallback) await fallback;
+}
+
+function levelOf(volume: number): number {
+  return Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 0;
+}
+
+/**
+ * Reproduce el tono de aviso elegido por el usuario (Pulso Bot si no eligió otro).
+ * El idioma se conserva en la firma porque los tonos son los mismos en todos los idiomas.
+ * El tono predeterminado usa /sounds/donexto-notify.mp3 (idéntico a tones/donexto-3a-pulso-bot.mp3)
+ * para compatibilidad con versiones anteriores.
+ */
+export async function playAlertTone(
+  _language: AppLanguage,
+  volume: number,
+): Promise<void> {
+  if (typeof window === "undefined") return;
+  const level = levelOf(volume);
+  if (level === 0) return;
+  const id = getNotificationToneId();
+  const isDefault = id === DEFAULT_NOTIFICATION_TONE_ID;
+  await playToneFile(isDefault ? ALERT_SOUND_URL : notificationToneById(id).src, level, isDefault);
+}
+
+/**
+ * Reproduce al instante cualquier tono del catálogo (botón "Probar sonido" de Configuración).
+ * Sin id, prueba el tono guardado. No cambia la elección guardada.
+ */
+export async function previewNotificationTone(
+  toneId?: NotificationToneId | string | null,
+  volume = 0.8,
+): Promise<void> {
+  if (typeof window === "undefined") return;
+  const level = levelOf(volume);
+  if (level === 0) return;
+  const id = isNotificationToneId(toneId) ? toneId : getNotificationToneId();
+  const isDefault = id === DEFAULT_NOTIFICATION_TONE_ID;
+  await playToneFile(isDefault ? ALERT_SOUND_URL : notificationToneById(id).src, level, isDefault);
 }
 
 export function vibrateDevice(pattern: number[]): void {
