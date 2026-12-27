@@ -70,12 +70,15 @@ def _existing_message_ids(
     if not external_ids:
         return set()
 
-    response = (
-        client.table("communication_messages")
+    from app.services.supabase_retry import retry_supabase
+
+    response = retry_supabase(
+        lambda: client.table("communication_messages")
         .select("external_message_id")
         .eq("account_id", account_id)
         .in_("external_message_id", external_ids)
-        .execute()
+        .execute(),
+        label="import_existing_messages",
     )
 
     return {

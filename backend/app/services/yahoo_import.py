@@ -31,6 +31,7 @@ from app.services.gmail_sync import (
     _utc_now,
 )
 from app.services.oauth_storage import OAuthStorage
+from app.services.supabase_retry import IMPORT_RETRY_DELAYS, is_transient_supabase_error, retry_supabase
 from app.utils.mail_clean import import_body
 from app.services.attachment_meta import has_attachments as _has_attachments
 from app.services.attachment_meta import (
@@ -190,12 +191,13 @@ def _existing_internet_message_ids(
     if not unique:
         return set()
     try:
-        response = (
-            client_db.table("communication_messages")
+        response = retry_supabase(
+            lambda: client_db.table("communication_messages")
             .select("internet_message_id")
             .eq("account_id", account_id)
             .in_("internet_message_id", unique)
-            .execute()
+            .execute(),
+            label="yahoo_dedupe_read",
         )
         rows = getattr(response, "data", None) or []
         if not isinstance(rows, list):
@@ -262,12 +264,13 @@ def _batch_existing_threads(
     if not unique:
         return {}
     try:
-        response = (
-            client_db.table("communication_threads")
+        response = retry_supabase(
+            lambda: client_db.table("communication_threads")
             .select("*")
             .eq("account_id", account_id)
             .in_("external_thread_id", unique)
-            .execute()
+            .execute(),
+            label="yahoo_threads_read",
         )
         rows = getattr(response, "data", None) or []
         if not isinstance(rows, list):
@@ -761,6 +764,50 @@ def _external_thread_id(parsed: email.message.Message, fallback: str) -> str:
     return fallback
 
 
+class _InsertResponse:
+    def __init__(self, data: list[dict[str, Any]]) -> None:
+        self.data = data
+
+
+def _insert_yahoo_message_rows(
+    client_db: Any, account_id: str, rows: list[dict[str, Any]]
+) -> Any:
+    """Inserta la página y recupera cortes transitorios sin duplicar correos."""
+    try:
+        return client_db.table("communication_messages").insert(rows).execute()
+    except Exception as error:
+        if not is_transient_supabase_error(error):
+            raise
+
+    external_ids = [str(row["external_message_id"]) for row in rows]
+    recovered: dict[str, dict[str, Any]] = {}
+    for attempt, delay in enumerate(IMPORT_RETRY_DELAYS):
+        time.sleep(delay)
+        try:
+            existing = (
+                client_db.table("communication_messages")
+                .select("id,external_message_id")
+                .eq("account_id", account_id)
+                .in_("external_message_id", external_ids)
+                .execute()
+            )
+            for found in getattr(existing, "data", None) or []:
+                recovered[str(found["external_message_id"])] = found
+            missing = [row for row in rows if str(row["external_message_id"]) not in recovered]
+            if missing:
+                response = client_db.table("communication_messages").insert(missing).execute()
+                created = getattr(response, "data", None) or []
+                if not isinstance(created, list) or len(created) != len(missing):
+                    raise RuntimeError("Supabase no confirmó el lote de mensajes Yahoo.")
+                for row, item in zip(missing, created):
+                    recovered[str(item.get("external_message_id") or row["external_message_id"])] = item
+            return _InsertResponse([recovered[ext] for ext in external_ids])
+        except Exception as error:
+            if not is_transient_supabase_error(error) or attempt + 1 >= len(IMPORT_RETRY_DELAYS):
+                raise
+    raise AssertionError("unreachable")
+
+
 def sync_yahoo_page(
     *,
     account: dict[str, Any],
@@ -977,6 +1024,7 @@ def sync_yahoo_page(
     thread_cache: dict[str, dict[str, Any]] = {}
     use_gate = gate.gate_active(exclude)
     gate_errors = 0
+    individual_fetch_retries = 0
     decisions: dict[tuple[str, str], gate.GateDecision] = {}
     try:
         by_folder: dict[str, list[str]] = {}
@@ -1003,6 +1051,31 @@ def sync_yahoo_page(
                 except Exception:
                     selected_folder = None
                     folder_decisions = {}
+                # Unos pocos metadatos ausentes: un único reintento de solo cabeceras.
+                # Se conserva la compuerta: sin metadatos válidos no se descarga el cuerpo.
+                missing_meta = [
+                    uid for uid in uids
+                    if folder_decisions.get(uid) is None
+                    or (
+                        folder_decisions[uid].error
+                        and folder_decisions[uid].reason in {
+                            gate.REASON_UNAVAILABLE, gate.REASON_REQUEST_FAILED
+                        }
+                    )
+                ]
+                if missing_meta and len(missing_meta) <= 10 and not connection_lost:
+                    try:
+                        _ensure_folder(folder)
+                        retry_labels = [mailbox_provider.upper(), _role_for(folder).upper()]
+                        retried = _imap_call(
+                            folder,
+                            lambda c, missing_meta=missing_meta, retry_labels=retry_labels: _imap_gate_decisions(
+                                _ConnectionWatch(c), missing_meta, exclude, labels=retry_labels,
+                            ),
+                        )
+                        folder_decisions = {**folder_decisions, **retried}
+                    except Exception:
+                        selected_folder = None
                 for uid in uids:
                     decisions[(folder, uid)] = folder_decisions.get(uid) or gate.metadata_error(
                         gate.REASON_REQUEST_FAILED
@@ -1054,10 +1127,23 @@ def sync_yahoo_page(
                 if cached is None:
                     t0 = time.monotonic()
                     try:
-                        cached = _imap_call(
-                            folder,
-                            lambda c, uid=uid: _fetch_uid_message(c, uid, mailbox_provider),
-                        )
+                        try:
+                            cached = _imap_call(
+                                folder,
+                                lambda c, uid=uid: _fetch_uid_message(c, uid, mailbox_provider),
+                            )
+                        except Exception as single_error:
+                            if (
+                                not isinstance(single_error.__cause__, ImapStructureError)
+                                or connection_lost
+                                or individual_fetch_retries >= 10
+                            ):
+                                raise
+                            individual_fetch_retries += 1
+                            cached = _imap_call(
+                                folder,
+                                lambda c, uid=uid: _fetch_uid_message(c, uid, mailbox_provider),
+                            )
                     finally:
                         timing["imap_s"] += time.monotonic() - t0
                 parsed, flags_text = cached.headers, cached.flags
@@ -1253,7 +1339,7 @@ def sync_yahoo_page(
     if pending_rows:
         t_db = time.monotonic()
         try:
-            response = client_db.table("communication_messages").insert([row for _, _, row in pending_rows]).execute()
+            response = _insert_yahoo_message_rows(client_db, account_id, [row for _, _, row in pending_rows])
             created = getattr(response, "data", None) or []
             if not isinstance(created, list) or len(created) != len(pending_rows):
                 raise RuntimeError("Supabase no confirmó el lote de mensajes Yahoo.")

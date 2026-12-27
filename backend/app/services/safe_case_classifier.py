@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 import logging
 import os
 import re
-import threading
 import time
 import uuid
 from collections import Counter
@@ -1910,6 +1908,13 @@ def classify_pending_messages(
         ClaimLost,
         commit_fenced,
     )
+    from app.services.conc01_batch_commit import commit_single_with_retry
+
+    def commit_with_retry(client, message_id, token, ops, *, workspace_id, account_id):
+        return commit_single_with_retry(
+            commit_fenced, client, message_id, token, ops,
+            workspace_id=workspace_id, account_id=account_id,
+        )
     from app.services.oauth_storage import OAuthStorage
 
     storage = OAuthStorage()
@@ -2071,7 +2076,7 @@ def classify_pending_messages(
         reply_case_map = _preload_reply_case_map(
             client, account_id, workspace_id, messages, preloaded_open_cases
         )
-    # Cola de confirmaciones sin caso para enviarlas en paralelo al final del lote.
+    # Cola de confirmaciones sin caso para enviarlas en una sola RPC al final del lote.
     pending_without_case: list[tuple[dict[str, Any], str, list[dict[str, Any]], str]] = []
     # Si un mensaje crea un caso en el lote, invalidamos el caché para los siguientes.
     cache_dirty = False
@@ -2108,12 +2113,12 @@ def classify_pending_messages(
                             reason=reason,
                         )
                         outcome = "without_case"
-                        if use_batch and batch_commit_workers() > 1:
+                        if use_batch:
                             pending_without_case.append(
                                 (message, claim_token, list(wclient.ops), category)
                             )
                             break
-                        commit_fenced(
+                        commit_with_retry(
                             client,
                             str(message["id"]),
                             claim_token,
@@ -2319,12 +2324,12 @@ def classify_pending_messages(
                             score=score,
                             reason=reason,
                         )
-                        if use_batch and batch_commit_workers() > 1:
+                        if use_batch:
                             pending_without_case.append((message, claim_token, list(wclient.ops), category))
                             break
 
                     try:
-                        commit_fenced(
+                        commit_with_retry(
                             client,
                             str(message["id"]),
                             claim_token,
@@ -2409,7 +2414,7 @@ def classify_pending_messages(
                                 ai_suggestions.append(suggestion)
                     break
 
-            if not (outcome == "without_case" and use_batch and batch_commit_workers() > 1):
+            if not (outcome == "without_case" and use_batch):
                 categories[category] += 1
                 processed += 1
 
@@ -2481,73 +2486,15 @@ def classify_pending_messages(
                 )
 
     if pending_without_case:
-        thread_local = threading.local()
-        created_worker_clients: list[Any] = []
-        created_lock = threading.Lock()
-        workers = min(batch_commit_workers(), len(pending_without_case))
+        from app.services.conc01_batch_commit import commit_without_case_batch
 
-        def _get_thread_client() -> Any:
-            if workers <= 1:
-                return client
-            wc = getattr(thread_local, "client", None)
-            if wc is None:
-                wc = _make_worker_client(client)
-                thread_local.client = wc
-                if wc is not client:
-                    with created_lock:
-                        created_worker_clients.append(wc)
-            return wc
-
-        def _commit_one_without_case(
-            item: tuple[dict[str, Any], str, list[dict[str, Any]], str]
-        ) -> tuple[str, dict[str, Any], str, Exception | None]:
-            msg, tok, ops, cat = item
-            msg_id = str(msg["id"])
-            wc = _get_thread_client()
-            last_exc: Exception | None = None
-            max_attempts = 3
-            for retry_idx in range(max_attempts):
-                try:
-                    commit_fenced(
-                        wc,
-                        msg_id,
-                        tok,
-                        ops,
-                        workspace_id=workspace_id,
-                        account_id=account_id,
-                    )
-                    return ("ok", msg, cat, None)
-                except ClaimLost as cl_err:
-                    # Si un intento previo falló en transporte pero SÍ guardó en Postgres,
-                    # el reintento recibe ClaimLost: verificar antes de marcar 'lost'.
-                    if retry_idx > 0 and _is_message_already_committed(wc, msg_id, tok) == "committed":
-                        return ("ok", msg, cat, None)
-                    return ("lost", msg, cat, cl_err)
-                except Exception as exc:
-                    last_exc = exc
-                    state = _is_message_already_committed(wc, msg_id, tok)
-                    if state == "committed":
-                        return ("ok", msg, cat, None)
-                    if state == "lost":
-                        return ("lost", msg, cat, None)
-                    if retry_idx + 1 < max_attempts:
-                        time.sleep(0.08 * (retry_idx + 1))
-                        continue
-            # Fallo persistente tras reintentos: liberar la reserva explícitamente
-            # para no dejar nunca el mensaje atorado en 'classifying'.
-            if not _release_message_claim(wc, msg_id, tok):
-                _release_message_claim(client, msg_id, tok)
-            return ("error", msg, cat, last_exc)
-
-        try:
-            if workers > 1:
-                with ThreadPoolExecutor(max_workers=workers) as pool:
-                    batch_results = list(pool.map(_commit_one_without_case, pending_without_case))
-            else:
-                batch_results = [_commit_one_without_case(item) for item in pending_without_case]
-        finally:
-            for wc in created_worker_clients:
-                _close_worker_client(wc, client)
+        # Una sola RPC secuencial para todo el lote; respaldo 1-a-1 solo si falta la migración.
+        batch_results = commit_without_case_batch(
+            client,
+            pending_without_case,
+            workspace_id=workspace_id,
+            account_id=account_id,
+        )
 
         for status_tag, msg, cat, exc in batch_results:
             if status_tag == "ok":

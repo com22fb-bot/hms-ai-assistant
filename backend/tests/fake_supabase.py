@@ -134,6 +134,34 @@ class FakeSupabase:
 
     def rpc(self, fn, params):
         """Emula public.conc01_commit_message (CONC-01 R2): valida y aplica todo o nada."""
+        if fn == "conc01_commit_messages_batch":
+            def run_batch():
+                snapshot = copy.deepcopy(self.tables)
+                results = []
+                try:
+                    for item in params["p_items"]:
+                        result = FakeSupabase.rpc(self, "conc01_commit_message", item).execute().data
+                        status = "committed" if result.get("status") == "ok" else "claim_lost"
+                        if status == "claim_lost":
+                            m = next((r for r in self.tables.get("communication_messages", [])
+                                      if str(r.get("id")) == str(item["p_message_id"])), None)
+                            a = next((r for r in self.tables.get("communication_accounts", [])
+                                      if str(r.get("id")) == str(item["p_account_id"])), None)
+                            expected = item["p_ops"][0].get("set", {}) if item.get("p_ops") else {}
+                            if (m is not None and a is not None and m.get("case_processed")
+                                    and str(m.get("account_id")) == str(item["p_account_id"])
+                                    and str(a.get("workspace_id")) == str(item["p_workspace_id"])
+                                    and all(m.get(k) == v for k, v in expected.items())):
+                                status = "already_committed"
+                        results.append({"id": str(item["p_message_id"]), "status": status})
+                except Exception:
+                    self.tables = snapshot
+                    raise
+                data = {"status": "ok", "results": results}
+                for status in ("committed", "already_committed", "claim_lost"):
+                    data[status] = sum(1 for r in results if r["status"] == status)
+                return SimpleNamespace(data=data)
+            return SimpleNamespace(execute=run_batch)
         if fn != "conc01_commit_message":
             raise NotImplementedError(fn)
         db = self
