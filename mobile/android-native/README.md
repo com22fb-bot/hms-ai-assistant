@@ -8,7 +8,7 @@ HarmonyOS NEXT no ejecuta APK; ahí se usa la versión web.
 | Dato | Valor |
 | --- | --- |
 | Paquete | `com.donexto.app` |
-| Versión | 1.0.1 (versionCode 2) |
+| Versión del código | 1.0.2 (versionCode 3), pendiente de publicar. La landing conserva el APK publicado 1.0.1 |
 | minSdk | 26 (Android 8.0) |
 | targetSdk / compileSdk | 36 (Android 16) |
 | Dependencias | ninguna externa (solo SDK de Android) |
@@ -29,6 +29,27 @@ HarmonyOS NEXT no ejecuta APK; ahí se usa la versión web.
 - Enlaces externos se abren en el navegador; los accesos de Google, Microsoft, Yahoo, Apple y Supabase siguen dentro de la vista para conservar la sesión.
 - Pantalla «Sin conexión» propia si no hay red.
 - Selector de archivos para adjuntos.
+
+## Sonido de notificaciones
+
+- El tono activo es **Tono 1 (Cristal)**, una síntesis original sin voz.
+- El APK incluye app/src/main/res/raw/donexto_notify.mp3, idéntico a frontend/public/sounds/donexto-notify.mp3.
+- Al abrir la app se crea el canal donexto_alerts_cristal_v1 con ese sonido. El APK anterior no tenía canales propios, por lo que no había un canal previo que migrar.
+- La web llama a DonextoAndroid.playNotificationSound(volume) para reproducir el recurso incluido, respetando el volumen y el silencio elegidos en Donexto. Si falla, o si el APK es anterior, se usa el audio web y, como último recurso, una síntesis armónica suave con Web Audio.
+- Este contenedor sigue sin activar push ni publicar notificaciones nativas. Cuando se agreguen notificaciones nativas, deben publicarse en NOTIFICATION_CHANNEL_ID.
+- Las notificaciones push del navegador (service worker frontend/public/sw.js) usan el sonido del sistema: los navegadores no permiten elegir un archivo de audio personalizado para ellas.
+
+Android guarda el sonido de un canal cuando se crea y la app no puede modificarlo después. Para cambiar el tono hay que crear un canal con otro ID. MainActivity elimina los canales anteriores que empiezan por donexto_alerts_ y conserva el bloqueo o silencio del usuario.
+
+### Cambiar entre los tres tonos
+
+Desde la raíz del repositorio, con Python, numpy, scipy y ffmpeg:
+
+    python frontend/scripts/generate-alert-sounds.py --tone 1 --install   # Cristal
+    python frontend/scripts/generate-alert-sounds.py --tone 2 --install   # Brisa
+    python frontend/scripts/generate-alert-sounds.py --tone 3 --install   # Pulso
+
+El comando actualiza la web, las rutas antiguas, el respaldo de Web Audio, el recurso de Android y el ID del canal. Después se revisan los cambios y se compila un APK nuevo.
 
 ## Compilar y firmar
 

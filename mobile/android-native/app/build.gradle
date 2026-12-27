@@ -16,8 +16,8 @@ android {
         applicationId "com.donexto.app"
         minSdk 26          // Android 8.0
         targetSdk 36       // Android 16
-        versionCode 2
-        versionName "1.0.1"
+        versionCode 3
+        versionName "1.0.2"
         resourceConfigurations += ['es', 'en']
     }
 

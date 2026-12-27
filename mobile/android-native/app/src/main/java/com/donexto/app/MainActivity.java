@@ -2,12 +2,16 @@ package com.donexto.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.content.ContentResolver;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.media.AudioAttributes;
+import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -27,6 +31,9 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Contenedor nativo ligero de Donexto.
@@ -35,7 +42,7 @@ import android.widget.TextView;
  * - Pide el permiso nativo POST_NOTIFICATIONS (Android 13+).
  * - Expone el puente JS window.DonextoAndroid y los deep links
  *   donexto://notificaciones/ajustes y donexto://notificaciones/permiso.
- * No activa push: solo permisos y acceso a los ajustes.
+ * No activa push: solo permisos, canal de sonido y acceso a los ajustes.
  */
 public class MainActivity extends Activity {
 
@@ -45,16 +52,23 @@ public class MainActivity extends Activity {
     private static final int REQ_FILE = 4102;
     private static final String PREFS = "donexto_nativo";
     private static final String KEY_ASKED = "permiso_notificaciones_pedido";
+    // Android no permite cambiar el sonido de un canal ya creado.
+    // Si cambia el tono, se usa un ID nuevo y se elimina el canal anterior.
+    static final String NOTIFICATION_CHANNEL_ID = "donexto_alerts_cristal_v1";
+    private static final String NOTIFICATION_CHANNEL_PREFIX = "donexto_alerts_";
 
     private WebView webView;
     private View offlineView;
     private ValueCallback<Uri[]> fileCallback;
     private volatile String currentUrl = APP_URL;
     private boolean mainFrameFailed = false;
+    private MediaPlayer alertPlayer;
+    private volatile boolean destroyed = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        createNotificationChannel();
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(getColor(R.color.donexto_background));
@@ -230,6 +244,115 @@ public class MainActivity extends Activity {
         handleDeepLink(intent);
     }
 
+    // ---------- Sonido de avisos ----------
+
+    private void createNotificationChannel() {
+        if (Build.VERSION.SDK_INT < 26) return;
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        AudioAttributes attrs = new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build();
+        NotificationChannel channel = new NotificationChannel(
+                NOTIFICATION_CHANNEL_ID,
+                getString(R.string.notification_channel_name),
+                NotificationManager.IMPORTANCE_DEFAULT);
+        channel.setDescription(getString(R.string.notification_channel_description));
+        channel.setSound(notificationSoundUri(), attrs);
+        // No activa vibración adicional: la vibración sigue controlada por Donexto.
+        channel.enableVibration(false);
+
+        int previousImportance = -1;
+        for (NotificationChannel existing : nm.getNotificationChannels()) {
+            String id = existing.getId();
+            if (id.startsWith(NOTIFICATION_CHANNEL_PREFIX) && !id.equals(NOTIFICATION_CHANNEL_ID)) {
+                // Conserva el bloqueo o silencio que el usuario haya elegido.
+                if (existing.getImportance() == NotificationManager.IMPORTANCE_NONE
+                        || existing.getImportance() < NotificationManager.IMPORTANCE_DEFAULT) {
+                    previousImportance = existing.getImportance();
+                }
+                nm.deleteNotificationChannel(id);
+            }
+        }
+        if (previousImportance >= 0 && nm.getNotificationChannel(NOTIFICATION_CHANNEL_ID) == null) {
+            channel.setImportance(previousImportance);
+        }
+        nm.createNotificationChannel(channel);
+    }
+
+    private Uri notificationSoundUri() {
+        // Usa el nombre del recurso, estable aunque cambie el ID numérico entre compilaciones.
+        return Uri.parse(ContentResolver.SCHEME_ANDROID_RESOURCE + "://" + getPackageName()
+                + "/raw/" + getResources().getResourceEntryName(R.raw.donexto_notify));
+    }
+
+    private void releaseAlertPlayer() {
+        if (alertPlayer != null) {
+            try {
+                alertPlayer.release();
+            } catch (RuntimeException ignored) {
+            }
+            alertPlayer = null;
+        }
+    }
+
+    private boolean playBundledAlert(double volume) {
+        if (destroyed || Double.isNaN(volume) || Double.isInfinite(volume)) return false;
+        final float level = (float) Math.max(0.0, Math.min(1.0, volume));
+        if (level == 0f) return true;
+        final CountDownLatch done = new CountDownLatch(1);
+        final AtomicBoolean played = new AtomicBoolean(false);
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
+        final Object lock = new Object();
+        runOnUiThread(() -> {
+          synchronized (lock) {
+            try {
+                if (destroyed || cancelled.get() || !isTrustedPage()) return;
+                releaseAlertPlayer();
+                // Mismo flujo multimedia que usa el audio de la versión web.
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build();
+                MediaPlayer player = MediaPlayer.create(MainActivity.this, R.raw.donexto_notify, attrs, 0);
+                if (player == null) return;
+                alertPlayer = player;
+                player.setVolume(level, level);
+                player.setOnCompletionListener(mp -> {
+                    if (alertPlayer == mp) releaseAlertPlayer();
+                });
+                player.setOnErrorListener((mp, what, extra) -> {
+                    if (alertPlayer == mp) releaseAlertPlayer();
+                    return true;
+                });
+                player.start();
+                played.set(true);
+            } catch (RuntimeException e) {
+                releaseAlertPlayer();
+            } finally {
+                done.countDown();
+            }
+          }
+        });
+        try {
+            if (!done.await(1500, TimeUnit.MILLISECONDS)) {
+                // Evita que el sonido nativo empiece tarde y se duplique con el respaldo web.
+                synchronized (lock) {
+                    cancelled.set(true);
+                    return played.get();
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            synchronized (lock) {
+                cancelled.set(true);
+                return played.get();
+            }
+        }
+        return played.get();
+    }
+
     // ---------- Notificaciones ----------
 
     private boolean notificationsEnabled() {
@@ -366,6 +489,12 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public boolean playNotificationSound(double volume) {
+            if (!isTrustedPage()) return false;
+            return playBundledAlert(volume);
+        }
+
+        @JavascriptInterface
         public void openNotificationSettings() {
             if (!isTrustedPage()) return;
             runOnUiThread(() -> openNotificationSettingsInternal());
@@ -450,6 +579,8 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        destroyed = true;
+        releaseAlertPlayer();
         if (webView != null) {
             webView.destroy();
             webView = null;

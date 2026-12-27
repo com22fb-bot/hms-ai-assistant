@@ -4,4 +4,6 @@
     <string name="offline_title">No connection</string>
     <string name="offline_body">Donexto could not connect. Check your internet connection and try again.</string>
     <string name="offline_retry">Try again</string>
+    <string name="notification_channel_name">Donexto alerts</string>
+    <string name="notification_channel_description">Gentle sound for Donexto alerts.</string>
 </resources>
