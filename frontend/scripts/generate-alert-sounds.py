@@ -178,6 +178,24 @@ def install(repo: Path, tone, chosen: Path, wav: Path) -> None:
     shutil.copyfile(chosen, raw / "donexto_notify.mp3")
     ogg = wav.with_suffix(".ogg")
     encode(wav, ogg, "ogg")
+    if tone in ("3A", "3B", "3C"):
+        # Compensa también la variación de pico de la codificación Ogg.
+        spec = importlib.util.spec_from_file_location(
+            "donexto_signature_measure", Path(__file__).with_name("generate-signature-sounds.py")
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with wave.open(str(wav), "rb") as w:
+            original = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").reshape(-1, 2) / 32767.0
+        gain = 1.0
+        for _ in range(3):
+            peak = module.measure(ogg)["max_db"]
+            if abs(peak + 1.0) <= .1:
+                break
+            gain *= 10 ** ((-1.0 - peak) / 20)
+            adjusted = wav.with_name(wav.stem + "-ogg.wav")
+            write_wav(adjusted, original * gain)
+            encode(adjusted, ogg, "ogg")
     # Rutas antiguas: clientes con código anterior también escuchan el tono nuevo.
     for lang in ("es", "en", "fr", "it", "pt"):
         shutil.copyfile(chosen, public / f"alert-{lang}.mp3")

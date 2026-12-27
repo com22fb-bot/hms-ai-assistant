@@ -32,7 +32,7 @@ HarmonyOS NEXT no ejecuta APK; ahí se usa la versión web.
 
 ## Sonido de notificaciones
 
-- El tono activo es **Sello 3A (Pulso Bot)**, derivado del Tono 3 (Pulso),, una síntesis original sin voz.
+- El tono activo es **Sello 3A (Pulso Bot)**, derivado del Tono 3 (Pulso), una síntesis original sin voz.
 - El APK incluye app/src/main/res/raw/donexto_notify.mp3, idéntico a frontend/public/sounds/donexto-notify.mp3.
 - Al abrir la app se crea el canal donexto_alerts_sello_a_v1 con ese sonido. El APK anterior no tenía canales propios, por lo que no había un canal previo que migrar.
 - La web llama a DonextoAndroid.playNotificationSound(volume) para reproducir el recurso incluido, respetando el volumen y el silencio elegidos en Donexto. Si falla, o si el APK es anterior, se usa el audio web y, como último recurso, una síntesis armónica suave con Web Audio.
