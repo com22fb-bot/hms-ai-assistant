@@ -151,7 +151,9 @@ test("instalación: detecta dispositivo y explica todos los pasos", () => {
   const ios = HELP_ENTRIES.find((e) => e.id === "installIos")!;
   assert.match(ios.copy.es.steps!.join(" "), /Compartir/);
   assert.match(ios.copy.es.steps!.join(" "), /Agregar a inicio/);
-  assert.match(HELP_ENTRIES.find((e) => e.id === "install")!.copy.es.body, /Todavía no está publicada en Google Play ni en App Store/);
+  assert.match(HELP_ENTRIES.find((e) => e.id === "install")!.copy.es.body, /instalar-android\.html/);
+  assert.match(HELP_ENTRIES.find((e) => e.id === "installAndroid")!.copy.es.steps!.join(" "), /instalar-android\.html/);
+  assert.doesNotMatch(HELP_ENTRIES.find((e) => e.id === "installAndroid")!.copy.es.steps!.join(" "), /menú ⋮/);
   assert.equal(routeQuestion("cómo instalo la app", null, "mac").entries[0].id, "installMac");
 });
 

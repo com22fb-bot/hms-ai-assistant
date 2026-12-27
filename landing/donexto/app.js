@@ -1070,3 +1070,18 @@ document.getElementById("waitForm")?.addEventListener("submit", async (event) =>
 });
 
 applyLang();
+
+// Android (incluye Huawei): un solo flujo de instalación, directo al APK nativo.
+(function () {
+  var ua = navigator.userAgent || "";
+  var isAndroid = /Android/i.test(ua) || /HarmonyOS/i.test(ua);
+  if (!isAndroid) return;
+  document.querySelectorAll('a.install[href*="instalar=1"]').forEach(function (a) {
+    a.setAttribute("href", "./instalar-android.html");
+    a.setAttribute("data-android-apk", "1");
+  });
+  document.querySelectorAll("[data-android-only-hide]").forEach(function (el) {
+    el.hidden = true;
+    el.style.display = "none";
+  });
+})();

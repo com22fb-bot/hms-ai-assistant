@@ -48,6 +48,14 @@ export function bannerEligible(mode: InstallMode): boolean {
 
 export type InstallPlatform = "ios" | "android" | "desktop";
 
+/** APK nativo de Donexto para Android y Huawei (PR del instalador Android). */
+export const ANDROID_APK_URL = "https://www.donexto.com/descargas/donexto-android.apk";
+
+/** La app abierta dentro del contenedor nativo de Android (user agent con "DonextoAndroid/"). */
+export function isNativeAndroidApp(userAgent: string): boolean {
+  return /DonextoAndroid\//.test(userAgent);
+}
+
 /** Qué instrucciones mostrar cuando no hay aviso del navegador. */
 export function installPlatform(input: { ios: boolean; android: boolean }): InstallPlatform {
   if (input.ios) return "ios";

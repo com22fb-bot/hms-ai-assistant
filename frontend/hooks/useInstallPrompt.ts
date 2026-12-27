@@ -13,6 +13,7 @@ import {
   readInstallDismissed,
   PROMPT_WAIT_MS,
   detectInstalledElsewhere,
+  isNativeAndroidApp,
   heuristicProbablyInstalled,
   isChromiumBrowser,
   startInstallCapture,
@@ -51,7 +52,7 @@ export function useInstallPrompt() {
       });
       setMode(
         installMode({
-          standalone: device.standalone || installStore.isInstalled(),
+          standalone: device.standalone || installStore.isInstalled() || isNativeAndroidApp(navigator.userAgent),
           knownInstalled: knownInstalled || heuristic,
           hasPrompt: installStore.hasPrompt(),
           ios: device.ios,
