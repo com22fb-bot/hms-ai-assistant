@@ -51,7 +51,7 @@ export async function runAutoRefreshCycle(deps: AutoCycleDeps): Promise<AutoCycl
   if (status === "reconnect_required") return { kind: "reconnect", reason: String(response.reason || "needs_reauth") };
   if (status !== "started" && status !== "already_active") return { kind: "continue" };
 
-  const pollMs = deps.pollMs ?? 3000;
+  const pollMs = deps.pollMs ?? 5000;
   const deadline = deps.now() + (deps.timeoutMs ?? 240_000);
   while (deps.now() < deadline) {
     await deps.sleep(pollMs);

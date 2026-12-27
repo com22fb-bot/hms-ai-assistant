@@ -25,6 +25,13 @@ from app.services.gmail_import_inventory import initial_import_snapshot
 from app.services.oauth_storage import OAuthStorage
 from app.database.supabase import get_supabase_client
 from app.services.account_lifecycle import history_days_for_mailbox
+from app.services.initial_import_cap import (
+    apply_initial_ref_cap,
+    gmail_initial_cap_fields,
+    gmail_page_budget,
+    initial_import_cap_for_account,
+    is_initial_guided_job,
+)
 from app.services.imap_provider import APP_PASSWORD_IMAP_PROVIDERS
 from app.services.icloud_imap import (
     IcloudImapError,
@@ -290,6 +297,41 @@ def _job(job_id: str) -> dict[str, Any]:
     return row
 
 
+_STATUS_LIGHT_RPC = "guided_import_status_light"
+
+
+def _light_status_snapshot(account_id: str) -> dict[str, Any] | None:
+    """Lee trabajos sin las listas de referencias, si la función SQL existe.
+
+    Si la función todavía no está aplicada, devuelve None y el estado usa la
+    lectura anterior. Así el contrato no depende de aplicar la migración antes
+    de publicar el código.
+    """
+    try:
+        response = retry_supabase(
+            lambda: _storage().client.rpc(
+                _STATUS_LIGHT_RPC, {"p_account_id": account_id}
+            ).execute(),
+            label="import_status_light",
+        )
+    except Exception:
+        return None
+    data = getattr(response, "data", None)
+    if isinstance(data, list) and data and isinstance(data[0], dict):
+        data = data[0]
+    if not isinstance(data, dict) or "jobs" not in data:
+        return None
+    return data
+
+
+def _guided_jobs_from_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        row
+        for row in rows
+        if bool((row.get("metadata") or {}).get("guided_import"))
+    ]
+
+
 def _guided_jobs(account_id: str) -> list[dict[str, Any]]:
     rows = _rows(
         retry_supabase(
@@ -318,6 +360,23 @@ def _active_guided_job(account_id: str) -> dict[str, Any] | None:
         ),
         None,
     )
+
+
+def _completed_initial_from_rows(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+    guided = [
+        row for row in rows
+        if isinstance(row.get("metadata") or {}, dict)
+        and bool((row.get("metadata") or {}).get("guided_import"))
+        and row.get("mode") == "historical"
+        and row.get("status") == "completed"
+    ]
+    initial = [
+        row for row in guided
+        if str((row.get("metadata") or {}).get("guided_mode") or "") == "initial"
+    ]
+    chosen = initial or guided
+    chosen.sort(key=lambda row: str(row.get("created_at") or ""), reverse=True)
+    return chosen[0] if chosen else None
 
 
 def _completed_initial_job(
@@ -633,15 +692,29 @@ def _run_job(job_id: str) -> None:
                             expected_workspace_id=workspace_id,
                         )
                         metadata = dict(job.get("metadata") or {})
-                        sync_page = sync_gmail_page(
-                            credentials=credentials,
-                            batch_size=int(job.get("batch_size") or 100),
-                            page_token=job.get("next_page_token"),
-                            query=job.get("query"),
-                            account_id=account_id,
-                            exclude=exclusions_from_job(job),
-                            include_spam_trash=bool(metadata.get("spam_trash_phase")),
-                        )
+                        page_budget = gmail_page_budget(job, account)
+                        if page_budget == 0:
+                            sync_page = {
+                                "page_found": 0,
+                                "inserted": 0,
+                                "duplicates": 0,
+                                "errors": 0,
+                                "inserted_message_ids": [],
+                                "has_more": False,
+                                "next_page_token": None,
+                                "cap_cut": True,
+                            }
+                        else:
+                            sync_page = sync_gmail_page(
+                                credentials=credentials,
+                                batch_size=int(job.get("batch_size") or 100),
+                                page_token=job.get("next_page_token"),
+                                query=job.get("query"),
+                                account_id=account_id,
+                                exclude=exclusions_from_job(job),
+                                include_spam_trash=bool(metadata.get("spam_trash_phase")),
+                                max_references=page_budget,
+                            )
 
                     break
                 except Exception as page_error:
@@ -677,6 +750,11 @@ def _run_job(job_id: str) -> None:
                     page_meta["connection_lost"] = True
                 if skipped:
                     page_meta["skipped_excluded"] = int(page_meta.get("skipped_excluded") or 0) + skipped
+                if sync_page.get("cap_cut"):
+                    page_meta["cap_reached"] = True
+                    cap_now = initial_import_cap_for_account(account)
+                    if cap_now:
+                        page_meta["max_emails_cap"] = cap_now
                 if no_engine_n:
                     page_meta["no_engine_inserted"] = int(page_meta.get("no_engine_inserted") or 0) + no_engine_n
                 values["metadata"] = page_meta
@@ -717,6 +795,8 @@ def _run_job(job_id: str) -> None:
                     not connection_lost
                     and spam_trash_q
                     and not current_meta.get("spam_trash_phase")
+                    and not sync_page.get("cap_cut")
+                    and not current_meta.get("cap_reached")
                     and not is_icloud_provider(account)
                     and not is_yahoo_provider(account)
                     and not is_microsoft_provider(account)
@@ -938,7 +1018,19 @@ def get_guided_import_status(
     account: dict[str, Any],
 ) -> dict[str, Any]:
     account_id = str(account["id"])
-    jobs = _guided_jobs(account_id)
+    snapshot = _light_status_snapshot(account_id)
+    if snapshot is not None:
+        jobs = _guided_jobs_from_rows(
+            [row for row in (snapshot.get("jobs") or []) if isinstance(row, dict)]
+        )
+        completed_rows = [
+            row for row in (snapshot.get("completed_historical") or []) if isinstance(row, dict)
+        ]
+        completed_initial = _completed_initial_from_rows(completed_rows)
+    else:
+        jobs = _guided_jobs(account_id)
+        completed_rows = None
+        completed_initial = _completed_initial_job(account_id)
     active = next(
         (
             row
@@ -948,7 +1040,6 @@ def get_guided_import_status(
         None,
     )
     latest = jobs[0] if jobs else None
-    completed_initial = _completed_initial_job(account_id)
     legacy_incomplete = _is_legacy_incomplete(completed_initial)
     if legacy_incomplete:
         completed_initial = None
@@ -993,7 +1084,10 @@ def get_guided_import_status(
     job = active or latest
     if legacy_incomplete and not active:
         # Muestra la inicial incompleta aunque después haya habido incrementales.
-        legacy_job = _completed_initial_job(account_id)
+        if completed_rows is not None:
+            legacy_job = _completed_initial_from_rows(completed_rows)
+        else:
+            legacy_job = _completed_initial_job(account_id)
         if legacy_job:
             job = legacy_job
             phase = "failed"
@@ -1052,9 +1146,22 @@ def get_guided_import_status(
         except Exception:
             recent_cases = []
 
+    cap_source = completed_initial or job
+    cap_meta = dict((cap_source or {}).get("metadata") or {})
+    if not isinstance(cap_meta, dict):
+        cap_meta = {}
+    cap_reached = bool(cap_meta.get("cap_reached"))
+    max_emails_cap = cap_meta.get("max_emails_cap")
+    try:
+        max_emails_cap = int(max_emails_cap) if max_emails_cap is not None else None
+    except (TypeError, ValueError):
+        max_emails_cap = None
+
     return {
         "status": "ok",
         "guided_import_enabled": _enabled(),
+        "cap_reached": cap_reached,
+        "max_emails_cap": max_emails_cap,
         "job_status": (job or {}).get("status"),
         "last_error": (job or {}).get("last_error"),
         "heartbeat_at": (job or {}).get("heartbeat_at"),
@@ -1228,9 +1335,25 @@ def _resume_incomplete_job(
         if ref_key in ("yahoo_refs", "icloud_refs"):
             original = [str(item) for item in (meta.get(ref_key) or []) if item]
             remaining = _remaining_imap_refs(account, original)
+            if is_initial_guided_job(current):
+                remaining, cap_info = apply_initial_ref_cap(remaining, account)
+                meta.update({
+                    "max_emails_cap": cap_info.get("max_emails_cap"),
+                    "cap_reached": bool(meta.get("cap_reached") or cap_info.get("cap_reached")),
+                    "initial_available": int(cap_info.get("initial_available") or 0),
+                })
             meta[ref_key] = remaining
             values["unique_estimate"] = len(remaining)
         elif ref_key == "microsoft_refs":
+            original = [str(item) for item in (meta.get(ref_key) or []) if item]
+            if is_initial_guided_job(current):
+                original, cap_info = apply_initial_ref_cap(original, account)
+                meta[ref_key] = original
+                meta.update({
+                    "max_emails_cap": cap_info.get("max_emails_cap"),
+                    "cap_reached": bool(meta.get("cap_reached") or cap_info.get("cap_reached")),
+                    "initial_available": int(cap_info.get("initial_available") or 0),
+                })
             values["unique_estimate"] = len(meta.get(ref_key) or [])
 
         if meta.get("spam_trash_phase"):
@@ -1302,6 +1425,30 @@ def _resume_incomplete_job(
     return {**updated, "reused": False, "resumed": True}
 
 
+
+def _with_initial_ref_cap(
+    snapshot: dict[str, Any],
+    ref_key: str,
+    account: dict[str, Any],
+) -> dict[str, Any]:
+    capped, info = apply_initial_ref_cap(list(snapshot.get(ref_key) or []), account)
+    updated = dict(snapshot)
+    updated[ref_key] = capped
+    updated["_cap"] = info
+    if info.get("cap_reached"):
+        updated["eligible_messages"] = len(capped)
+    return updated
+
+
+def _cap_metadata(snapshot: dict[str, Any]) -> dict[str, Any]:
+    info = snapshot.get("_cap") or {}
+    return {
+        "max_emails_cap": info.get("max_emails_cap"),
+        "cap_reached": bool(info.get("cap_reached")),
+        "initial_available": int(info.get("initial_available") or 0),
+    }
+
+
 def start_guided_import(
     *,
     account: dict[str, Any],
@@ -1361,6 +1508,7 @@ def start_guided_import(
                 mailbox_provider=_app_password_provider(account),
                 history_days=plan_history_days,
             )
+            snapshot = _with_initial_ref_cap(snapshot, "yahoo_refs", account)
             query = str(snapshot["query"])
             expected = int(snapshot["eligible_messages"])
             job_mode = "historical"
@@ -1374,6 +1522,7 @@ def start_guided_import(
                 "icloud_refs": snapshot.get("yahoo_refs") or [],
                 "classification_totals": {},
                 "without_case": 0,
+                **_cap_metadata(snapshot),
             }
             selection_categories = ["six_month_history"]
             batch_size = imap_page_size()
@@ -1386,6 +1535,7 @@ def start_guided_import(
                 oauth=oauth,
                 history_days=plan_history_days,
             )
+            snapshot = _with_initial_ref_cap(snapshot, "yahoo_refs", account)
             query = str(snapshot["query"])
             expected = int(snapshot["eligible_messages"])
             job_mode = "historical"
@@ -1399,6 +1549,7 @@ def start_guided_import(
                 "yahoo_refs": snapshot.get("yahoo_refs") or [],
                 "classification_totals": {},
                 "without_case": 0,
+                **_cap_metadata(snapshot),
             }
             selection_categories = ["six_month_history"]
             batch_size = imap_page_size()
@@ -1406,6 +1557,7 @@ def start_guided_import(
             snapshot = microsoft_initial_snapshot(
                 account, cutoff_at=now, history_days=plan_history_days
             )
+            snapshot = _with_initial_ref_cap(snapshot, "microsoft_refs", account)
             query = str(snapshot["query"])
             expected = int(snapshot["eligible_messages"])
             job_mode = "historical"
@@ -1419,6 +1571,7 @@ def start_guided_import(
                 "microsoft_refs": snapshot.get("microsoft_refs") or [],
                 "classification_totals": {},
                 "without_case": 0,
+                **_cap_metadata(snapshot),
             }
             selection_categories = ["six_month_history"]
             batch_size = MICROSOFT_PAGE_SIZE
@@ -1434,6 +1587,9 @@ def start_guided_import(
             )
             query = str(snapshot["query"])
             expected = int(snapshot["eligible_messages"])
+            gmail_cap = gmail_initial_cap_fields(expected, account)
+            if gmail_cap.get("cap_reached"):
+                expected = int(gmail_cap["max_emails_cap"] or expected)
             job_mode = "historical"
             metadata = {
                 "guided_import": True,
@@ -1446,6 +1602,7 @@ def start_guided_import(
                 "timezone": snapshot["timezone"],
                 "classification_totals": {},
                 "without_case": 0,
+                **gmail_cap,
             }
             selection_categories = ["six_month_history"]
             batch_size = 100

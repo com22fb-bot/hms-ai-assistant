@@ -77,7 +77,7 @@ export function jobOutcome(payload: ImportStatusPayload): MailRefreshResult | nu
 }
 
 export async function refreshMailbox(deps: MailRefreshDeps): Promise<MailRefreshResult> {
-  const pollMs = deps.pollMs ?? 1500;
+  const pollMs = deps.pollMs ?? 5000;
   const timeoutMs = deps.timeoutMs ?? 240_000;
   const before = await deps.status();
   if (before.initial_import_complete === false || before.needs_initial_import) {

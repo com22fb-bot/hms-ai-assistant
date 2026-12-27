@@ -160,6 +160,8 @@ type ImportStatus = {
   } | null;
   progress: ImportProgress;
   message: string;
+  cap_reached?: boolean;
+  max_emails_cap?: number | null;
 };
 
 const API = "/api/hms/gmail/import";
@@ -345,7 +347,7 @@ export function GuidedImportWizard({
         });
     };
 
-    const timer = window.setInterval(poll, 1500);
+    const timer = window.setInterval(poll, 5000);
     const onVisible = () => {
       if (document.visibilityState === "visible") poll();
     };
@@ -767,6 +769,11 @@ export function GuidedImportWizard({
             <p>
 {T("readyBody")}
             </p>
+            {status.cap_reached ? (
+              <p className="hms-import-line">
+                {`Se importaron los últimos ${(status.max_emails_cap || 12000).toLocaleString("es-MX")} correos más recientes. Los correos nuevos seguirán llegando normalmente.`}
+              </p>
+            ) : null}
 
             <div className="hms-ready-stats">
               <article>
