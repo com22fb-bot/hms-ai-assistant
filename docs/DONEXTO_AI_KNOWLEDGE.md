@@ -2,15 +2,15 @@
 
 Generado desde `backend/app/services/donexto_knowledge.py`. No editar a mano: cambiar el módulo y regenerar con `cd backend && python -m app.services.donexto_knowledge --write-doc`.
 
-- Versión: `2026.12.27-1`
-- Huella SHA-256: `ce2053771012ade3fad928fc830f70468e123cbcca6fea3ab9b22e4cb98c0d57`
+- Versión: `2026.12.27-3`
+- Huella SHA-256: `5d4244d92f9d6eedeec3b860217dbad2eda166179f57f83334ca7aef2bbcfb0b`
 - Dominios bancarios en catálogo: 267
 
 La capa de usuario final es lo único que se inyecta al asistente de usuario. La capa de ingeniería y crecimiento es solo para administración y nunca se mezcla con el chat de usuario.
 
 # Capa de usuario final
 
-BASE DE CONOCIMIENTO DONEXTO (usuario) · versión 2026.12.27-1
+BASE DE CONOCIMIENTO DONEXTO (usuario) · versión 2026.12.27-3
 
 ## Propósito y misión
 - Donexto (se pronuncia Do-NEX-to, «Do Next To…») es una capa de atención sobre el correo personal: sube lo siguiente que sí importa y calla el ruido.
@@ -25,9 +25,9 @@ BASE DE CONOCIMIENTO DONEXTO (usuario) · versión 2026.12.27-1
 - Sitio público en https://www.donexto.com. Secciones del menú: Criterio, Consola y Cómo; selector de idioma (Español, English, Français, Italiano, Português).
 - Portada: «Atención sobre tu correo». Lee Outlook, Hotmail, Gmail, Yahoo o iCloud y sube lo que pide acción. Botones: Entrar a Donexto, Instalar la app, Instalar en Android, Ver la consola.
 - Estado de conexión publicado: Outlook y Hotmail en vivo con Microsoft; Yahoo e iCloud con contraseña de aplicación, solo lectura; Gmail con autorización de Google.
-- Mis esferas: Hogar (casa, familia, escuela, servicios, pedidos y salud de los tuyos), Ocupación (trabajo, negocio o profesión) y Personal (compras, suscripciones, viajes, amigos y finanzas). 13 áreas de vida; la clasificación al inicio puede equivocarse y el usuario la corrige.
+- Mis esferas: Hogar (casa, familia, escuela, servicios, pedidos y salud de los tuyos), Ocupación (trabajo, negocio o profesión) y Personal (compras, suscripciones, viajes, amigos y finanzas). 13 áreas de vida; al inicio Donexto puede ubicar mal un caso y el usuario lo corrige.
 - Precio: plan mensual US$19.99 / €19.99; plan anual US$175.99 / €175.99; prueba gratis de 3 días anunciada como próximamente. Plan mensual: últimos 90 días de correo al empezar; plan anual: últimos 6 meses. Cobro en USD en América y EUR en la Unión Europea y resto del mundo.
-- Tres ritmos: N1 Ahora (interrumpe: pago, paquete, acceso, escuela), N2 Cuando puedas (resumen: agenda, contactos VIP, avisos pedidos), N3 En silencio (ofertas, redes y boletines; nunca ocupan la portada).
+- Cómo avisa: Donexto detecta casos reales que piden algo del usuario (un pago, un paquete con problema, un acceso, la escuela) y los pone al frente; lo que puede esperar entra en un resumen; ofertas, redes y boletines se quedan en silencio y nunca ocupan la portada.
 - Consola: tres prototipos del mismo tablero (Prioridad, Ejecutivo —el que entra a la app— y Operación).
 - Cómo se conecta: 1 Identidad, 2 Lectura (solo lectura), 3 Consola; el buzón original no se borra ni se reescribe. Video «El criterio, en 40 segundos».
 - Contacto: formulario «O déjanos un mensaje» que llega a soporte (support@donexto.com); enlaces a redes; páginas legales Privacidad (privacidad.html), Términos (terminos.html) y Cookies (cookies.html), disponibles en varios idiomas.
@@ -41,7 +41,7 @@ BASE DE CONOCIMIENTO DONEXTO (usuario) · versión 2026.12.27-1
 - Hoy: lo que requiere atención, agrupado en urgente, hoy, esta semana y reciente. Los pedidos solo aparecen si tienen un problema (retraso, cancelación, devolución); promociones y avisos rutinarios no ocupan Hoy. En pantalla grande, la Agenda aparece junto a Hoy.
 - Pendientes: todos los pendientes con filtros Abiertos, Pospuestos, Hechos e Histórico (sin actividad en 180 días y sin fecha próxima), y filtro por categoría. Acciones por elemento: Hecho, Posponer, Descartar, Reabrir, Quitar posposición.
 - Agenda: fechas detectadas en los correos guardados: vencimientos, renovaciones, fin de prueba, entregas, reservaciones, citas y eventos; marca cambios y cancelaciones. Permite abrir el correo de origen.
-- Correos (Buzón de correo): lista de conversaciones con filtros Todos, Requieren atención, Revisión humana, Avisos importantes, Social, Publicidad, Automatizados, Informativos, Por clasificar, Enviados y Favoritos; buscador; abrir un correo muestra su contenido, la idea principal y sus adjuntos. Aviso si la primera descarga aún no termina, con botón Ver descarga.
+- Correos (Buzón de correo): lista de conversaciones con filtros Todos, Requieren atención, Revisión humana, Avisos importantes, Social, Publicidad, Automatizados, Informativos, Pendientes de revisar, Enviados y Favoritos; buscador; abrir un correo muestra su contenido, la idea principal y sus adjuntos. Aviso si la primera descarga aún no termina, con botón Ver descarga.
 - Categorías: las áreas de vida y los grupos Familia y Pagos; cada área muestra sus casos y correos.
 - Casos: al abrir un pendiente se ve el detalle del caso (correos relacionados, eventos recientes). Acciones: Hecho, Reabrir, Posponer, Quitar posposición, Descartar, Desactivar y Reactivar. Se pueden cargar más casos o todos.
 - Alertas: avisos recientes y notificaciones recibidas; enlace a las reglas de alerta.
@@ -70,7 +70,7 @@ BASE DE CONOCIMIENTO DONEXTO (usuario) · versión 2026.12.27-1
 - 16 áreas del catálogo vigente: Dinero, Pedidos, Suscripciones, Trabajo y negocios, Hogar y familia, Salud, Facturas y vencimientos, Viajes, Seguridad, Gobierno e impuestos, Seguros, Educación, Social, Eventos, Promociones y Otros.
 - Esferas: Hogar (Facturas, Hogar y familia, Seguros), Ocupación (Trabajo y negocios, Eventos) y Personal (Dinero, Pedidos, Suscripciones, Salud, Viajes, Seguridad, Gobierno, Educación). Social, Promociones y Otros son grupos sin esfera.
 - Grupos de la vista: Familia reúne Hogar y familia, Salud y Educación; Pagos reúne Dinero, Facturas y Suscripciones.
-- Triage (qué tan urgente): Requieren atención, Avisos importantes y Revisión humana (N1); Esperando respuesta e Informativos (N2); Redes sociales, Publicidad y Automatizados (N3); Por clasificar.
+- Nivel de atención: casos que requieren atención, avisos importantes y revisión humana van primero; lo que espera respuesta y lo informativo puede esperar; redes sociales, publicidad y automáticos se quedan en silencio.
 - Vertical del remitente (qué es): banco, comercio/pedidos, viajes/reservas, redes sociales.
 - Cada mensaje cae en exactamente una categoría, así los totales no se duplican.
 
@@ -83,15 +83,12 @@ BASE DE CONOCIMIENTO DONEXTO (usuario) · versión 2026.12.27-1
 - Latinoamérica: BAC Credomatic (bac.net, baccredomatic.com); BBVA Argentina (bbva.com.ar); BBVA Colombia (bbva.com.co); BBVA Perú (bbva.pe); BCI (bci.cl); BCP (viabcp.com); Banco Agrícola (bancoagricola.com); Banco Estado (bancoestado.cl); Banco Galicia (bancogalicia.com, galicia.ar, galingalicia.com); Banco General (bgeneral.com); Banco Guayaquil (bancoguayaquil.com); Banco Industrial (bi.com.gt); Banco Macro (macro.com.ar); Banco Nacional de Costa Rica (bncr.fi.cr); Banco Pichincha (pichincha.com); Banco Popular Dominicano (popularenlinea.com); Banco de Bogotá (bancodebogota.com); Banco de Chile (bancochile.cl); Banco do Brasil (bb.com.br); Bancolombia (bancolombia.com, bancolombia.com.co); Banesco (banesco.com); Banistmo (banistmo.com); Banreservas (banreservas.com); Banrural (banrural.com.gt); Bradesco (bradesco.com.br); C6 Bank (c6bank.com.br); Caixa Econômica (caixa.gov.br); Davivienda (davivienda.com); Ficohsa (ficohsa.com); Inter (bancointer.com.br); Interbank (interbank.pe); Itaú (itau.com.br); Itaú Chile (itau.cl); Mercado Pago (mercadopago.com, mercadopago.com.ar); Mercantil (mercantilbanco.com); Nequi (nequi.com.co); Nubank (nu.com.br, nubank.com.br); PicPay (picpay.com); Promerica (promerica.com, promerica.gt); Santander Argentina (santander.com.ar); Santander Brasil (santander.com.br); Santander Chile (santander.cl); Scotiabank Perú (scotiabank.com.pe); Ualá (uala.com.ar).
 - Global: Mastercard (mastercard.com); Visa (visa.com); Wise (transferwise.com, wise.com).
 
-## Reglas de clasificación por evidencia sostenida
-- Orden de evidencia: 1) dominio real del remitente (dirección analizada sin ambigüedad; el nombre visible no fabrica la marca), 2) intención del mensaje (qué pide o informa), 3) evidencia en el texto y en los nombres de adjuntos.
-- Si el dominio del remitente pertenece al catálogo bancario o financiero, el correo es de banco/finanzas (Dinero), incluidos subdominios como los de encuestas del banco, sin importar palabras sueltas del asunto.
-- Una palabra suelta nunca decide sola la categoría. «Salud» dentro del nombre del titular o de la cuenta (por ejemplo en el asunto de una encuesta bancaria) no convierte el correo en Salud.
-- El verbo «envío» («Envío mi declaración…») no significa paquetería: Pedidos exige evidencia de compra o envío (pedido, número de rastreo, paquete, guía, entrega) o un remitente de comercio o paquetería.
-- Salud exige evidencia sostenida: cita médica, consulta, hospital, farmacia, laboratorio, receta, resultados, o un remitente de salud.
-- Las ofertas del mismo banco o tienda son Publicidad, no un aviso de cargo; un código de verificación o inicio de sesión nuevo es aviso de seguridad aunque venga de una red social.
-- Si la evidencia no alcanza o se contradice, la categoría es Otros o Revisión humana con confianza baja; Donexto no inventa.
-- La salida de clasificación debe citar la evidencia usada (dominio, frase o adjunto) y una confianza entre 0 y 1.
+## Categorización de correos
+- Donexto categoriza los correos en sus categorías estandarizadas y detecta los casos reales que piden algo del usuario: cargos y pagos, pedidos, alertas de seguridad, familia y pendientes.
+- Un correo de un banco o institución financiera se ubica en Dinero, aunque el asunto tenga palabras sueltas como «Salud» por el nombre del titular.
+- Pedidos reúne compras, envíos y entregas; escribir «envío» como verbo («Envío mi declaración…») no hace que un correo sea un pedido.
+- Si Donexto no tiene claro dónde va un correo, lo deja en Otros o para revisión, y el usuario puede corregirlo.
+- Categorías personalizadas: la idea es que el usuario pueda crear sus propias categorías y meter en ellas los correos que juzgue convenientes. Hoy la app todavía no tiene la opción de crear categorías nuevas.
 
 ## Descarga de correo (IMAP y demás proveedores)
 - Caminos de descarga: Gmail API, Gmail IMAP, Yahoo IMAP, iCloud IMAP y Microsoft Graph. Todos son de solo lectura.
@@ -123,11 +120,11 @@ BASE DE CONOCIMIENTO DONEXTO (usuario) · versión 2026.12.27-1
 - La búsqueda no distingue mayúsculas ni acentos; con varias palabras, cada palabra debe aparecer en el mismo correo, en cualquier orden.
 - Los signos pegados a una palabra no impiden encontrarla; % y _ se buscan como caracteres literales.
 - La búsqueda respeta la cuenta del usuario y los filtros activos de categoría, dirección y favoritos.
-- Los resultados siguen la categoría guardada de cada correo; por eso una clasificación corregida se refleja en lo que se ve por categoría.
+- Los resultados siguen la categoría guardada de cada correo; por eso un caso corregido se refleja en lo que se ve por categoría.
 
 # Capa de ingeniería y crecimiento (solo admin / modo dev)
 
-PERFIL DE INGENIERÍA DONEXTO · versión 2026.12.27-1
+PERFIL DE INGENIERÍA DONEXTO · versión 2026.12.27-3
 
 ## Mapa de arquitectura
 - Backend: FastAPI en Railway (Dockerfile en la raíz; Root Directory vacío). Routers en backend/app/api, servicios en backend/app/services.
@@ -243,6 +240,16 @@ PERFIL DE INGENIERÍA DONEXTO · versión 2026.12.27-1
 - Esquemas versionables en donexto_admin_console_contract.py para: salud/CPU/base de datos, anomalías e intrusiones, cobertura de agendas con avisos y canal de chat/voz de administrador.
 - Detrás de DONEXTO_ADMIN_CONSOLE_CONTRACTS_ENABLED (apagada por defecto). Solo definen la forma de los datos; no monitorean, no graban voz ni envían avisos.
 - La interfaz de administración (chat y voz) se definirá después con Héctor.
+
+## Reglas internas para detectar casos con evidencia sostenida
+- Orden de evidencia: 1) dominio real del remitente (dirección analizada sin ambigüedad; el nombre visible no fabrica la marca), 2) intención del mensaje (qué pide o informa), 3) evidencia en el texto y en los nombres de adjuntos.
+- Si el dominio del remitente pertenece al catálogo bancario o financiero, el correo es de banco/finanzas (Dinero), incluidos subdominios como los de encuestas del banco, sin importar palabras sueltas del asunto.
+- Una palabra suelta nunca decide sola la categoría. «Salud» dentro del nombre del titular o de la cuenta (por ejemplo en el asunto de una encuesta bancaria) no convierte el correo en Salud.
+- El verbo «envío» («Envío mi declaración…») no significa paquetería: Pedidos exige evidencia de compra o envío (pedido, número de rastreo, paquete, guía, entrega) o un remitente de comercio o paquetería.
+- Salud exige evidencia sostenida: cita médica, consulta, hospital, farmacia, laboratorio, receta, resultados, o un remitente de salud.
+- Las ofertas del mismo banco o tienda son Publicidad, no un aviso de cargo; un código de verificación o inicio de sesión nuevo es aviso de seguridad aunque venga de una red social.
+- Si la evidencia no alcanza o se contradice, la categoría es Otros o Revisión humana con confianza baja; Donexto no inventa.
+- La salida al detectar un caso debe citar la evidencia usada (dominio, frase o adjunto) y una confianza entre 0 y 1.
 
 ## Crecimiento · Publicidad digital, redes sociales y captación
 - Objetivo: captar usuarios para Donexto con mensajes fieles al producto (atención sobre el correo, solo lectura, no es otra bandeja), sin prometer funciones que no existen ni fechas de tiendas de apps.

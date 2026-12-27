@@ -27,7 +27,7 @@ from typing import Any
 
 from app.services.classification_catalog.banks import BANKS
 
-KNOWLEDGE_VERSION = "2026.12.27-1"
+KNOWLEDGE_VERSION = "2026.12.27-3"
 
 USER_AUDIENCE = "user"
 ENGINEERING_AUDIENCE = "engineering"
@@ -73,9 +73,9 @@ USER_SECTIONS: dict[str, dict[str, Any]] = {
             "Sitio público en https://www.donexto.com. Secciones del menú: Criterio, Consola y Cómo; selector de idioma (Español, English, Français, Italiano, Português).",
             "Portada: «Atención sobre tu correo». Lee Outlook, Hotmail, Gmail, Yahoo o iCloud y sube lo que pide acción. Botones: Entrar a Donexto, Instalar la app, Instalar en Android, Ver la consola.",
             "Estado de conexión publicado: Outlook y Hotmail en vivo con Microsoft; Yahoo e iCloud con contraseña de aplicación, solo lectura; Gmail con autorización de Google.",
-            "Mis esferas: Hogar (casa, familia, escuela, servicios, pedidos y salud de los tuyos), Ocupación (trabajo, negocio o profesión) y Personal (compras, suscripciones, viajes, amigos y finanzas). 13 áreas de vida; la clasificación al inicio puede equivocarse y el usuario la corrige.",
+            "Mis esferas: Hogar (casa, familia, escuela, servicios, pedidos y salud de los tuyos), Ocupación (trabajo, negocio o profesión) y Personal (compras, suscripciones, viajes, amigos y finanzas). 13 áreas de vida; al inicio Donexto puede ubicar mal un caso y el usuario lo corrige.",
             "Precio: plan mensual US$19.99 / €19.99; plan anual US$175.99 / €175.99; prueba gratis de 3 días anunciada como próximamente. Plan mensual: últimos 90 días de correo al empezar; plan anual: últimos 6 meses. Cobro en USD en América y EUR en la Unión Europea y resto del mundo.",
-            "Tres ritmos: N1 Ahora (interrumpe: pago, paquete, acceso, escuela), N2 Cuando puedas (resumen: agenda, contactos VIP, avisos pedidos), N3 En silencio (ofertas, redes y boletines; nunca ocupan la portada).",
+            "Cómo avisa: Donexto detecta casos reales que piden algo del usuario (un pago, un paquete con problema, un acceso, la escuela) y los pone al frente; lo que puede esperar entra en un resumen; ofertas, redes y boletines se quedan en silencio y nunca ocupan la portada.",
             "Consola: tres prototipos del mismo tablero (Prioridad, Ejecutivo —el que entra a la app— y Operación).",
             "Cómo se conecta: 1 Identidad, 2 Lectura (solo lectura), 3 Consola; el buzón original no se borra ni se reescribe. Video «El criterio, en 40 segundos».",
             "Contacto: formulario «O déjanos un mensaje» que llega a soporte (support@donexto.com); enlaces a redes; páginas legales Privacidad (privacidad.html), Términos (terminos.html) y Cookies (cookies.html), disponibles en varios idiomas.",
@@ -92,7 +92,7 @@ USER_SECTIONS: dict[str, dict[str, Any]] = {
             "Hoy: lo que requiere atención, agrupado en urgente, hoy, esta semana y reciente. Los pedidos solo aparecen si tienen un problema (retraso, cancelación, devolución); promociones y avisos rutinarios no ocupan Hoy. En pantalla grande, la Agenda aparece junto a Hoy.",
             "Pendientes: todos los pendientes con filtros Abiertos, Pospuestos, Hechos e Histórico (sin actividad en 180 días y sin fecha próxima), y filtro por categoría. Acciones por elemento: Hecho, Posponer, Descartar, Reabrir, Quitar posposición.",
             "Agenda: fechas detectadas en los correos guardados: vencimientos, renovaciones, fin de prueba, entregas, reservaciones, citas y eventos; marca cambios y cancelaciones. Permite abrir el correo de origen.",
-            "Correos (Buzón de correo): lista de conversaciones con filtros Todos, Requieren atención, Revisión humana, Avisos importantes, Social, Publicidad, Automatizados, Informativos, Por clasificar, Enviados y Favoritos; buscador; abrir un correo muestra su contenido, la idea principal y sus adjuntos. Aviso si la primera descarga aún no termina, con botón Ver descarga.",
+            "Correos (Buzón de correo): lista de conversaciones con filtros Todos, Requieren atención, Revisión humana, Avisos importantes, Social, Publicidad, Automatizados, Informativos, Pendientes de revisar, Enviados y Favoritos; buscador; abrir un correo muestra su contenido, la idea principal y sus adjuntos. Aviso si la primera descarga aún no termina, con botón Ver descarga.",
             "Categorías: las áreas de vida y los grupos Familia y Pagos; cada área muestra sus casos y correos.",
             "Casos: al abrir un pendiente se ve el detalle del caso (correos relacionados, eventos recientes). Acciones: Hecho, Reabrir, Posponer, Quitar posposición, Descartar, Desactivar y Reactivar. Se pueden cargar más casos o todos.",
             "Alertas: avisos recientes y notificaciones recibidas; enlace a las reglas de alerta.",
@@ -127,22 +127,19 @@ USER_SECTIONS: dict[str, dict[str, Any]] = {
             "16 áreas del catálogo vigente: Dinero, Pedidos, Suscripciones, Trabajo y negocios, Hogar y familia, Salud, Facturas y vencimientos, Viajes, Seguridad, Gobierno e impuestos, Seguros, Educación, Social, Eventos, Promociones y Otros.",
             "Esferas: Hogar (Facturas, Hogar y familia, Seguros), Ocupación (Trabajo y negocios, Eventos) y Personal (Dinero, Pedidos, Suscripciones, Salud, Viajes, Seguridad, Gobierno, Educación). Social, Promociones y Otros son grupos sin esfera.",
             "Grupos de la vista: Familia reúne Hogar y familia, Salud y Educación; Pagos reúne Dinero, Facturas y Suscripciones.",
-            "Triage (qué tan urgente): Requieren atención, Avisos importantes y Revisión humana (N1); Esperando respuesta e Informativos (N2); Redes sociales, Publicidad y Automatizados (N3); Por clasificar.",
+            "Nivel de atención: casos que requieren atención, avisos importantes y revisión humana van primero; lo que espera respuesta y lo informativo puede esperar; redes sociales, publicidad y automáticos se quedan en silencio.",
             "Vertical del remitente (qué es): banco, comercio/pedidos, viajes/reservas, redes sociales.",
             "Cada mensaje cae en exactamente una categoría, así los totales no se duplican.",
         ],
     },
     "classification_rules": {
-        "title": "Reglas de clasificación por evidencia sostenida",
+        "title": "Categorización de correos",
         "lines": [
-            "Orden de evidencia: 1) dominio real del remitente (dirección analizada sin ambigüedad; el nombre visible no fabrica la marca), 2) intención del mensaje (qué pide o informa), 3) evidencia en el texto y en los nombres de adjuntos.",
-            "Si el dominio del remitente pertenece al catálogo bancario o financiero, el correo es de banco/finanzas (Dinero), incluidos subdominios como los de encuestas del banco, sin importar palabras sueltas del asunto.",
-            "Una palabra suelta nunca decide sola la categoría. «Salud» dentro del nombre del titular o de la cuenta (por ejemplo en el asunto de una encuesta bancaria) no convierte el correo en Salud.",
-            "El verbo «envío» («Envío mi declaración…») no significa paquetería: Pedidos exige evidencia de compra o envío (pedido, número de rastreo, paquete, guía, entrega) o un remitente de comercio o paquetería.",
-            "Salud exige evidencia sostenida: cita médica, consulta, hospital, farmacia, laboratorio, receta, resultados, o un remitente de salud.",
-            "Las ofertas del mismo banco o tienda son Publicidad, no un aviso de cargo; un código de verificación o inicio de sesión nuevo es aviso de seguridad aunque venga de una red social.",
-            "Si la evidencia no alcanza o se contradice, la categoría es Otros o Revisión humana con confianza baja; Donexto no inventa.",
-            "La salida de clasificación debe citar la evidencia usada (dominio, frase o adjunto) y una confianza entre 0 y 1.",
+            "Donexto categoriza los correos en sus categorías estandarizadas y detecta los casos reales que piden algo del usuario: cargos y pagos, pedidos, alertas de seguridad, familia y pendientes.",
+            "Un correo de un banco o institución financiera se ubica en Dinero, aunque el asunto tenga palabras sueltas como «Salud» por el nombre del titular.",
+            "Pedidos reúne compras, envíos y entregas; escribir «envío» como verbo («Envío mi declaración…») no hace que un correo sea un pedido.",
+            "Si Donexto no tiene claro dónde va un correo, lo deja en Otros o para revisión, y el usuario puede corregirlo.",
+            "Categorías personalizadas: la idea es que el usuario pueda crear sus propias categorías y meter en ellas los correos que juzgue convenientes. Hoy la app todavía no tiene la opción de crear categorías nuevas.",
         ],
     },
     "imap": {
@@ -189,7 +186,7 @@ USER_SECTIONS: dict[str, dict[str, Any]] = {
             "La búsqueda no distingue mayúsculas ni acentos; con varias palabras, cada palabra debe aparecer en el mismo correo, en cualquier orden.",
             "Los signos pegados a una palabra no impiden encontrarla; % y _ se buscan como caracteres literales.",
             "La búsqueda respeta la cuenta del usuario y los filtros activos de categoría, dirección y favoritos.",
-            "Los resultados siguen la categoría guardada de cada correo; por eso una clasificación corregida se refleja en lo que se ve por categoría.",
+            "Los resultados siguen la categoría guardada de cada correo; por eso un caso corregido se refleja en lo que se ve por categoría.",
         ],
     },
 }
@@ -381,6 +378,19 @@ ENGINEERING_SECTIONS: dict[str, dict[str, Any]] = {
             "La interfaz de administración (chat y voz) se definirá después con Héctor.",
         ],
     },
+    "classification_evidence": {
+        "title": "Reglas internas para detectar casos con evidencia sostenida",
+        "lines": [
+            "Orden de evidencia: 1) dominio real del remitente (dirección analizada sin ambigüedad; el nombre visible no fabrica la marca), 2) intención del mensaje (qué pide o informa), 3) evidencia en el texto y en los nombres de adjuntos.",
+            "Si el dominio del remitente pertenece al catálogo bancario o financiero, el correo es de banco/finanzas (Dinero), incluidos subdominios como los de encuestas del banco, sin importar palabras sueltas del asunto.",
+            "Una palabra suelta nunca decide sola la categoría. «Salud» dentro del nombre del titular o de la cuenta (por ejemplo en el asunto de una encuesta bancaria) no convierte el correo en Salud.",
+            "El verbo «envío» («Envío mi declaración…») no significa paquetería: Pedidos exige evidencia de compra o envío (pedido, número de rastreo, paquete, guía, entrega) o un remitente de comercio o paquetería.",
+            "Salud exige evidencia sostenida: cita médica, consulta, hospital, farmacia, laboratorio, receta, resultados, o un remitente de salud.",
+            "Las ofertas del mismo banco o tienda son Publicidad, no un aviso de cargo; un código de verificación o inicio de sesión nuevo es aviso de seguridad aunque venga de una red social.",
+            "Si la evidencia no alcanza o se contradice, la categoría es Otros o Revisión humana con confianza baja; Donexto no inventa.",
+            "La salida al detectar un caso debe citar la evidencia usada (dominio, frase o adjunto) y una confianza entre 0 y 1.",
+        ],
+    },
     "growth_marketing": {
         "title": "Crecimiento · Publicidad digital, redes sociales y captación",
         "lines": [
@@ -431,6 +441,7 @@ ENGINEERING_SECTION_ORDER = (
     "specialization_mail_apis",
     "specialization_payments",
     "admin_console_contracts",
+    "classification_evidence",
     "growth_marketing",
     "model_registry",
     "web_research",
@@ -527,7 +538,7 @@ def knowledge_for(audience: str) -> str:
 
 def classification_rules_text() -> str:
     """Reglas de clasificación exportables para el modelo de inteligencia."""
-    rules = USER_SECTIONS["classification_rules"]
+    rules = ENGINEERING_SECTIONS["classification_evidence"]
     cats = USER_SECTIONS["categories"]
     return "\n".join(
         [f"REGLAS DE CLASIFICACIÓN DONEXTO · versión {KNOWLEDGE_VERSION}"]
