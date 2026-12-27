@@ -125,6 +125,7 @@ def sync_gmail_page(
     account_id: str | None = None,
     exclude: list[str] | None = None,
     include_spam_trash: bool = False,
+    max_references: int | None = None,
 ) -> dict[str, Any]:
     """
     Sincroniza una página de Gmail.
@@ -209,6 +210,16 @@ def sync_gmail_page(
             if isinstance(item, dict)
             and item.get("id")
         ]
+        # Tope de la importación inicial: Gmail lista de más reciente a más antiguo.
+        # Solo se procesan las referencias que aún caben; el resto no se descarga.
+        cap_cut = False
+        if max_references is not None:
+            limit = max(0, int(max_references))
+            if len(references) > limit:
+                references = references[:limit]
+                cap_cut = True
+            elif len(references) >= limit and list_response.get("nextPageToken"):
+                cap_cut = True
 
         external_ids = [
             str(item["id"])
@@ -538,8 +549,9 @@ def sync_gmail_page(
             "skipped_excluded": skipped_excluded,
             "errors": errors,
             "error_details": error_details,
-            "next_page_token": next_page_token,
-            "has_more": bool(next_page_token),
+            "next_page_token": None if cap_cut else next_page_token,
+            "has_more": bool(next_page_token) and not cap_cut,
+            "cap_cut": cap_cut,
             "started_at": _to_iso(started_at),
             "completed_at": _to_iso(completed_at),
         }

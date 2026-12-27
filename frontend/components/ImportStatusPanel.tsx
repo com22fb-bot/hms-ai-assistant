@@ -21,6 +21,8 @@ type Status = {
   server_time?: string;
   active?: unknown;
   failure?: { message?: string } | null;
+  cap_reached?: boolean;
+  max_emails_cap?: number | null;
   recent_cases?: { id: string; title: string; priority?: string }[];
   progress?: {
     expected: number;
@@ -48,6 +50,7 @@ const TXT = {
     stopping: "Deteniendo…",
     stopped: "Descarga detenida. Lo ya descargado se conserva.",
     done: "Descarga terminada.",
+    capNotice: "Se importaron los últimos {n} correos más recientes. Los correos nuevos seguirán llegando normalmente.",
     offline: "Sin conexión con el servidor. Reintentando; la descarga sigue en el servidor.",
     restart: "El servicio se reinició; la descarga se reanudará donde quedó.",
     stale: "Sin señal del proceso desde hace {t}.",
@@ -69,6 +72,7 @@ const TXT = {
     stopping: "Stopping…",
     stopped: "Download stopped. What was already downloaded is kept.",
     done: "Download finished.",
+    capNotice: "The latest {n} emails were imported. New emails will keep arriving normally.",
     offline: "No connection to the server. Retrying; the download keeps running on the server.",
     restart: "The service restarted; the download will resume where it left off.",
     stale: "No signal from the process for {t}.",
@@ -155,7 +159,7 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
     let timer: number | undefined;
     const tick = async () => {
       const active = await load();
-      if (!stop) timer = window.setTimeout(tick, active ? 2500 : 20000);
+      if (!stop) timer = window.setTimeout(tick, active ? 5000 : 20000);
     };
     void tick();
     const kick = () => {
@@ -245,6 +249,7 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
       {status.last_error && (js === "failed" || js === "interrupted") ? <small>{fmt(t.lastError, { e: status.last_error.slice(0, 200) })}</small> : null}
       {js === "cancelled" ? <p>{t.stopped}</p> : null}
       {js === "completed" ? <p>{t.done}</p> : null}
+      {status.cap_reached ? <p>{fmt(t.capNotice, { n: (status.max_emails_cap || 12000).toLocaleString() })}</p> : null}
     </section>
   );
 }
