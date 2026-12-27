@@ -296,10 +296,10 @@ test("the 15 tone files exist, are small, and match their sources", async () => 
   assert.ok(total < 600_000);
   const selloA = readFileSync(file("../../public/sounds/donexto-notify.mp3"));
   assert.deepEqual(readFileSync(file("../../public/sounds/tones/donexto-3a-pulso-bot.mp3")), selloA);
-  // El clásico es exactamente el tono original de producción (alert-es.mp3 en main).
+  // El clásico es exactamente el tono original de producción (alert-es.mp3 antes de #278, commit 7c41359).
   const classic = readFileSync(file("../../public/sounds/tones/donexto-classic.mp3"));
   try {
-    const original = execFileSync("git", ["show", "origin/main:frontend/public/sounds/alert-es.mp3"], {
+    const original = execFileSync("git", ["show", "7c41359:frontend/public/sounds/alert-es.mp3"], {
       cwd: new URL("../../../", import.meta.url),
       maxBuffer: 10_000_000,
     });
