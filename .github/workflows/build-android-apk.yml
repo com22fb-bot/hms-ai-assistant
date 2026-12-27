@@ -29,10 +29,15 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
-
+      # Los runners de GitHub ya traen el Android SDK. No se usa setup-android
+      # porque su versión 3 intenta instalar el paquete obsoleto "tools" y falla.
       - name: Instalar SDK 36 y build-tools
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+        run: |
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SM="$(ls -d "$SDK"/cmdline-tools/*/bin/sdkmanager | head -1)"
+          yes | "$SM" --licenses > /dev/null || true
+          "$SM" "platforms;android-36" "build-tools;36.0.0"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
 
       - name: Preparar llave de firma (solo si está en GitHub Secrets)
         env:
