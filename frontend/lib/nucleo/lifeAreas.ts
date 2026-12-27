@@ -5,6 +5,7 @@
 
 import { cleanDisplayText, stripCssNoise } from "./cleanText.ts";
 import { insightArea, insightLine, type MailInsight } from "./insights.ts";
+import { applySenderDomainPrecedence, isSocialDomain, senderDomainOf } from "./senderDomains.ts";
 
 export const LIFE_AREA_IDS = [
   "money",
@@ -219,15 +220,65 @@ const SEGURO_ADJECTIVE =
   /(^|[^a-z0-9])(pago|pagos|compra|compras|sitio|conexion|enlace|acceso|entorno|lugar|metodo|estas|estoy|esta|es|sea|muy|mas|totalmente|100%)\s+segur[oa]s?(?=$|[^a-z0-9])/g;
 const SEGURO_THAT = /(^|[^a-z0-9])segur[oa]s?\s+que(?=$|[^a-z0-9])/g;
 
-export function neutralizeFalseFriends(folded: string): string {
-  return folded.replace(SEGURO_ADJECTIVE, "$1$2").replace(SEGURO_THAT, "$1");
+/**
+ * "envío" / "enviado" / "entrega" / "delivery" muchas veces NO hablan de un
+ * paquete: el verbo ("envío mi declaración", "te envío el reporte"), la firma
+ * del cliente de correo ("Enviado desde mi iPhone"), "entrega del reporte" o
+ * "Delivery Status Notification" (rebote). Solo cuentan para Pedidos cuando el
+ * correo trae señales reales de compra/paquetería.
+ */
+const SHIPPING_SIGNAL =
+  /(?:^|[^a-z0-9])(?:pedidos?|orders?|paquetes?|packages?|paqueteria|rastreo|tracking(?! updates? notification)|guias?|numero de guia|en camino|entregad[oa]s?|delivered|shipped|shipping|shipment|amazon|mercado ?libre|dhl|fedex|ups|estafeta|usps|out for delivery)(?=$|[^a-z0-9])/;
+const MAIL_CLIENT_FOOTER =
+  /(?:^|[^a-z0-9])(?:enviado|sent|envoye|inviato|enviado) desde (?:mi |meu |mon |il mio )?(?:iphone|ipad|android|samsung|galaxy|outlook|yahoo|mail|celular|movil|telefono|huawei|xiaomi)[^\n]*/g;
+const DELIVERY_FAILURE = /delivery status notification[^.]{0,40}|undeliverable|mail delivery (?:failed|subsystem)|no se pudo entregar/g;
+const ENVIO_VERB =
+  /(^|[^a-z0-9])(?<!(?:el|tu|su|este|ese|del|al|un)\s)((?:te|le|les|me|nos|se|adjunto|anexo|aqui|por este medio)\s+)?envi(?:o|amos|ando)(?=$|[^a-z0-9])/g;
+const ENVIADO_WEAK = /(^|[^a-z0-9])enviad[oa]s?(?=$|[^a-z0-9])/g;
+const ENTREGA_WEAK = /(^|[^a-z0-9])(entregas?|delivery)(?=$|[^a-z0-9])/g;
+
+/** Quita usos de envío/entrega que no son paquetería cuando no hay señal real de compra. */
+export function neutralizeShippingVerbs(folded: string): string {
+  let text = folded.replace(MAIL_CLIENT_FOOTER, " ").replace(DELIVERY_FAILURE, " ");
+  if (SHIPPING_SIGNAL.test(text)) return text;
+  text = text.replace(ENVIO_VERB, "$1$2").replace(ENVIADO_WEAK, "$1");
+  // "entrega" como sustantivo de trámite (entrega del reporte, acta entrega)
+  // no es un paquete; "entregado" sí se conserva como señal.
+  return text.replace(ENTREGA_WEAK, "$1");
+}
+
+/**
+ * Enlaces a redes sociales en el pie de promociones (facebook.com/marca) o
+ * "WhatsApp 614..." en una firma no hacen que el correo sea de redes sociales.
+ */
+const SOCIAL_LINK =
+  /(?:https?:\/\/)?(?:www\.)?(?:facebook|instagram|twitter|linkedin|tiktok|youtube|pinterest)\.com\/[^\s)\]]*/g;
+const SOCIAL_LABEL =
+  /\[\s*(?:facebook|instagram|twitter|linkedin|tiktok|youtube|pinterest|x)\s*\]\s*\(?|(?:facebook|instagram|twitter|linkedin|tiktok|youtube|pinterest)\.com/g;
+const WHATSAPP_SIGNATURE = /(?:^|[^a-z0-9])(?:whatsapp|wa\.me)\s*:?\s*\+?[\d\s-]{7,}/g;
+
+export function neutralizeSocialFooters(folded: string, senderDomain: string): string {
+  if (isSocialDomain(senderDomain)) return folded;
+  return folded.replace(SOCIAL_LINK, " ").replace(SOCIAL_LABEL, " ").replace(WHATSAPP_SIGNATURE, " ");
+}
+
+/** "calificaciones empleado del mes" es evaluación laboral, no escolar. */
+const EMPLOYEE_GRADES = /calificaciones\s+(?:del?\s+)?empleado/g;
+
+export function neutralizeFalseFriends(folded: string, senderDomain = ""): string {
+  const base = folded
+    .replace(SEGURO_ADJECTIVE, "$1$2")
+    .replace(SEGURO_THAT, "$1")
+    .replace(EMPLOYEE_GRADES, " ");
+  return neutralizeSocialFooters(neutralizeShippingVerbs(base), senderDomain);
 }
 
 export function areaScores(
   text: string,
   caseType?: string | null,
+  sender?: string | null,
 ): Partial<Record<LifeAreaId, number>> {
-  const folded = neutralizeFalseFriends(foldText(text));
+  const folded = neutralizeFalseFriends(foldText(text), senderDomainOf(sender ?? text));
   const scores: Partial<Record<LifeAreaId, number>> = {};
   for (const area of AREA_PRIORITY) {
     const hits = AREA_TERMS[area].filter((term) => hasTerm(folded, term)).length;
@@ -247,6 +298,7 @@ export type ClassifiedText = {
 export function classifyText(
   text: string,
   caseType?: string | null,
+  sender?: string | null,
 ): ClassifiedText {
   const folded = foldText(text);
   const refund = /reembols|refund|devoluci|rembours|rimbors/.test(folded);
@@ -255,7 +307,7 @@ export function classifyText(
       folded,
     );
 
-  const scores = areaScores(text, caseType);
+  const scores = areaScores(text, caseType, sender);
   let best: LifeAreaId | null = null;
   let bestScore = 0;
   for (const area of AREA_PRIORITY) {
@@ -447,7 +499,7 @@ export function buildLifeItems(
     const blob = [item.title, item.summary, item.requested_action, item.requester_email]
       .filter(Boolean)
       .join(" ");
-    const classified = classifyText(blob, item.case_type);
+    const classified = classifyText(blob, item.case_type, item.requester_email);
     const insight = raw.insight ?? null;
     const amounts = parseAmounts([insight?.facts?.amount, blob].filter(Boolean).join(" "));
     const primary = amounts[0] ?? null;
@@ -460,7 +512,11 @@ export function buildLifeItems(
       line: insightLine(insight) || oneLineStatement(item.title, item.summary),
       // The backend event type decides the area (an ISSSTE notice is not
       // Health, a bank card notice is not Orders); keywords are a fallback.
-      area: insightArea(insight, classified.area),
+      area: applySenderDomainPrecedence(insightArea(insight, classified.area), {
+        sender: item.requester_email,
+        text: blob,
+        kind: insight?.kind ?? null,
+      }),
       sender: senderLabel(item.requester_name, item.requester_email),
       when: item.last_activity_at,
       dueAt: item.due_at ?? item.event_at ?? null,
@@ -498,11 +554,15 @@ export function buildLifeItems(
     const classified = classifyText(
       blob,
       thread.triage_category === "promotional" ? "promotional" : null,
+      thread.sender,
     );
     const insight = rawThread.insight ?? null;
-    const area = insightArea(
-      insight,
-      thread.triage_category === "promotional" ? "promos" : classified.area,
+    const area = applySenderDomainPrecedence(
+      insightArea(
+        insight,
+        thread.triage_category === "promotional" ? "promos" : classified.area,
+      ),
+      { sender: thread.sender, text: blob, kind: insight?.kind ?? null },
     );
     const amounts = parseAmounts([insight?.facts?.amount, blob].filter(Boolean).join(" "));
     items.push({

@@ -9,6 +9,7 @@
 
 import { cleanDisplayText } from "./cleanText.ts";
 import { insightArea, insightLine } from "./insights.ts";
+import { applySenderDomainPrecedence } from "./senderDomains.ts";
 import type { LifeItem } from "./lifeAreas.ts";
 
 export type ExplainLang = "es" | "en" | "fr" | "it" | "pt";
@@ -491,7 +492,17 @@ export function localizeItems(items: LifeItem[], lang: ExplainLang): LifeItem[] 
     // event type already decided the area. Never re-classify it here.
     const fromBackend = insightLine(item.insight, lang);
     if (item.insight && fromBackend) {
-      return { ...item, subject, line: fromBackend, kind: item.insight.kind, area: insightArea(item.insight, item.area) };
+      return {
+        ...item,
+        subject,
+        line: fromBackend,
+        kind: item.insight.kind,
+        area: applySenderDomainPrecedence(insightArea(item.insight, item.area), {
+          sender: item.senderEmail ?? item.sender,
+          text: [subject, item.preview ?? item.line].filter(Boolean).join(" "),
+          kind: item.insight.kind,
+        }),
+      };
     }
     const result = explain(
       {
@@ -507,6 +518,16 @@ export function localizeItems(items: LifeItem[], lang: ExplainLang): LifeItem[] 
       },
       lang,
     );
-    return { ...item, subject, line: result.headline, kind: result.kind, area: areaForKind(result.kind, item.area) };
+    return {
+      ...item,
+      subject,
+      line: result.headline,
+      kind: result.kind,
+      area: applySenderDomainPrecedence(areaForKind(result.kind, item.area), {
+        sender: item.senderEmail ?? item.sender,
+        text: [subject, item.preview ?? item.line].filter(Boolean).join(" "),
+        kind: result.kind,
+      }),
+    };
   });
 }
