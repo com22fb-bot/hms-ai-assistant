@@ -38,6 +38,7 @@ import { ACCOUNT_VS_MAILBOX } from "@/lib/accountVsMailbox";
 import { mailboxConnectModeFromEmail } from "@/lib/mailboxSignup";
 import { HmsApiError, hmsJson } from "@/lib/hmsApi";
 import { DEFAULT_PREFS, readLocalPrefs } from "@/lib/nucleo/prefs";
+import { mailOpenAction } from "@/lib/nucleo/importUiState";
 import { createAutoRefreshLoop, runAutoRefreshCycle, type AutoLoop, type AutoRefreshResponse } from "@/lib/nucleo/autoMailRefresh";
 import { isAuthError, refreshMailbox, type ImportStatusPayload } from "@/lib/nucleo/mailRefresh";
 import { supabase } from "@/lib/supabase";
@@ -614,7 +615,12 @@ function Dashboard({
       requestMailboxOrExplain();
       return;
     }
-    if (usesGuidedImport && !importFlowStatus?.initial_import_complete) {
+    if (
+      mailOpenAction(
+        importFlowStatus ? importFlowStatus.initial_import_complete : undefined,
+        downloadIssue?.kind === "running",
+      ) === "wizard"
+    ) {
       setGuidedImportOpen(true);
       return;
     }
