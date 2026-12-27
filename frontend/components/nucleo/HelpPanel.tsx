@@ -9,6 +9,7 @@ import { tr } from "@/lib/nucleo/dashboardV3";
 import type { AskResult } from "@/lib/nucleo/commandCenter";
 import type { LifeItem } from "@/lib/nucleo/lifeAreas";
 import { cleanDisplayText } from "@/lib/nucleo/cleanText";
+import { useModalClose } from "@/hooks/useModalClose";
 
 export type HelpAnswerProps = {
   lang: HelpLang;
@@ -136,6 +137,9 @@ export function HelpPanel(props: {
   const { lang } = props;
   const [text, setText] = useState("");
   const input = useRef<HTMLInputElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  // DON-93: Escape (aunque el foco esté fuera) y tocar fuera del panel lo cierran.
+  useModalClose(props.onClose, { outsideRef: panelRef });
   useEffect(() => {
     const timer = window.setTimeout(() => input.current?.focus({ preventScroll: true }), 0);
     return () => window.clearTimeout(timer);
@@ -147,11 +151,11 @@ export function HelpPanel(props: {
     .slice()
     .sort((a, b) => (a.copy[lang] ?? a.copy.es).title.localeCompare((b.copy[lang] ?? b.copy.es).title, lang));
   return (
-    <section className="hp-panel card" role="dialog" aria-modal="false" aria-labelledby="hp-title" data-testid="help-panel"
+    <section ref={panelRef} className="hp-panel card" role="dialog" aria-modal="false" aria-labelledby="hp-title" data-testid="help-panel" data-dx-outside=""
       onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); props.onClose(); } }}>
-      <header>
+      <header className="dx-modal-sticky-head">
         <h2 id="hp-title"><CircleHelp className="i" aria-hidden />{tr(lang, "Ayuda e instalación", "Help and installation")}</h2>
-        <button type="button" className="x" aria-label={tr(lang, "Cerrar ayuda", "Close help")} onClick={props.onClose}><X className="i sm" /></button>
+        <button type="button" className="x dx-modal-close" data-dx-close="" aria-label={tr(lang, "Cerrar ayuda", "Close help")} onClick={props.onClose}><X className="i sm" /></button>
       </header>
       <form className="hp-form" onSubmit={(event) => {
         event.preventDefault();

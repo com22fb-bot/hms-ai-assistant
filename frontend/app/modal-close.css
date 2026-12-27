@@ -1,0 +1,100 @@
+/* DON-93: cierre común de modales. Solo posición y tamaño; sin colores nuevos.
+   El botón hereda el color del texto del modal (currentColor). */
+.dx-modal-close {
+  position: sticky;
+  top: max(8px, env(safe-area-inset-top, 0px));
+  z-index: 6;
+  float: right;
+  flex: 0 0 auto;
+  align-self: flex-start;
+  display: inline-grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  width: 44px;
+  height: 44px;
+  margin: 0 0 0 auto;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  color: inherit;
+  cursor: pointer;
+}
+.dx-modal-close:disabled { opacity: 0.5; cursor: default; }
+.dx-modal-close:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+
+/* Encabezados que contienen la X: se quedan pegados arriba al hacer scroll. */
+.dx-modal-sticky-head {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: inherit;
+}
+
+/* Botones X que ya existían y eran absolutos: pasan a sticky para no perderse al hacer scroll. */
+.hms-import-backdrop .hms-import-close,
+.hms-classification-close.dx-modal-close,
+.dx-oauth-return section > .dx-oauth-return__close.dx-modal-close {
+  position: sticky;
+  top: max(8px, env(safe-area-inset-top, 0px));
+  right: auto;
+  float: right;
+}
+
+/* Cuadro de descarga minimizado: píldora discreta que no bloquea la app. */
+.hms-import-minimized-chip {
+  position: fixed;
+  right: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  z-index: 121;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  max-width: calc(100vw - 32px);
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(146, 226, 235, 0.26);
+  background: rgba(7, 29, 38, 0.95);
+  color: #e9fbff;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+@media (max-width: 960px) {
+  .hms-import-minimized-chip {
+    bottom: calc(84px + 12px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Minimizar del asistente de descarga: junto a la X, también pegado arriba. */
+.hms-import-minimize.dx-modal-close {
+  position: sticky;
+  top: max(8px, env(safe-area-inset-top, 0px));
+  float: right;
+  margin-right: 8px;
+}
+
+/* DON-93: en pantallas angostas el modal de conexión ocupa casi todo; su encabezado con la X queda pegado arriba. */
+@media (max-width: 560px) {
+  .dx-connect-card { max-height: calc(100dvh - 32px); }
+}
+
+/* La X del asistente de descarga conserva su clase original (prueba de PR #272) y se comporta como la X común. */
+.hms-import-backdrop .hms-import-close {
+  position: sticky;
+  top: max(8px, env(safe-area-inset-top, 0px));
+  float: right;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+/* La X común dentro de los diálogos de favorito/regla no se estira al ancho completo. */
+.hms-favorite-dialog > .dx-modal-close,
+.hms-rule-dialog > .dx-modal-close {
+  width: 44px;
+  float: right;
+}
+.hms-mail-detail > header > .dx-modal-close { flex: none; }

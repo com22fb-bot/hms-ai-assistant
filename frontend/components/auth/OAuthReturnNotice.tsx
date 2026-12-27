@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import { oauthReturnReason, oauthReturnText, type OAuthReturnReason } from "@/lib/i18n/oauthReturn";
+import { useModalClose } from "@/hooks/useModalClose";
 
 /** Lee ?donexto=oauth_error&provider=google&reason=… una sola vez (antes de que otro efecto limpie la URL). */
 function readGoogleReturn(): OAuthReturnReason | null {
@@ -28,13 +29,15 @@ export function OAuthReturnNotice({ onRetry }: { onRetry?: () => void }) {
     window.requestAnimationFrame(() => setReason(found));
   }, []);
 
+  const { backdropProps } = useModalClose(() => setReason(null), { enabled: Boolean(reason) });
+
   if (!reason) return null;
   const T = (key: Parameters<typeof oauthReturnText>[1]) => oauthReturnText(language, key);
 
   return (
-    <div className="dx-oauth-return" role="alertdialog" aria-modal="true" aria-labelledby="dx-oauth-return-title">
+    <div className="dx-oauth-return" role="alertdialog" aria-modal="true" aria-labelledby="dx-oauth-return-title" {...backdropProps}>
       <section>
-        <button type="button" className="dx-oauth-return__close" aria-label={T("close")} onClick={() => setReason(null)}>
+        <button type="button" className="dx-oauth-return__close dx-modal-close" data-dx-close="" aria-label={T("close")} onClick={() => setReason(null)}>
           <X size={20} />
         </button>
         <AlertTriangle size={30} aria-hidden="true" />

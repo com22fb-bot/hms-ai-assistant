@@ -11,6 +11,8 @@ import {
   isValidDeleteConfirmation,
   paqueteFCopy,
 } from "@/lib/nucleo/paqueteF";
+import { useModalClose } from "@/hooks/useModalClose";
+import { ModalCloseButton } from "@/components/ModalCloseButton";
 
 export function DeleteAccountSection(props: {
   language: string;
@@ -28,6 +30,8 @@ export function DeleteAccountSection(props: {
     setConfirmation("");
     setError(null);
   };
+  // DON-93: mientras se borra (busy) no se cierra, para no dejar la operación a medias.
+  const { backdropProps } = useModalClose(close, { enabled: step !== "closed" && !busy });
 
   const submit = async () => {
     if (!isValidDeleteConfirmation(confirmation) || busy) return;
@@ -71,6 +75,7 @@ export function DeleteAccountSection(props: {
           role="dialog"
           aria-modal="true"
           aria-labelledby="nx-delete-acc-title"
+          {...backdropProps}
           style={{
             position: "fixed",
             inset: 0,
@@ -89,9 +94,11 @@ export function DeleteAccountSection(props: {
               display: "flex",
               flexDirection: "column",
               gap: 14,
+              position: "relative",
             }}
           >
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <ModalCloseButton onClose={close} label={copy.deleteCancel} disabled={busy} />
+            <div style={{ display: "flex", alignItems: "center", gap: 10, paddingRight: 48 }}>
               <AlertTriangle className="i" aria-hidden />
               <h3 id="nx-delete-acc-title" style={{ margin: 0 }}>{copy.deleteStep1Title}</h3>
             </div>

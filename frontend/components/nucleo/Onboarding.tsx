@@ -6,6 +6,7 @@ import type { NxKey } from "@/lib/nucleo/copy";
 import type { DeviceProfile } from "@/lib/nucleo/platform";
 
 import { Nexto } from "@/components/nucleo/Nexto";
+import { useModalClose } from "@/hooks/useModalClose";
 
 type T = (key: NxKey, vars?: Record<string, string | number>) => string;
 
@@ -35,12 +36,13 @@ export function Onboarding({
         ? t("androidSteps")
         : t("desktopSteps");
 
+  const { backdropProps } = useModalClose(onClose);
   return (
-    <div className="onboard" role="dialog" aria-modal="true" aria-labelledby="onboard-title">
+    <div className="onboard" role="dialog" aria-modal="true" aria-labelledby="onboard-title" {...backdropProps}>
       <section className="card onboard-card">
-        <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
+        <div className="dx-modal-sticky-head" style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
           <Nexto pose="explaining" className="bot" label="Nexto" />
-          <button type="button" className="icon-btn" aria-label={t("close")} onClick={onClose}>
+          <button type="button" className="icon-btn dx-modal-close" data-dx-close="" aria-label={t("close")} onClick={onClose}>
             <X className="i" />
           </button>
         </div>
