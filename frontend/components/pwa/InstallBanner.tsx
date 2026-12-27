@@ -3,12 +3,13 @@
 import { Download, Share, X } from "lucide-react";
 
 import { useInstallPrompt } from "@/hooks/useInstallPrompt";
-import { installStatusText, type InstallTexts } from "@/components/pwa/InstallInstructions";
+import { AndroidApkLink, installStatusText, type InstallTexts } from "@/components/pwa/InstallInstructions";
 
 /** Aviso discreto y descartable (por dispositivo). Aparece siempre que la app no esté instalada, con botón o con instrucciones. */
 export function InstallBanner({ texts, dismissLabel }: { texts: InstallTexts; dismissLabel: string }) {
   const { mode, platform, showBanner, install, dismiss, checking } = useInstallPrompt();
-  if (!showBanner || (checking && mode !== "prompt")) return null;
+  const androidApk = platform === "android" && mode !== "installed";
+  if (!showBanner || (checking && mode !== "prompt" && !androidApk)) return null;
   const title = texts.title;
   const installLabel = texts.installLabel;
   return (
@@ -20,7 +21,8 @@ export function InstallBanner({ texts, dismissLabel }: { texts: InstallTexts; di
         <strong>{title}</strong>
         <span>{installStatusText(mode, platform, texts)}</span>
       </div>
-      {mode === "prompt" ? (
+      {androidApk ? <AndroidApkLink texts={texts} testId="android-apk-banner-button" /> : null}
+      {!androidApk && mode === "prompt" ? (
         <button type="button" className="btn primary sm" onClick={() => void install()} data-testid="pwa-install-button">
           {installLabel}
         </button>

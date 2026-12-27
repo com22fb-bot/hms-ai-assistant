@@ -1,0 +1,11 @@
+# Nunca subir llaves de firma ni configuración local
+*.jks
+*.keystore
+*.p12
+passwords.env
+local.properties
+.gradle/
+build/
+app/build/
+*.apk
+*.aab

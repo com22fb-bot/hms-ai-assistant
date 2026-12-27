@@ -1,0 +1,90 @@
+name: Build Android APK (Donexto nativo)
+
+# Compila el APK nativo de Donexto (WebView, sin Google Play Services).
+# No publica nada en producción ni en la landing: solo deja el APK como artefacto.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "mobile/android-native/**"
+      - ".github/workflows/build-android-apk.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: mobile/android-native
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # Los runners de GitHub ya traen el Android SDK. No se usa setup-android
+      # porque su versión 3 intenta instalar el paquete obsoleto "tools" y falla.
+      - name: Instalar SDK 36 y build-tools
+        run: |
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SM="$(ls -d "$SDK"/cmdline-tools/*/bin/sdkmanager | head -1)"
+          yes | "$SM" --licenses > /dev/null || true
+          "$SM" "platforms;android-36" "build-tools;36.0.0"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+
+      - name: Preparar llave de firma (solo si está en GitHub Secrets)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            mkdir -p "$RUNNER_TEMP/firma"
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/firma/donexto.jks"
+            chmod 600 "$RUNNER_TEMP/firma/donexto.jks"
+            {
+              echo "DONEXTO_ANDROID_KEYSTORE=$RUNNER_TEMP/firma/donexto.jks"
+              echo "DONEXTO_ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+              echo "DONEXTO_ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
+              echo "DONEXTO_ANDROID_KEY_ALIAS=${ANDROID_KEY_ALIAS:-donexto}"
+            } >> "$GITHUB_ENV"
+            echo "Llave de firma disponible: el APK saldrá firmado."
+          else
+            echo "Sin llave en GitHub Secrets: se compila sin firmar (no instalable tal cual)."
+          fi
+
+      - name: Compilar APK release
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Verificar firma y metadatos
+        run: |
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          echo "APK: $APK ($(stat -c %s "$APK") bytes)"
+          "$BT/aapt2" dump badging "$APK" | grep -E "^package:|sdkVersion|uses-permission|launchable-activity" || true
+          if "$BT/apksigner" verify --verbose --print-certs "$APK"; then
+            cp "$APK" donexto-android.apk
+          else
+            echo "APK sin firmar."
+            cp "$APK" donexto-android-sin-firmar.apk
+          fi
+          sha256sum donexto-android*.apk
+
+      - name: Borrar llave temporal
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/firma"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: donexto-android-apk
+          path: mobile/android-native/donexto-android*.apk
+          retention-days: 30
+          if-no-files-found: error

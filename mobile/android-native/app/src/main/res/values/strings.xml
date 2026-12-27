@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Donexto</string>
+    <string name="offline_title">Sin conexión</string>
+    <string name="offline_body">Donexto no pudo conectarse. Revisa tu conexión a internet e inténtalo de nuevo.</string>
+    <string name="offline_retry">Reintentar</string>
+</resources>

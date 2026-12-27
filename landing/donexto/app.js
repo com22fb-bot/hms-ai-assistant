@@ -16,6 +16,7 @@ const strings = {
     cta_app2: "Probar la app",
     cta_app3: "Abrir la app",
     cta_install: "📲 Instalar la app",
+    cta_android: "🤖 Instalar en Android",
     cta_mail: "support@donexto.com",
     trust_1: "Outlook y Hotmail: en vivo con Microsoft",
     trust_2: "Yahoo e iCloud: contraseña de app, solo lectura",
@@ -136,6 +137,7 @@ const strings = {
     cta_app2: "Try the app",
     cta_app3: "Open the app",
     cta_install: "📲 Install the app",
+    cta_android: "🤖 Install on Android",
     cta_mail: "support@donexto.com",
     trust_1: "Outlook and Hotmail: live with Microsoft",
     trust_2: "Yahoo and iCloud: app password, read-only",
@@ -254,6 +256,7 @@ const strings = {
     cta_app2: "Essayer l’app",
     cta_app3: "Ouvrir l’app",
     cta_install: "📲 Installer l’application",
+    cta_android: "🤖 Installer sur Android",
     cta_mail: "support@donexto.com",
     trust_1: "Outlook et Hotmail : en ligne avec Microsoft",
     trust_2: "Yahoo et iCloud : mot de passe d’app, lecture seule",
@@ -372,6 +375,7 @@ const strings = {
     cta_app2: "Prova l’app",
     cta_app3: "Apri l’app",
     cta_install: "📲 Installa l’app",
+    cta_android: "🤖 Installa su Android",
     cta_mail: "support@donexto.com",
     trust_1: "Outlook e Hotmail: attivi con Microsoft",
     trust_2: "Yahoo e iCloud: password per l’app, sola lettura",
@@ -490,6 +494,7 @@ const strings = {
     cta_app2: "Provar a app",
     cta_app3: "Abrir a app",
     cta_install: "📲 Instalar o app",
+    cta_android: "🤖 Instalar no Android",
     cta_mail: "support@donexto.com",
     trust_1: "Outlook e Hotmail: ao vivo com a Microsoft",
     trust_2: "Yahoo e iCloud: palavra-passe de app, só leitura",
@@ -1065,3 +1070,18 @@ document.getElementById("waitForm")?.addEventListener("submit", async (event) =>
 });
 
 applyLang();
+
+// Android (incluye Huawei): un solo flujo de instalación, directo al APK nativo.
+(function () {
+  var ua = navigator.userAgent || "";
+  var isAndroid = /Android/i.test(ua) || /HarmonyOS/i.test(ua);
+  if (!isAndroid) return;
+  document.querySelectorAll('a.install[href*="instalar=1"]').forEach(function (a) {
+    a.setAttribute("href", "./instalar-android.html");
+    a.setAttribute("data-android-apk", "1");
+  });
+  document.querySelectorAll("[data-android-only-hide]").forEach(function (el) {
+    el.hidden = true;
+    el.style.display = "none";
+  });
+})();

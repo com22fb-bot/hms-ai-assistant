@@ -6,6 +6,8 @@ import {
   INSTALL_DISMISS_DAYS,
   INSTALL_DISMISS_KEY,
   bannerEligible,
+  ANDROID_APK_URL,
+  isNativeAndroidApp,
   installPlatform,
   wantsInstallInstructions,
   clearInstallDismissed,
@@ -219,7 +221,25 @@ test("el texto de 'ya instalada' indica dónde abrirla y el enlace de la bienven
   assert.match(copy, /Donexto ya está instalada en este dispositivo\. Ábrela desde tu escritorio o menú Inicio, o con el botón «Abrir en aplicación» de la barra de direcciones\./);
   assert.match(copy, /Donexto ya está instalada en este dispositivo\. Ábrela desde tu pantalla de inicio\./);
   const login = readFileSync(new URL("../../components/pwa/InstallLoginLink.tsx", import.meta.url), "utf8");
-  assert.match(login, /mode === "installed" \|\| \(checking && mode !== "prompt"\)/);
+  assert.match(login, /mode === "installed" \|\| \(checking && mode !== "prompt" && platform !== "android"\)/);
+  // Android: el enlace de la bienvenida descarga el APK nativo.
+  assert.match(login, /platform === "android"/);
+  assert.match(login, /ANDROID_APK_URL/);
   const banner = readFileSync(new URL("../../components/pwa/InstallBanner.tsx", import.meta.url), "utf8");
-  assert.match(banner, /checking && mode !== "prompt"/);
+  assert.match(banner, /checking && mode !== "prompt" && !androidApk/);
+  assert.match(banner, /android-apk-banner-button/);
+});
+
+test("Android: la instalación ofrece el APK nativo y no la nota negativa ni el menú de Chrome", () => {
+  const copy = readFileSync(new URL("./copy.ts", import.meta.url), "utf8");
+  assert.equal(ANDROID_APK_URL, "https://www.donexto.com/descargas/donexto-android.apk");
+  assert.match(copy, /Descarga e instala la app de Donexto para Android y Huawei en un toque\./);
+  assert.doesNotMatch(copy, /installNote/);
+  assert.doesNotMatch(copy, /no puede instalarse sola|cannot install itself/);
+  assert.doesNotMatch(copy, /En Android \(Chrome\)/);
+  assert.equal(isNativeAndroidApp("Mozilla/5.0 (Linux; Android 14) Chrome/130 DonextoAndroid/1.0.1"), true);
+  assert.equal(isNativeAndroidApp("Mozilla/5.0 (Linux; Android 14) Chrome/130"), false);
+  const body = readFileSync(new URL("../../components/pwa/InstallInstructions.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(body, /pwa-install-note/);
+  assert.match(body, /android-apk-settings-button/);
 });

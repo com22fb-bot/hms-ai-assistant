@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Mismo fondo que el manifest de la app web (#070A12). No cambia colores ni tema de Donexto. -->
+    <color name="donexto_background">#070A12</color>
+</resources>
