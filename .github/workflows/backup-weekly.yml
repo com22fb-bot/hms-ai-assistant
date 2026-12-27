@@ -58,7 +58,7 @@ jobs:
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
           sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17
           echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
-      - name: Respaldo (Git + BD + Auth + Storage + Cloudflare + Railway inventario) cifrado
+      - name: Respaldo (Git + BD + Auth + Storage + Bodies R2 + Cloudflare + Railway inventario) cifrado
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -89,6 +89,11 @@ jobs:
             python3 scripts/backup_storage.py dump "$W/storage_dump"
             python3 scripts/backup_storage.py verify "$W/storage_dump"
             tar -C "$W" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf "$W/storage.tar" storage_dump && rm -rf "$W/storage_dump"
+            # Bodies R2 (cuerpos de correo bajo bodies/, SOLO LECTURA) + manifiesto sha256
+            export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
+            python3 scripts/backup_r2_bodies.py dump "$W/bodies_dump" --bucket "$R2_BUCKET" --prefix bodies/ --endpoint-url "https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com"
+            python3 scripts/backup_r2_bodies.py verify "$W/bodies_dump"
+            tar -C "$W" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf "$W/bodies.tar" bodies_dump && rm -rf "$W/bodies_dump"
             python3 scripts/backup_auth_config.py dump "$W/auth_config.json"
             python3 scripts/backup_auth_config.py validate "$W/auth_config.json"
             pg_dump "$SUPABASE_DB_URL" -Fc --no-owner --no-privileges -f "$W/db.dump"
@@ -111,13 +116,49 @@ jobs:
             AWS_ACCESS_KEY_ID=$R2_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY=$R2_SECRET_ACCESS_KEY aws s3 cp "s3://$R2_BUCKET/weekly/$(basename $F)" "$F.chk" --endpoint-url "$EP" --only-show-errors
             echo "$SHA  $F.chk" | sha256sum -c --quiet
             mkdir -p "$RUNNER_TEMP/v" && gpg --batch -q --pinentry-mode loopback --passphrase-fd 3 -d "$F.chk" 3<<<"$BACKUP_PASSPHRASE" | tar -C "$RUNNER_TEMP/v" -xf -
-            (cd "$RUNNER_TEMP/v/$TS" && sha256sum -c --quiet SHA256SUMS && test -s repo.bundle && test -s storage.tar && test -s auth_config.json && test -s repo_main_sha.txt)
+            (cd "$RUNNER_TEMP/v/$TS" && sha256sum -c --quiet SHA256SUMS && test -s repo.bundle && test -s storage.tar && test -s bodies.tar && test -s auth_config.json && test -s repo_main_sha.txt)
             mkdir -p "$RUNNER_TEMP/v/st" && tar -C "$RUNNER_TEMP/v/st" -xf "$RUNNER_TEMP/v/$TS/storage.tar" && python3 scripts/backup_storage.py verify "$RUNNER_TEMP/v/st/storage_dump"
+            mkdir -p "$RUNNER_TEMP/v/bd" && tar -C "$RUNNER_TEMP/v/bd" -xf "$RUNNER_TEMP/v/$TS/bodies.tar" && python3 scripts/backup_r2_bodies.py verify "$RUNNER_TEMP/v/bd/bodies_dump"
             python3 scripts/backup_auth_config.py validate "$RUNNER_TEMP/v/$TS/auth_config.json"
             git bundle verify -q "$RUNNER_TEMP/v/$TS/repo.bundle"
             pg_restore -l "$W/db.dump" > /dev/null
             echo "OK $TS sha256=$SHA size=$(stat -c%s "$F")"
-            rm -rf "$RUNNER_TEMP/b" "$RUNNER_TEMP/v" "$F" "$F.chk"'
+            rm -rf "$RUNNER_TEMP/b" "$RUNNER_TEMP/v" "$F.chk"'   # $F se conserva para el paso del espejo
+      - name: Espejo → bucket R2 secundario (weekly/)
+        # Copia el .tar.gpg semanal ya verificado al bucket espejo y comprueba tamaño + sha256 con head-object.
+        # Credenciales: R2_MIRROR_ACCESS_KEY_ID / R2_MIRROR_SECRET_ACCESS_KEY si existen; si no, R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY.
+        # Si el espejo falla, el respaldo principal ya quedó guardado, pero el job falla (alerta) para que no pase inadvertido.
+        if: success()
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_MIRROR_ACCESS_KEY_ID: ${{ secrets.R2_MIRROR_ACCESS_KEY_ID }}
+          R2_MIRROR_SECRET_ACCESS_KEY: ${{ secrets.R2_MIRROR_SECRET_ACCESS_KEY }}
+          R2_MIRROR_BUCKET: ${{ vars.R2_MIRROR_BUCKET || 'donexto-backups-mirror' }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          export AWS_ACCESS_KEY_ID="${R2_MIRROR_ACCESS_KEY_ID:-$R2_ACCESS_KEY_ID}"
+          export AWS_SECRET_ACCESS_KEY="${R2_MIRROR_SECRET_ACCESS_KEY:-$R2_SECRET_ACCESS_KEY}"
+          EP="https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com"
+          M="$R2_MIRROR_BUCKET"
+          [ "$M" != "$R2_BUCKET" ] || { echo "ESPEJO FALLÓ: R2_MIRROR_BUCKET no puede ser el bucket principal $R2_BUCKET"; exit 1; }
+          fail() { echo "ESPEJO FALLÓ: $1 (bucket espejo $M). El respaldo principal en $R2_BUCKET sí quedó guardado."; exit 1; }
+          shopt -s nullglob; FS=("$RUNNER_TEMP"/donexto-weekly-*.tar.gpg); shopt -u nullglob
+          [ ${#FS[@]} = 1 ] || fail "se esperaba 1 archivo donexto-weekly-*.tar.gpg local y hay ${#FS[@]}"
+          F="${FS[0]}"; KEY="weekly/$(basename "$F")"
+          SRC_SHA=$(sha256sum "$F" | cut -d' ' -f1); SRC_SIZE=$(stat -c%s "$F")
+          aws s3api head-bucket --bucket "$M" --endpoint-url "$EP" >/dev/null 2>&1 \
+            || fail "no se puede acceder al bucket espejo (¿existe? ¿las credenciales tienen permiso sobre él?)"
+          for i in 1 2 3 4 5; do
+            aws s3 cp "$F" "s3://$M/$KEY" --endpoint-url "$EP" --metadata "sha256=$SRC_SHA" --only-show-errors && break
+            [ $i = 5 ] && fail "no se pudo subir $KEY tras 5 intentos"; echo "subida al espejo falló, reintento $i"; sleep $((i*20))
+          done
+          DST_SHA=$(aws s3api head-object --bucket "$M" --key "$KEY" --endpoint-url "$EP" --query 'Metadata.sha256' --output text) || fail "head-object de $KEY"
+          DST_SIZE=$(aws s3api head-object --bucket "$M" --key "$KEY" --endpoint-url "$EP" --query 'ContentLength' --output text) || fail "head-object de $KEY"
+          [ "$DST_SHA" = "$SRC_SHA" ] && [ "$DST_SIZE" = "$SRC_SIZE" ] || fail "sha256/tamaño distinto en $KEY"
+          echo "OK espejo $M/$KEY sha256=$SRC_SHA size=$SRC_SIZE"
+          rm -f "$F"
       - name: Alerta Slack #alertas
         if: failure()
         continue-on-error: true
