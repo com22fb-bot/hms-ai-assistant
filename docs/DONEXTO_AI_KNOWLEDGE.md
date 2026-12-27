@@ -2,15 +2,15 @@
 
 Generado desde `backend/app/services/donexto_knowledge.py`. No editar a mano: cambiar el módulo y regenerar con `cd backend && python -m app.services.donexto_knowledge --write-doc`.
 
-- Versión: `2026.12.27-2`
-- Huella SHA-256: `1a16d4660e6c10f2ab5232074f7362edcaa4402855fe649b790cd0a8f6b4e2f0`
+- Versión: `2026.12.27-3`
+- Huella SHA-256: `5d4244d92f9d6eedeec3b860217dbad2eda166179f57f83334ca7aef2bbcfb0b`
 - Dominios bancarios en catálogo: 267
 
 La capa de usuario final es lo único que se inyecta al asistente de usuario. La capa de ingeniería y crecimiento es solo para administración y nunca se mezcla con el chat de usuario.
 
 # Capa de usuario final
 
-BASE DE CONOCIMIENTO DONEXTO (usuario) · versión 2026.12.27-2
+BASE DE CONOCIMIENTO DONEXTO (usuario) · versión 2026.12.27-3
 
 ## Propósito y misión
 - Donexto (se pronuncia Do-NEX-to, «Do Next To…») es una capa de atención sobre el correo personal: sube lo siguiente que sí importa y calla el ruido.
@@ -83,15 +83,12 @@ BASE DE CONOCIMIENTO DONEXTO (usuario) · versión 2026.12.27-2
 - Latinoamérica: BAC Credomatic (bac.net, baccredomatic.com); BBVA Argentina (bbva.com.ar); BBVA Colombia (bbva.com.co); BBVA Perú (bbva.pe); BCI (bci.cl); BCP (viabcp.com); Banco Agrícola (bancoagricola.com); Banco Estado (bancoestado.cl); Banco Galicia (bancogalicia.com, galicia.ar, galingalicia.com); Banco General (bgeneral.com); Banco Guayaquil (bancoguayaquil.com); Banco Industrial (bi.com.gt); Banco Macro (macro.com.ar); Banco Nacional de Costa Rica (bncr.fi.cr); Banco Pichincha (pichincha.com); Banco Popular Dominicano (popularenlinea.com); Banco de Bogotá (bancodebogota.com); Banco de Chile (bancochile.cl); Banco do Brasil (bb.com.br); Bancolombia (bancolombia.com, bancolombia.com.co); Banesco (banesco.com); Banistmo (banistmo.com); Banreservas (banreservas.com); Banrural (banrural.com.gt); Bradesco (bradesco.com.br); C6 Bank (c6bank.com.br); Caixa Econômica (caixa.gov.br); Davivienda (davivienda.com); Ficohsa (ficohsa.com); Inter (bancointer.com.br); Interbank (interbank.pe); Itaú (itau.com.br); Itaú Chile (itau.cl); Mercado Pago (mercadopago.com, mercadopago.com.ar); Mercantil (mercantilbanco.com); Nequi (nequi.com.co); Nubank (nu.com.br, nubank.com.br); PicPay (picpay.com); Promerica (promerica.com, promerica.gt); Santander Argentina (santander.com.ar); Santander Brasil (santander.com.br); Santander Chile (santander.cl); Scotiabank Perú (scotiabank.com.pe); Ualá (uala.com.ar).
 - Global: Mastercard (mastercard.com); Visa (visa.com); Wise (transferwise.com, wise.com).
 
-## Reglas para detectar casos con evidencia sostenida
-- Orden de evidencia: 1) dominio real del remitente (dirección analizada sin ambigüedad; el nombre visible no fabrica la marca), 2) intención del mensaje (qué pide o informa), 3) evidencia en el texto y en los nombres de adjuntos.
-- Si el dominio del remitente pertenece al catálogo bancario o financiero, el correo es de banco/finanzas (Dinero), incluidos subdominios como los de encuestas del banco, sin importar palabras sueltas del asunto.
-- Una palabra suelta nunca decide sola la categoría. «Salud» dentro del nombre del titular o de la cuenta (por ejemplo en el asunto de una encuesta bancaria) no convierte el correo en Salud.
-- El verbo «envío» («Envío mi declaración…») no significa paquetería: Pedidos exige evidencia de compra o envío (pedido, número de rastreo, paquete, guía, entrega) o un remitente de comercio o paquetería.
-- Salud exige evidencia sostenida: cita médica, consulta, hospital, farmacia, laboratorio, receta, resultados, o un remitente de salud.
-- Las ofertas del mismo banco o tienda son Publicidad, no un aviso de cargo; un código de verificación o inicio de sesión nuevo es aviso de seguridad aunque venga de una red social.
-- Si la evidencia no alcanza o se contradice, la categoría es Otros o Revisión humana con confianza baja; Donexto no inventa.
-- La salida al detectar un caso debe citar la evidencia usada (dominio, frase o adjunto) y una confianza entre 0 y 1.
+## Categorización de correos
+- Donexto categoriza los correos en sus categorías estandarizadas y detecta los casos reales que piden algo del usuario: cargos y pagos, pedidos, alertas de seguridad, familia y pendientes.
+- Un correo de un banco o institución financiera se ubica en Dinero, aunque el asunto tenga palabras sueltas como «Salud» por el nombre del titular.
+- Pedidos reúne compras, envíos y entregas; escribir «envío» como verbo («Envío mi declaración…») no hace que un correo sea un pedido.
+- Si Donexto no tiene claro dónde va un correo, lo deja en Otros o para revisión, y el usuario puede corregirlo.
+- Categorías personalizadas: la idea es que el usuario pueda crear sus propias categorías y meter en ellas los correos que juzgue convenientes. Hoy la app todavía no tiene la opción de crear categorías nuevas.
 
 ## Descarga de correo (IMAP y demás proveedores)
 - Caminos de descarga: Gmail API, Gmail IMAP, Yahoo IMAP, iCloud IMAP y Microsoft Graph. Todos son de solo lectura.
@@ -127,7 +124,7 @@ BASE DE CONOCIMIENTO DONEXTO (usuario) · versión 2026.12.27-2
 
 # Capa de ingeniería y crecimiento (solo admin / modo dev)
 
-PERFIL DE INGENIERÍA DONEXTO · versión 2026.12.27-2
+PERFIL DE INGENIERÍA DONEXTO · versión 2026.12.27-3
 
 ## Mapa de arquitectura
 - Backend: FastAPI en Railway (Dockerfile en la raíz; Root Directory vacío). Routers en backend/app/api, servicios en backend/app/services.
@@ -243,6 +240,16 @@ PERFIL DE INGENIERÍA DONEXTO · versión 2026.12.27-2
 - Esquemas versionables en donexto_admin_console_contract.py para: salud/CPU/base de datos, anomalías e intrusiones, cobertura de agendas con avisos y canal de chat/voz de administrador.
 - Detrás de DONEXTO_ADMIN_CONSOLE_CONTRACTS_ENABLED (apagada por defecto). Solo definen la forma de los datos; no monitorean, no graban voz ni envían avisos.
 - La interfaz de administración (chat y voz) se definirá después con Héctor.
+
+## Reglas internas para detectar casos con evidencia sostenida
+- Orden de evidencia: 1) dominio real del remitente (dirección analizada sin ambigüedad; el nombre visible no fabrica la marca), 2) intención del mensaje (qué pide o informa), 3) evidencia en el texto y en los nombres de adjuntos.
+- Si el dominio del remitente pertenece al catálogo bancario o financiero, el correo es de banco/finanzas (Dinero), incluidos subdominios como los de encuestas del banco, sin importar palabras sueltas del asunto.
+- Una palabra suelta nunca decide sola la categoría. «Salud» dentro del nombre del titular o de la cuenta (por ejemplo en el asunto de una encuesta bancaria) no convierte el correo en Salud.
+- El verbo «envío» («Envío mi declaración…») no significa paquetería: Pedidos exige evidencia de compra o envío (pedido, número de rastreo, paquete, guía, entrega) o un remitente de comercio o paquetería.
+- Salud exige evidencia sostenida: cita médica, consulta, hospital, farmacia, laboratorio, receta, resultados, o un remitente de salud.
+- Las ofertas del mismo banco o tienda son Publicidad, no un aviso de cargo; un código de verificación o inicio de sesión nuevo es aviso de seguridad aunque venga de una red social.
+- Si la evidencia no alcanza o se contradice, la categoría es Otros o Revisión humana con confianza baja; Donexto no inventa.
+- La salida al detectar un caso debe citar la evidencia usada (dominio, frase o adjunto) y una confianza entre 0 y 1.
 
 ## Crecimiento · Publicidad digital, redes sociales y captación
 - Objetivo: captar usuarios para Donexto con mensajes fieles al producto (atención sobre el correo, solo lectura, no es otra bandeja), sin prometer funciones que no existen ni fechas de tiendas de apps.

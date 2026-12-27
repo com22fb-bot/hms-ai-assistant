@@ -27,7 +27,7 @@ from typing import Any
 
 from app.services.classification_catalog.banks import BANKS
 
-KNOWLEDGE_VERSION = "2026.12.27-2"
+KNOWLEDGE_VERSION = "2026.12.27-3"
 
 USER_AUDIENCE = "user"
 ENGINEERING_AUDIENCE = "engineering"
@@ -133,16 +133,13 @@ USER_SECTIONS: dict[str, dict[str, Any]] = {
         ],
     },
     "classification_rules": {
-        "title": "Reglas para detectar casos con evidencia sostenida",
+        "title": "Categorización de correos",
         "lines": [
-            "Orden de evidencia: 1) dominio real del remitente (dirección analizada sin ambigüedad; el nombre visible no fabrica la marca), 2) intención del mensaje (qué pide o informa), 3) evidencia en el texto y en los nombres de adjuntos.",
-            "Si el dominio del remitente pertenece al catálogo bancario o financiero, el correo es de banco/finanzas (Dinero), incluidos subdominios como los de encuestas del banco, sin importar palabras sueltas del asunto.",
-            "Una palabra suelta nunca decide sola la categoría. «Salud» dentro del nombre del titular o de la cuenta (por ejemplo en el asunto de una encuesta bancaria) no convierte el correo en Salud.",
-            "El verbo «envío» («Envío mi declaración…») no significa paquetería: Pedidos exige evidencia de compra o envío (pedido, número de rastreo, paquete, guía, entrega) o un remitente de comercio o paquetería.",
-            "Salud exige evidencia sostenida: cita médica, consulta, hospital, farmacia, laboratorio, receta, resultados, o un remitente de salud.",
-            "Las ofertas del mismo banco o tienda son Publicidad, no un aviso de cargo; un código de verificación o inicio de sesión nuevo es aviso de seguridad aunque venga de una red social.",
-            "Si la evidencia no alcanza o se contradice, la categoría es Otros o Revisión humana con confianza baja; Donexto no inventa.",
-            "La salida al detectar un caso debe citar la evidencia usada (dominio, frase o adjunto) y una confianza entre 0 y 1.",
+            "Donexto categoriza los correos en sus categorías estandarizadas y detecta los casos reales que piden algo del usuario: cargos y pagos, pedidos, alertas de seguridad, familia y pendientes.",
+            "Un correo de un banco o institución financiera se ubica en Dinero, aunque el asunto tenga palabras sueltas como «Salud» por el nombre del titular.",
+            "Pedidos reúne compras, envíos y entregas; escribir «envío» como verbo («Envío mi declaración…») no hace que un correo sea un pedido.",
+            "Si Donexto no tiene claro dónde va un correo, lo deja en Otros o para revisión, y el usuario puede corregirlo.",
+            "Categorías personalizadas: la idea es que el usuario pueda crear sus propias categorías y meter en ellas los correos que juzgue convenientes. Hoy la app todavía no tiene la opción de crear categorías nuevas.",
         ],
     },
     "imap": {
@@ -381,6 +378,19 @@ ENGINEERING_SECTIONS: dict[str, dict[str, Any]] = {
             "La interfaz de administración (chat y voz) se definirá después con Héctor.",
         ],
     },
+    "classification_evidence": {
+        "title": "Reglas internas para detectar casos con evidencia sostenida",
+        "lines": [
+            "Orden de evidencia: 1) dominio real del remitente (dirección analizada sin ambigüedad; el nombre visible no fabrica la marca), 2) intención del mensaje (qué pide o informa), 3) evidencia en el texto y en los nombres de adjuntos.",
+            "Si el dominio del remitente pertenece al catálogo bancario o financiero, el correo es de banco/finanzas (Dinero), incluidos subdominios como los de encuestas del banco, sin importar palabras sueltas del asunto.",
+            "Una palabra suelta nunca decide sola la categoría. «Salud» dentro del nombre del titular o de la cuenta (por ejemplo en el asunto de una encuesta bancaria) no convierte el correo en Salud.",
+            "El verbo «envío» («Envío mi declaración…») no significa paquetería: Pedidos exige evidencia de compra o envío (pedido, número de rastreo, paquete, guía, entrega) o un remitente de comercio o paquetería.",
+            "Salud exige evidencia sostenida: cita médica, consulta, hospital, farmacia, laboratorio, receta, resultados, o un remitente de salud.",
+            "Las ofertas del mismo banco o tienda son Publicidad, no un aviso de cargo; un código de verificación o inicio de sesión nuevo es aviso de seguridad aunque venga de una red social.",
+            "Si la evidencia no alcanza o se contradice, la categoría es Otros o Revisión humana con confianza baja; Donexto no inventa.",
+            "La salida al detectar un caso debe citar la evidencia usada (dominio, frase o adjunto) y una confianza entre 0 y 1.",
+        ],
+    },
     "growth_marketing": {
         "title": "Crecimiento · Publicidad digital, redes sociales y captación",
         "lines": [
@@ -431,6 +441,7 @@ ENGINEERING_SECTION_ORDER = (
     "specialization_mail_apis",
     "specialization_payments",
     "admin_console_contracts",
+    "classification_evidence",
     "growth_marketing",
     "model_registry",
     "web_research",
@@ -527,7 +538,7 @@ def knowledge_for(audience: str) -> str:
 
 def classification_rules_text() -> str:
     """Reglas de clasificación exportables para el modelo de inteligencia."""
-    rules = USER_SECTIONS["classification_rules"]
+    rules = ENGINEERING_SECTIONS["classification_evidence"]
     cats = USER_SECTIONS["categories"]
     return "\n".join(
         [f"REGLAS DE CLASIFICACIÓN DONEXTO · versión {KNOWLEDGE_VERSION}"]

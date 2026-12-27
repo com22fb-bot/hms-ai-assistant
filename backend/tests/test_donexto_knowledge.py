@@ -47,7 +47,7 @@ class VersionAndCoverageTests(unittest.TestCase):
             "Categorías y áreas de vida", "Salud", "Pedidos", "Seguridad",
             "Catálogo de dominios bancarios", "banamex.com",
             "chase.com", "rbc.com", "bbva.es",
-            "Reglas para detectar casos con evidencia sostenida", "palabra suelta", "«envío»",
+            "Categorización de correos", "palabras sueltas", "«envío»",
             "Descarga de correo (IMAP", "más reciente a lo más antiguo", "exclusiones",
             "Adjuntos", "bajo demanda", "capacidad prevista",
             "Búsqueda", "acentos",
@@ -65,8 +65,11 @@ class VersionAndCoverageTests(unittest.TestCase):
 class UserLanguageTests(unittest.TestCase):
     def test_user_context_has_no_internal_jargon(self) -> None:
         user = knowledge.user_knowledge_text()
-        self.assertIsNone(re.search(r"\b[RN][123]\b", user))
-        self.assertIsNone(re.search(r"(?i)clasifica", user))
+        self.assertIsNone(re.search(r"\b[RN][1-4]\b", user))
+        self.assertIsNone(re.search(r"\d+(?:[.,]\d+)?\s?%", user))
+        self.assertIsNone(re.search(r"(?i)confianza|confidence|entre 0 y 1", user))
+        for needle in ("categoriza", "categorías estandarizadas", "Categorías personalizadas"):
+            self.assertIn(needle, user, needle)
         for needle in ("casos reales", "Cómo avisa", "Instalar en Android", "Cómo se conecta"):
             self.assertIn(needle, user, needle)
 
