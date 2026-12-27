@@ -265,7 +265,7 @@ def _icloud_secret(account: dict[str, Any]) -> tuple[str, str]:
     ) or {}
     secret = str(stored.get("access_token") or "")
     if not email or not secret or not stored_icloud_uses_app_password(stored):
-        label = "Gmail" if _app_password_provider(account) == "gmail_imap" else "iCloud"
+        label = {"gmail_imap": "Gmail", "aol": "AOL Mail"}.get(_app_password_provider(account), "iCloud")
         raise IcloudImapError(
             f"Vuelve a conectar {label}. Donexto ya no tiene la contraseña de app.",
             code="icloud_credentials_missing",

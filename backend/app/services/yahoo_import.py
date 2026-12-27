@@ -91,6 +91,10 @@ def _prepare_imap_secret(
         from app.services.gmail_imap import normalize_gmail_app_password
 
         return clean, normalize_gmail_app_password(secret)
+    if mailbox_provider == "aol":
+        from app.services.aol_imap import normalize_aol_app_password
+
+        return clean, normalize_aol_app_password(secret)
     if not oauth:
         return clean, normalize_yahoo_app_password(secret)
     return clean, secret
@@ -112,6 +116,10 @@ def _open_mailbox_client(
         from app.services.gmail_imap import open_gmail_imap_client
 
         return open_gmail_imap_client(address, secret, timeout=timeout)
+    if mailbox_provider == "aol":
+        from app.services.aol_imap import open_aol_client
+
+        return open_aol_client(address, secret, timeout=timeout)
     return _open_yahoo_client(address, secret, timeout=timeout, oauth=oauth)
 
 
@@ -313,6 +321,10 @@ def _provider_read_error(mailbox_provider: str, message: str) -> Exception:
         from app.services.gmail_imap import GmailImapError
 
         return GmailImapError(message, code="imap_failed")
+    if mailbox_provider == "aol":
+        from app.services.aol_imap import AolImapError
+
+        return AolImapError(message, code="imap_failed")
     return YahooImapError(message, code="imap_failed")
 
 
@@ -321,6 +333,8 @@ def _provider_label(mailbox_provider: str) -> str:
         return "iCloud"
     if mailbox_provider == "gmail_imap":
         return "Gmail"
+    if mailbox_provider == "aol":
+        return "AOL Mail"
     return "Yahoo"
 
 

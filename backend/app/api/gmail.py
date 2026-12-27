@@ -122,6 +122,38 @@ def create_gmail_router(
             messages = [GmailMessage.model_validate(item) for item in raw_messages]
             return GmailMessagesResponse(total=len(messages), messages=messages)
 
+        if provider == "aol":
+            from app.services.aol_imap import AolImapError, list_aol_messages
+
+            credentials = oauth_storage.get_credentials(str(account["id"]))
+            address = str(account.get("email") or "").strip()
+            secret = str((credentials or {}).get("access_token") or "")
+            if not address or not secret or not stored_icloud_uses_app_password(credentials):
+                raise HTTPException(
+                    status_code=401,
+                    detail={
+                        "status": "aol_credentials_missing",
+                        "code": "aol_credentials_missing",
+                        "message": (
+                            "Vuelve a conectar AOL Mail. Donexto ya no tiene "
+                            "la contraseña de aplicación."
+                        ),
+                    },
+                )
+            try:
+                raw_messages = list_aol_messages(address, secret, max_results=limit)
+            except AolImapError as error:
+                raise HTTPException(
+                    status_code=400,
+                    detail={
+                        "status": "aol_read_failed",
+                        "code": error.code,
+                        "message": str(error),
+                    },
+                ) from error
+            messages = [GmailMessage.model_validate(item) for item in raw_messages]
+            return GmailMessagesResponse(total=len(messages), messages=messages)
+
         if provider in ("yahoo", "imap"):
             credentials = oauth_storage.get_credentials(str(account["id"]))
             try:

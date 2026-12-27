@@ -447,8 +447,8 @@ def get_google_connection_status() -> GoogleConnectionStatus:
             mail_read_available=settings.yahoo_mail_read_enabled,
         )
 
-    if provider in ("icloud", "gmail_imap"):
-        label = "Gmail" if provider == "gmail_imap" else "iCloud"
+    if provider in ("icloud", "gmail_imap", "aol"):
+        label = {"gmail_imap": "Gmail", "aol": "AOL Mail"}.get(provider, "iCloud")
         has_secret = bool(credentials and credentials.get("access_token"))
         metadata = (credentials or {}).get("metadata") or {}
         app_password_auth = (

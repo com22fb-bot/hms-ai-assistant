@@ -62,6 +62,7 @@ _PROVIDER_MAP = {
     "microsoft": "microsoft",
     "outlook": "microsoft",
     "icloud": "other",
+    "aol": "other",
     "imap": "other",
 }
 
@@ -456,6 +457,10 @@ def _default_verifier(source_provider: str, email: str, secret: str) -> str:
         from app.services.icloud_imap import verify_icloud_login
 
         return verify_icloud_login(email, secret)
+    if source_provider == "aol":
+        from app.services.aol_imap import verify_aol_login
+
+        return verify_aol_login(email, secret)
     raise VaultError("vault_provider_not_supported")
 
 

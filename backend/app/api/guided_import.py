@@ -77,6 +77,10 @@ def _yahoo_secret(account: dict[str, Any]) -> tuple[str, str, bool]:
         ) from error
 
 
+def _app_password_label(account: dict[str, Any]) -> str:
+    return {"gmail_imap": "Gmail", "aol": "AOL Mail"}.get(_app_password_provider(account), "iCloud")
+
+
 def _icloud_secret(account: dict[str, Any]) -> tuple[str, str]:
     credentials = oauth_storage.get_credentials(str(account["id"]))
     secret = str((credentials or {}).get("access_token") or "")
@@ -88,7 +92,7 @@ def _icloud_secret(account: dict[str, Any]) -> tuple[str, str]:
                 "status": "icloud_required",
                 "code": "icloud_credentials_missing",
                 "message": (
-                    f"Vuelve a conectar {'Gmail' if _app_password_provider(account) == 'gmail_imap' else 'iCloud'}. "
+                    f"Vuelve a conectar {_app_password_label(account)}. "
                     "Donexto ya no tiene la contraseña de app."
                 ),
             },

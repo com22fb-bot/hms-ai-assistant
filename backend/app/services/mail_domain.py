@@ -17,14 +17,17 @@ from typing import Callable
 
 from app.services.microsoft_domains import MICROSOFT_MAIL_DOMAINS
 from app.services.yahoo_domains import YAHOO_MAIL_DOMAINS
+from app.services.imap_provider import AOL_IMAP
 
 GMAIL_MAIL_DOMAINS = ("gmail.com", "googlemail.com")
 APPLE_MAIL_DOMAINS = ("icloud.com", "me.com", "mac.com")
+# AOL Mail por IMAP con contraseña de aplicación (misma lista que AOL_IMAP).
+AOL_MAIL_DOMAINS = AOL_IMAP.domains
 
 # Microsoft y Gmail por OAuth de solo lectura. Yahoo e iCloud por IMAP
 # con contraseña de app. Gmail avisa que Google aún no verificó la app.
 ACTIVE_OPTIONS_TEXT = (
-    "Outlook, Hotmail, Live, MSN, Microsoft 365, Gmail, Yahoo e iCloud"
+    "Outlook, Hotmail, Live, MSN, Microsoft 365, Gmail, Yahoo, iCloud y AOL Mail"
 )
 PENDING_OPTIONS_TEXT = "Otros servidores de empresa"
 
@@ -76,6 +79,7 @@ def _roots_for(*groups: tuple[str, ...]) -> tuple[str, ...]:
 KNOWN_ACTIVE_DOMAINS = _roots_for(
     MICROSOFT_MAIL_DOMAINS,
     APPLE_MAIL_DOMAINS,
+    AOL_MAIL_DOMAINS,
     GMAIL_MAIL_DOMAINS,
     YAHOO_MAIL_DOMAINS,
 )
@@ -124,6 +128,8 @@ def provider_for_domain(domain: str) -> str:
         return "hotmail"
     if _matches(domain, APPLE_MAIL_DOMAINS):
         return "apple"
+    if _matches(domain, AOL_MAIL_DOMAINS):
+        return "aol"
     return "other"
 
 
@@ -460,7 +466,7 @@ def classify_mail_domain(
             message=message_for_missing(),
         )
 
-    if provider in {"hotmail", "apple", "gmail", "yahoo"}:
+    if provider in {"hotmail", "apple", "gmail", "yahoo", "aol"}:
         return DomainVerdict(
             email=clean,
             domain=domain,

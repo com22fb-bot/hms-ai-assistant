@@ -13,7 +13,8 @@ export type AuthGateNext =
   | "icloud_unavailable"
   | "icloud_connect"
   | "yahoo_connect"
-  | "gmail_notice";
+  | "gmail_notice"
+  | "aol_connect";
 
 export type AuthGateOAuth = "google" | "azure" | "apple" | "yahoo";
 
@@ -60,6 +61,9 @@ export function gateNextAfterResolve(
     || next === "coming_soon_icloud"
   ) {
     return "icloud_connect";
+  }
+  if (provider === "aol" || next === "aol_imap") {
+    return "aol_connect";
   }
   if (
     provider === "yahoo"

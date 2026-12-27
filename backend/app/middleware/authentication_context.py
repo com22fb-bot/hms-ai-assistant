@@ -44,6 +44,7 @@ _PROTECTED_PREFIXES = (
     "/auth/microsoft",
     "/auth/icloud",
     "/auth/gmail-imap",
+    "/auth/aol",
 )
 
 _PUBLIC_PATHS = {
@@ -66,6 +67,8 @@ _PUBLIC_PATHS = {
     "/auth/icloud/connect",
     # Gmail por IMAP: el LOGIN con contraseña de aplicación es la prueba.
     "/auth/gmail-imap/connect",
+    # AOL Mail por IMAP: el LOGIN con contraseña de aplicación es la prueba.
+    "/auth/aol/connect",
     # Email click may open a browser with no OAuth session. The token_hash
     # is the proof; the handler rejects calls that do not carry it.
     "/identity/confirm-donexto",

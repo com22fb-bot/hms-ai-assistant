@@ -13,6 +13,7 @@ const PROVIDER_NAMES: Record<string, string> = {
   imap: "Yahoo",
   icloud: "iCloud",
   gmail_imap: "Gmail",
+  aol: "AOL Mail",
 };
 
 export function reauthPrompt(status: ReauthStatus): { title: string; detail: string } | null {

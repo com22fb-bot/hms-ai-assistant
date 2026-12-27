@@ -21,7 +21,7 @@ from app.services.yahoo_session import auth_user_exists
 router = APIRouter(prefix="/auth/login", tags=["Login"])
 logger = logging.getLogger(__name__)
 
-ACTIVE_OPTIONS = ["hotmail", "apple", "gmail", "yahoo"]
+ACTIVE_OPTIONS = ["hotmail", "apple", "gmail", "yahoo", "aol"]
 PENDING_OPTIONS: list[str] = []
 ACCOUNT_EXISTS_NEXT = frozenset(
     {
@@ -65,6 +65,7 @@ def next_for_existing(provider: str) -> str:
         "yahoo": "yahoo_imap",
         "hotmail": "azure_oauth",
         "apple": "icloud_imap",
+        "aol": "aol_imap",
     }.get(provider, "waitlist")
 
 
@@ -117,6 +118,9 @@ def resolve_login(payload: LoginResolveRequest, request: Request) -> dict[str, o
     elif verdict.status == "active" and verdict.provider == "apple":
         nxt = "icloud_imap"
         message = ""
+    elif verdict.status == "active" and verdict.provider == "aol":
+        nxt = "aol_imap"
+        message = ""
     elif verdict.status == "active" and verdict.provider == "yahoo":
         nxt = "yahoo_imap"
         message = ""
@@ -147,7 +151,7 @@ def resolve_login(payload: LoginResolveRequest, request: Request) -> dict[str, o
         "email_code_available": email_code,
         "active_options": ACTIVE_OPTIONS,
         "pending_options": PENDING_OPTIONS,
-        "read_available": verdict.provider in {"hotmail", "apple", "gmail", "yahoo"}
+        "read_available": verdict.provider in {"hotmail", "apple", "gmail", "yahoo", "aol"}
         and verdict.status == "active",
     }
 

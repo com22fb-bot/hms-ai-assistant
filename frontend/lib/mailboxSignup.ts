@@ -6,13 +6,14 @@
  * Hotmail/Outlook/M365 → Azure.
  */
 
-export type MailboxConnectMode = "gmail" | "yahoo" | "microsoft" | "icloud" | "choose";
+export type MailboxConnectMode = "gmail" | "yahoo" | "microsoft" | "icloud" | "aol" | "choose";
 
 export type MailboxSignupProvider =
   | "gmail"
   | "yahoo"
   | "hotmail"
   | "apple"
+  | "aol"
   | "other";
 
 const GMAIL_DOMAINS = ["gmail.com", "googlemail.com"];
@@ -41,6 +42,20 @@ export const MICROSOFT_LOGIN_DOMAINS = [
 const HOTMAIL_DOMAINS = [...MICROSOFT_LOGIN_DOMAINS];
 
 const APPLE_DOMAINS = ["icloud.com", "me.com", "mac.com"];
+
+// AOL Mail por IMAP con contraseña de aplicación (imap.aol.com:993).
+// Los dominios de Yahoo siguen en YAHOO_DOMAINS.
+export const AOL_MAIL_DOMAINS = [
+  "aol.com",
+  "aim.com",
+  "verizon.net",
+  "netscape.net",
+  "netscape.com",
+  "cs.com",
+  "compuserve.com",
+  "aol.co.uk",
+  "aol.ca",
+];
 
 function emailDomain(email: string): string {
   const at = email.trim().toLowerCase().lastIndexOf("@");
@@ -75,6 +90,9 @@ export function resolveMailboxProviderFromEmail(
   if (matchesDomain(domain, APPLE_DOMAINS)) {
     return "apple";
   }
+  if (matchesDomain(domain, AOL_MAIL_DOMAINS)) {
+    return "aol";
+  }
   return "other";
 }
 
@@ -103,6 +121,7 @@ const KNOWN_DOMAINS = [
   ...YAHOO_DOMAINS,
   ...HOTMAIL_DOMAINS,
   ...APPLE_DOMAINS,
+  ...AOL_MAIL_DOMAINS,
 ];
 
 export function suggestKnownMailbox(email: string): string | null {
@@ -145,6 +164,7 @@ export function isKnownActiveMailbox(email: string): boolean {
     || provider === "apple"
     || provider === "gmail"
     || provider === "yahoo"
+    || provider === "aol"
   );
 }
 
@@ -181,6 +201,9 @@ export function mailboxConnectModeFromEmail(
   }
   if (provider === "apple") {
     return "icloud";
+  }
+  if (provider === "aol") {
+    return "aol";
   }
   return "choose";
 }
