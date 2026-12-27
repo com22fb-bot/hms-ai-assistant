@@ -63,9 +63,41 @@ const FALLBACK_TONES = {
       { start: 0.165, midi: 76, amplitude: 0.82, attack: 0.007, decay: 0.11, sustain: 0.05, release: 0.25 },
     ],
   },
+  sello_a: {
+    duration: 0.88,
+    partials: [[1, 1, 0], [2, 0.16, 6], [3.98, 0.07, 16]],
+    notes: [
+      { start: 0, midi: 81, amplitude: 0.9, attack: 0.008, decay: 0.14, sustain: 0.15, release: 0.16 },
+      { start: 0.165, midi: 76, amplitude: 0.9, attack: 0.008, decay: 0.2, sustain: 0.2, release: 0.16 },
+      { start: 0.43, midi: 85, amplitude: 0.25, attack: 0.006, decay: 0.065, sustain: 0.1, release: 0.16 },
+      { start: 0.515, midi: 88, amplitude: 0.23, attack: 0.006, decay: 0.1, sustain: 0.08, release: 0.16 },
+    ],
+  },
+  sello_b: {
+    duration: 0.92,
+    partials: [[1, 1, 0], [2, 0.16, 6], [3.98, 0.07, 16]],
+    notes: [
+      { start: 0, midi: 81, amplitude: 0.86, attack: 0.008, decay: 0.12, sustain: 0.12, release: 0.16 },
+      { start: 0.145, midi: 76, amplitude: 0.88, attack: 0.008, decay: 0.13, sustain: 0.14, release: 0.16 },
+      { start: 0.31, midi: 81, amplitude: 0.82, attack: 0.008, decay: 0.23, sustain: 0.2, release: 0.16 },
+      { start: 0.335, midi: 85, amplitude: 0.2, attack: 0.008, decay: 0.2, sustain: 0.1, release: 0.16 },
+      { start: 0.46, midi: 88, amplitude: 0.13, attack: 0.008, decay: 0.13, sustain: 0.06, release: 0.16 },
+    ],
+  },
+  sello_c: {
+    duration: 0.94,
+    partials: [[1, 1, 0], [2, 0.16, 6], [3.98, 0.07, 16]],
+    notes: [
+      { start: 0, midi: 81, amplitude: 0.92, attack: 0.008, decay: 0.13, sustain: 0.18, release: 0.16 },
+      { start: 0.17, midi: 76, amplitude: 0.94, attack: 0.008, decay: 0.16, sustain: 0.2, release: 0.16 },
+      { start: 0.35, midi: 81, amplitude: 0.34, attack: 0.008, decay: 0.15, sustain: 0.1, release: 0.16 },
+      { start: 0.46, midi: 85, amplitude: 0.3, attack: 0.008, decay: 0.16, sustain: 0.1, release: 0.16 },
+      { start: 0.57, midi: 88, amplitude: 0.25, attack: 0.008, decay: 0.15, sustain: 0.08, release: 0.16 },
+    ],
+  },
 } satisfies Record<string, Tone>;
 
-export const ACTIVE_ALERT_TONE: keyof typeof FALLBACK_TONES = "cristal";
+export const ACTIVE_ALERT_TONE: keyof typeof FALLBACK_TONES = "sello_a";
 
 let fallbackContext: AudioContext | null = null;
 let fallbackBuffer: AudioBuffer | null = null;

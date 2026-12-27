@@ -5,15 +5,18 @@ Solo usa ondas matemáticas: no contiene muestras ni grabaciones de terceros.
 Requiere numpy, scipy y ffmpeg.
 
 Desde la raíz del repositorio:
-  python frontend/scripts/generate-alert-sounds.py --tone 1 --install
-  python frontend/scripts/generate-alert-sounds.py --tone 2 --install
-  python frontend/scripts/generate-alert-sounds.py --tone 3 --install
+  python3 frontend/scripts/generate-alert-sounds.py --tone 3A --install
+  python3 frontend/scripts/generate-alert-sounds.py --tone 1 --install
+  python3 frontend/scripts/generate-alert-sounds.py --tone 2 --install
+  python3 frontend/scripts/generate-alert-sounds.py --tone 3 --install
 
 1 = Cristal, 2 = Brisa, 3 = Pulso.
+3A = Pulso Bot, 3B = Nexto Chime, 3C = Pulso Oro.
 """
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
 import shutil
@@ -151,6 +154,9 @@ TONES = {
     1: ("donexto-tono-1-cristal", "cristal"),
     2: ("donexto-tono-2-brisa", "brisa"),
     3: ("donexto-tono-3-pulso", "pulso"),
+    "3A": ("donexto-sello-3A-pulso-bot", "sello_a"),
+    "3B": ("donexto-sello-3B-nexto-chime", "sello_b"),
+    "3C": ("donexto-sello-3C-pulso-oro", "sello_c"),
 }
 
 
@@ -162,7 +168,7 @@ def replace_once(path: Path, pattern: str, replacement: str) -> None:
     path.write_text(updated, encoding="utf-8")
 
 
-def install(repo: Path, tone: int, chosen: Path, wav: Path) -> None:
+def install(repo: Path, tone, chosen: Path, wav: Path) -> None:
     _, key = TONES[tone]
     public = repo / "frontend" / "public" / "sounds"
     raw = repo / "mobile" / "android-native" / "app" / "src" / "main" / "res" / "raw"
@@ -179,7 +185,7 @@ def install(repo: Path, tone: int, chosen: Path, wav: Path) -> None:
 
     replace_once(
         repo / "frontend" / "lib" / "nucleo" / "speech.ts",
-        r'(export const ACTIVE_ALERT_TONE: keyof typeof FALLBACK_TONES = ")[a-z]+(";)',
+        r'(export const ACTIVE_ALERT_TONE: keyof typeof FALLBACK_TONES = ")[a-z0-9_]+(";)',
         rf"\g<1>{key}\g<2>",
     )
     replace_once(
@@ -189,14 +195,27 @@ def install(repo: Path, tone: int, chosen: Path, wav: Path) -> None:
     )
 
 
+def parse_tone(value: str):
+    value = value.upper()
+    return int(value) if value.isdigit() else value
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--out", type=Path, default=None, help="Carpeta donde guardar las tres propuestas.")
-    p.add_argument("--tone", type=int, choices=sorted(TONES), default=1)
+    p.add_argument("--tone", type=parse_tone, choices=list(TONES), default="3A")
     p.add_argument("--install", action="store_true", help="Instala el tono elegido en la web y en Android.")
     p.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
     args = p.parse_args()
-    sounds = proposals()
+    if args.tone in (1, 2, 3):
+        sounds = proposals()
+    else:
+        spec = importlib.util.spec_from_file_location(
+            "donexto_signature_sounds", Path(__file__).with_name("generate-signature-sounds.py")
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        sounds = module.make()
     with tempfile.TemporaryDirectory() as tmp:
         out = args.out or Path(tmp) / "out"
         out.mkdir(parents=True, exist_ok=True)
@@ -204,6 +223,15 @@ def main() -> None:
             wav = Path(tmp) / f"{name}.wav"
             write_wav(wav, data)
             encode(wav, out / f"{name}.mp3", "mp3")
+            if args.tone not in (1, 2, 3):
+                # Compensa la variación de pico que introduce la codificación MP3.
+                for _ in range(3):
+                    peak = module.measure(out / f"{name}.mp3")["max_db"]
+                    if abs(peak + 1.0) <= .1:
+                        break
+                    data = data * 10 ** ((-1.0 - peak) / 20)
+                    write_wav(wav, data)
+                    encode(wav, out / f"{name}.mp3", "mp3")
         if args.install:
             name = TONES[args.tone][0]
             install(args.repo, args.tone, out / f"{name}.mp3", Path(tmp) / f"{name}.wav")

@@ -32,22 +32,25 @@ HarmonyOS NEXT no ejecuta APK; ahí se usa la versión web.
 
 ## Sonido de notificaciones
 
-- El tono activo es **Tono 1 (Cristal)**, una síntesis original sin voz.
+- El tono activo es **Sello 3A (Pulso Bot)**, derivado del Tono 3 (Pulso),, una síntesis original sin voz.
 - El APK incluye app/src/main/res/raw/donexto_notify.mp3, idéntico a frontend/public/sounds/donexto-notify.mp3.
-- Al abrir la app se crea el canal donexto_alerts_cristal_v1 con ese sonido. El APK anterior no tenía canales propios, por lo que no había un canal previo que migrar.
+- Al abrir la app se crea el canal donexto_alerts_sello_a_v1 con ese sonido. El APK anterior no tenía canales propios, por lo que no había un canal previo que migrar.
 - La web llama a DonextoAndroid.playNotificationSound(volume) para reproducir el recurso incluido, respetando el volumen y el silencio elegidos en Donexto. Si falla, o si el APK es anterior, se usa el audio web y, como último recurso, una síntesis armónica suave con Web Audio.
 - Este contenedor sigue sin activar push ni publicar notificaciones nativas. Cuando se agreguen notificaciones nativas, deben publicarse en NOTIFICATION_CHANNEL_ID.
 - Las notificaciones push del navegador (service worker frontend/public/sw.js) usan el sonido del sistema: los navegadores no permiten elegir un archivo de audio personalizado para ellas.
 
 Android guarda el sonido de un canal cuando se crea y la app no puede modificarlo después. Para cambiar el tono hay que crear un canal con otro ID. MainActivity elimina los canales anteriores que empiezan por donexto_alerts_ y conserva el bloqueo o silencio del usuario.
 
-### Cambiar entre los tres tonos
+### Cambiar entre los tonos
 
 Desde la raíz del repositorio, con Python, numpy, scipy y ffmpeg:
 
-    python frontend/scripts/generate-alert-sounds.py --tone 1 --install   # Cristal
-    python frontend/scripts/generate-alert-sounds.py --tone 2 --install   # Brisa
-    python frontend/scripts/generate-alert-sounds.py --tone 3 --install   # Pulso
+    python3 frontend/scripts/generate-alert-sounds.py --tone 3A --install  # Sello Pulso Bot
+    python3 frontend/scripts/generate-alert-sounds.py --tone 3B --install  # Sello Nexto Chime
+    python3 frontend/scripts/generate-alert-sounds.py --tone 3C --install  # Sello Pulso Oro
+    python3 frontend/scripts/generate-alert-sounds.py --tone 1 --install   # Cristal
+    python3 frontend/scripts/generate-alert-sounds.py --tone 2 --install   # Brisa
+    python3 frontend/scripts/generate-alert-sounds.py --tone 3 --install   # Pulso
 
 El comando actualiza la web, las rutas antiguas, el respaldo de Web Audio, el recurso de Android y el ID del canal. Después se revisan los cambios y se compila un APK nuevo.
 

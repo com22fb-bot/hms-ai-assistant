@@ -54,7 +54,7 @@ public class MainActivity extends Activity {
     private static final String KEY_ASKED = "permiso_notificaciones_pedido";
     // Android no permite cambiar el sonido de un canal ya creado.
     // Si cambia el tono, se usa un ID nuevo y se elimina el canal anterior.
-    static final String NOTIFICATION_CHANNEL_ID = "donexto_alerts_cristal_v1";
+    static final String NOTIFICATION_CHANNEL_ID = "donexto_alerts_sello_a_v1";
     private static final String NOTIFICATION_CHANNEL_PREFIX = "donexto_alerts_";
 
     private WebView webView;
