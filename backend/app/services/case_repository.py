@@ -181,20 +181,36 @@ def get_case(case_id: str) -> dict[str, Any]:
     messages: list[dict[str, Any]] = []
 
     for link in links:
-        message = _first_row(
-            (
-                client.table("communication_messages")
-                .select(
-                    "id,sender,recipients,subject,snippet,body_text,body_html,"
-                    "received_at,labels,is_unread,direction,triage_category"
-                )
-                .eq("id", str(link["message_id"]))
-                .limit(1)
-                .execute()
-            )
+        base_columns = (
+            "id,sender,recipients,subject,snippet,body_text,body_html,"
+            "received_at,labels,is_unread,direction,triage_category"
         )
 
+        def _load(columns: str) -> dict[str, Any] | None:
+            return _first_row(
+                (
+                    client.table("communication_messages")
+                    .select(columns)
+                    .eq("id", str(link["message_id"]))
+                    .limit(1)
+                    .execute()
+                )
+            )
+
+        from app.services.body_storage import offload_enabled
+
+        if offload_enabled():
+            try:
+                message = _load(base_columns + ",body_storage,body_r2_key,body_sha256")
+            except Exception:
+                message = _load(base_columns)  # migración aún no aplicada
+        else:
+            message = _load(base_columns)
+
         if message:
+            from app.services.body_storage import hydrate_bodies
+
+            hydrate_bodies([message])
             # Insight from the full body; the heavy HTML is not returned.
             insight = safe_insight(message)
             message = {key: value for key, value in message.items() if key != "body_html"}

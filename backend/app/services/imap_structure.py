@@ -344,10 +344,34 @@ def fetch_sections(client: Any, uid: str, sections: list[str]) -> dict[str, byte
     return out
 
 
-def build_message(client: Any, uid: str, response: dict[str, Any]) -> ImapMessage:
+def header_only_message(response: dict[str, Any]) -> ImapMessage:
+    """Mensaje solo con encabezados: no pide las partes de texto (ruido filtrado por encabezados)."""
     header = response.get("BODY[HEADER]")
     if not isinstance(header, bytes):
         raise ImapStructureError("sin cabeceras")
+    try:
+        _plain, _html, metas = plan(response.get("BODYSTRUCTURE"))
+    except ImapStructureError:
+        metas = []
+    flags = response.get("FLAGS")
+    flags_text = " ".join(_text(flag) for flag in flags) if isinstance(flags, list) else ""
+    return ImapMessage(
+        headers=email.message_from_bytes(bytes(header)),
+        flags=flags_text,
+        body_text="",
+        body_html="",
+        attachments=metas,
+    )
+
+
+def build_message(
+    client: Any, uid: str, response: dict[str, Any], skip_body: Any = None
+) -> ImapMessage:
+    header = response.get("BODY[HEADER]")
+    if not isinstance(header, bytes):
+        raise ImapStructureError("sin cabeceras")
+    if skip_body is not None and skip_body(email.message_from_bytes(bytes(header))):
+        return header_only_message(response)
     plain, html, metas = plan(response.get("BODYSTRUCTURE"))
     plain, html = (
         leaf if leaf is not None and (leaf.size is None or leaf.size <= TEXT_PART_MAX_BYTES) else None
@@ -421,13 +445,18 @@ def fetch_sections_batch(
 def build_messages_batch(
     client: Any,
     responses: dict[str, dict[str, Any]],
+    skip_body: Any = None,
 ) -> dict[str, ImapMessage]:
     """F2: construye un lote de ImapMessage con fetch agrupado de secciones de texto."""
     planned: dict[str, tuple[bytes, str, Leaf | None, Leaf | None, list[AttachmentMeta]]] = {}
     uid_sections: dict[str, list[str]] = {}
+    header_only: dict[str, ImapMessage] = {}
     for uid, response in responses.items():
         header = response.get("BODY[HEADER]")
         if not isinstance(header, bytes):
+            continue
+        if skip_body is not None and skip_body(email.message_from_bytes(bytes(header))):
+            header_only[uid] = header_only_message(response)
             continue
         try:
             plain, html, metas = plan(response.get("BODYSTRUCTURE"))
@@ -444,10 +473,10 @@ def build_messages_batch(
         uid_sections[uid] = sections
 
     if not planned:
-        return {}
+        return dict(header_only)
 
     fetched_parts = fetch_sections_batch(client, uid_sections)
-    out: dict[str, ImapMessage] = {}
+    out: dict[str, ImapMessage] = dict(header_only)
     for uid, (header, flags_text, plain, html, metas) in planned.items():
         data = fetched_parts.get(uid)
         if data is None:

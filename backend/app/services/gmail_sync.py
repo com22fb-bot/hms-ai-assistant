@@ -17,6 +17,8 @@ Responsabilidades:
 
 from __future__ import annotations
 
+from app.services.body_storage import trim_noise_row
+
 import base64
 from datetime import datetime, timezone
 from email.utils import getaddresses, parsedate_to_datetime
@@ -698,6 +700,7 @@ def sync_gmail_messages(
                     "ai_processed": False,
                 }
 
+                trim_noise_row(message_payload, headers)
                 insert_response = (
                     client.table("communication_messages")
                     .insert(message_payload)

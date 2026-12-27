@@ -520,6 +520,18 @@ def _bump(job_id: str, increments: dict[str, int], extra: Any = None) -> None:
         _update_job(job_id, values)
 
 
+def decouple_classification_enabled() -> bool:
+    """INGEST_DECOUPLE_CLASSIFICATION (apagado por defecto): la descarga nunca espera a la clasificación."""
+    return os.getenv("INGEST_DECOUPLE_CLASSIFICATION", "").strip().lower() in {"1", "true", "yes", "on", "si", "sí"}
+
+
+def _classify_queue_pages() -> int:
+    try:
+        return max(1, min(int(os.getenv("INGEST_CLASSIFY_QUEUE_PAGES", "8")), 100))
+    except ValueError:
+        return 8
+
+
 def _classifier_worker(job_id: str, work: "queue.Queue[list[str] | None]", account_id: str, workspace_id: str) -> None:
     """Identificación de casos en paralelo a la descarga (pipeline)."""
     while True:
@@ -581,7 +593,11 @@ def _close_imap_session(session: dict[str, Any]) -> None:
 
 
 def _run_job(job_id: str) -> None:
-    work: "queue.Queue[list[str] | None]" = queue.Queue()
+    decoupled = decouple_classification_enabled()
+    # Desacoplado: cola acotada; si la clasificación va atrasada, la descarga NO espera
+    # y el barrido final identifica lo que quedó pendiente.
+    work: "queue.Queue[list[str] | None]" = queue.Queue(maxsize=_classify_queue_pages() if decoupled else 0)
+    deferred_to_sweep = 0
     classifier: threading.Thread | None = None
     imap_session: dict[str, Any] = {}
 
@@ -784,7 +800,17 @@ def _run_job(job_id: str) -> None:
                 if value
             ]
             if inserted_message_ids:
-                work.put(inserted_message_ids)
+                if decoupled:
+                    try:
+                        work.put_nowait(inserted_message_ids)
+                    except queue.Full:
+                        deferred_to_sweep += len(inserted_message_ids)
+                        _import_logger.warning(
+                            "guided_import classify queue full job=%s deferred=%d",
+                            job_id[:8], len(inserted_message_ids),
+                        )
+                else:
+                    work.put(inserted_message_ids)
 
             connection_lost = bool(sync_page.get("connection_lost"))
             if connection_lost or not bool(sync_page.get("has_more")):
@@ -1275,7 +1301,15 @@ def _remaining_imap_refs(
         grouped.setdefault(folder, []).append(str(ref))
 
     ordered: list[str] = []
+    from app.services.ingest_order import newest_first_enabled
+
+    if newest_first_enabled():
+        # Conserva el orden guardado (más recientes primero entre carpetas).
+        grouped = {"__original__": list(dict.fromkeys(str(ref) for ref in refs))}
     for folder_refs in grouped.values():
+        if newest_first_enabled():
+            ordered.extend(folder_refs)
+            continue
         def key(ref: str) -> tuple[int, int, str]:
             uid = decode_yahoo_ref(ref)[1]
             return (1, int(uid), "") if uid.isdigit() else (0, 0, uid)

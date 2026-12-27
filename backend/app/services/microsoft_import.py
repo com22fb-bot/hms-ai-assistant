@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import contextvars
+
 from app.services import exclusion_gate as gate
+from app.services.body_storage import trim_noise_row
+from app.services.ingest_order import newest_first_enabled, reorder_graph_refs
 from app.services.rfc_headers import apply_standardized_rfc_fields, record_imported_contacts
 from app.services.attachment_meta import (
     GRAPH_ATTACHMENT_SELECT,
@@ -234,6 +238,18 @@ def _graph_get_with_refresh(
             raise MicrosoftImportError(str(retry_error)) from retry_error
 
 
+# Fechas por id de Graph vistas al listar (solo para ordenar más recientes primero).
+_GRAPH_DATES_VAR: contextvars.ContextVar[dict[str, Any]] = contextvars.ContextVar("graph_dates", default={})
+
+
+def _graph_dates() -> dict[str, Any]:
+    dates = _GRAPH_DATES_VAR.get()
+    if not dates and newest_first_enabled():
+        dates = {}
+        _GRAPH_DATES_VAR.set(dates)
+    return dates
+
+
 def _list_folder_ids(
     account: dict[str, Any],
     folder: str,
@@ -242,7 +258,7 @@ def _list_folder_ids(
     ids: list[str] = []
     url = f"{MICROSOFT_GRAPH_BASE}/me/mailFolders/{folder}/messages"
     params = {
-        "$select": "id",
+        "$select": "id,receivedDateTime" if newest_first_enabled() else "id",
         "$top": "100",
         "$filter": f"receivedDateTime ge {_graph_since(since)}",
         "$orderby": "receivedDateTime desc",
@@ -257,6 +273,8 @@ def _list_folder_ids(
         for row in payload.get("value") or []:
             if isinstance(row, dict) and row.get("id"):
                 ids.append(str(row["id"]))
+                if row.get("receivedDateTime"):
+                    _graph_dates()[str(row["id"])] = row.get("receivedDateTime")
         url = str(payload.get("@odata.nextLink") or "")
     return ids
 
@@ -392,6 +410,10 @@ def microsoft_initial_snapshot(
         + spam_trash_refs
     )
     unique_eligible = list(dict.fromkeys(refs))
+    unique_eligible = reorder_graph_refs(
+        unique_eligible,
+        {ref: _graph_dates().get(decode_microsoft_ref(ref)[1]) for ref in unique_eligible},
+    )
     return {
         "query": (
             f"microsoft:since:{start.date().isoformat()} "
@@ -497,7 +519,12 @@ def microsoft_incremental_refs(
                 refs.extend(encode_microsoft_ref(role, item) for item in _list_folder_ids(account, well_known, since))
             except MicrosoftImportError:
                 continue
-    return list(dict.fromkeys(refs))
+    incremental = list(dict.fromkeys(refs))
+    incremental = reorder_graph_refs(
+        incremental,
+        {ref: _graph_dates().get(decode_microsoft_ref(ref)[1]) for ref in incremental},
+    )
+    return incremental
 
 
 def _body_parts(payload: dict[str, Any]) -> tuple[str, str]:
@@ -623,6 +650,7 @@ def sync_microsoft_page(
     gate_errors = 0
     attachment_metadata_errors = 0
     staged_items: list[tuple[str, str, bool, str, str, str, str, dict[str, Any], list[Any]]] = []
+    noise_headers: dict[str, Any] = {}
 
     for ref in page_refs:
         folder, message_id = decode_microsoft_ref(ref)
@@ -705,6 +733,7 @@ def sync_microsoft_page(
             direction = "outbound" if folder_role == "sent" else "inbound"
             conversation = str(payload.get("conversationId") or external_message_id)[:500]
             reply_to, reply_references = graph_reply_headers(payload)
+            noise_headers[external_message_id] = payload.get("internetMessageHeaders") or []
             staged_items.append((
                 ref,
                 external_message_id,
@@ -771,6 +800,7 @@ def sync_microsoft_page(
                     )
                     thread_cache[conversation] = thread
                 row["thread_id"] = str(thread["id"])
+                trim_noise_row(row, noise_headers.get(external_message_id))
                 pending_rows.append((ref, external_message_id, no_engine, row, metas))
             except Exception as error:
                 errors += 1
