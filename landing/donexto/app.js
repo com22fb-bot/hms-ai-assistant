@@ -6,7 +6,7 @@ const strings = {
     kicker: "Casos reales de tu correo",
     hero_title: "Que no se te escape nada importante",
     hero_tagline: "Donexto detecta los casos reales de tu correo.",
-    hero_lede: "Donexto detecta solo los casos reales de tu correo: cobros bancarios, pedidos, seguridad, citas, facturas, salud, hogar, trabajo y familia. Así no se te pierde nada importante entre las promociones, y tu buzón original no se modifica ni se borra.",
+    hero_lede: "Cobros bancarios, pedidos, seguridad, citas, facturas, salud, hogar, trabajo y familia. Así no se te pierde nada importante entre las promociones, y tu buzón original no se modifica ni se borra.",
     cta_app: "Entrar a Donexto",
     cta_app2: "Probar la app",
     cta_app3: "Abrir la app",
@@ -14,18 +14,8 @@ const strings = {
     cta_android: "🤖 Instalar en Android",
     cta_mail: "support@donexto.com",
     trust_1: "Solo lectura: tu buzón original queda intacto",
-    trust_2: "Funciona con Gmail, Yahoo y Outlook",
+    trust_2: "Funciona con Gmail, Outlook, Hotmail, Yahoo e iCloud",
     trust_3: "Android y Huawei, iPhone y iPad, Windows, Mac y web",
-    video_title: "Donexto en 40 segundos",
-    video_lede: "Se dice Do-NEX-to. Conoce la marca y cómo funciona.",
-    video_caption: "Imágenes de marca. El clip con voz se publica cuando esté listo.",
-    story_play: "Reproducir",
-    story_pause: "Pausar",
-    story_prev: "Anterior",
-    story_next: "Siguiente",
-    story_vo_toggle: "Leer el texto de la historia",
-    story_vo_full:
-      "Donexto. Do Next To… Atención sobre tu correo personal. Lo que pide acción sube; la oferta espera. Outlook en Microsoft; Gmail en Google; Yahoo e iCloud con contraseña de app. Confirmas, autorizas la lectura y ves qué sigue. app.donexto.com",
     price_title: 'Precio claro',
     price_lede: 'Prueba gratis de 3 días (próximamente). Después, un plan mensual o anual.',
     price_plan_t: 'Plan mensual: US$19.99 / €19.99',
@@ -38,7 +28,7 @@ const strings = {
     price_fx_p: 'Te mostramos el precio convertido a la moneda de tu país, detectado por tu conexión, como referencia aproximada. El cobro real es en dólares (USD) en el continente americano y en euros (EUR) en la Unión Europea y el resto del mundo. Tu banco puede aplicar su propio tipo de cambio y comisiones. Los pagos los procesa nuestro procesador de pagos, que también calcula los impuestos.',
     how_title: "Cómo funciona",
     how_1_t: "Conecta tu correo",
-    how_1_p: "Conecta tu Gmail, Yahoo u Outlook de forma segura. Donexto solo lee tu buzón original.",
+    how_1_p: "Conecta tu Gmail, Outlook, Hotmail, Yahoo o iCloud de forma segura. Donexto solo lee tu buzón original.",
     how_2_t: "Donexto detecta tus casos",
     how_2_p: "Donexto analiza tu correo y detecta tus casos reales: cobros, pedidos, seguridad, citas, documentos y familia.",
     how_3_t: "Revisas y decides",
@@ -168,7 +158,7 @@ const strings = {
     views_7_t: "Configuración",
     views_7_p: "Tu cuenta, el idioma, el buzón conectado (solo lectura), las notificaciones y la opción de eliminar tu cuenta.",
     views_8_t: "Asistente de ayuda",
-    views_8_p: "Pregunta a Donexto, escribiendo o por voz, cómo usar la app o busca en tu correo. Nexto, el robot de ayuda, te explica para qué sirve cada elemento.",
+    views_8_p: "Pregunta a Donexto, escribiendo o por voz, cómo usar la app o busca en tu correo. Si quieres, activa a Nexto, el asistente opcional que te explica para qué sirve cada elemento.",
     prov_title: "Todos tus correos en un solo lugar",
     prov_lede: "Conecta Gmail, Outlook, Hotmail, Yahoo e iCloud y revisa tus casos juntos, sin saltar de una bandeja a otra.",
     sec_title: "Seguridad y privacidad de verdad",
@@ -193,7 +183,7 @@ const strings = {
     kicker: "Real cases from your email",
     hero_title: "Never miss anything important",
     hero_tagline: "Donexto finds the real cases in your email.",
-    hero_lede: "Donexto automatically finds the real cases in your email: bank charges, orders, security, appointments, bills, health, home, work and family. That way nothing important gets lost among promotions, and your original mailbox is not changed or deleted.",
+    hero_lede: "Bank charges, orders, security, appointments, bills, health, home, work and family. That way nothing important gets lost among promotions, and your original mailbox is not changed or deleted.",
     cta_app: "Enter Donexto",
     cta_app2: "Try the app",
     cta_app3: "Open the app",
@@ -201,18 +191,8 @@ const strings = {
     cta_android: "🤖 Install on Android",
     cta_mail: "support@donexto.com",
     trust_1: "Read-only: your original mailbox stays untouched",
-    trust_2: "Works with Gmail, Yahoo and Outlook",
+    trust_2: "Works with Gmail, Outlook, Hotmail, Yahoo and iCloud",
     trust_3: "Android and Huawei, iPhone and iPad, Windows, Mac and web",
-    video_title: "Donexto in 40 seconds",
-    video_lede: "Say Do-NEX-to. Meet the brand and how it works.",
-    video_caption: "Brand images.",
-    story_play: "Play",
-    story_pause: "Pause",
-    story_prev: "Back",
-    story_next: "Next",
-    story_vo_toggle: "Read the story text",
-    story_vo_full:
-      "Donexto. Do Next To… Attention on personal email. What needs action rises; the offer waits. Outlook on Microsoft; Gmail on Google; Yahoo and iCloud with an app password. You confirm, authorize reading, and you see what to do next. app.donexto.com",
     price_title: 'Clear pricing',
     price_lede: '3-day free trial (coming soon). Then a monthly or annual plan.',
     price_plan_t: 'Monthly plan: US$19.99 / €19.99',
@@ -225,7 +205,7 @@ const strings = {
     price_fx_p: "We show the price converted to your country's currency, detected from your connection, as an approximate reference. The actual charge is in US dollars (USD) in the Americas and in euros (EUR) in the European Union and the rest of the world. Your bank may apply its own exchange rate and fees. Payments are handled by our payment processor, which also calculates taxes.",
     how_title: "How it works",
     how_1_t: "Connect your email",
-    how_1_p: "Connect your Gmail, Yahoo or Outlook securely. Donexto only reads your original mailbox.",
+    how_1_p: "Connect your Gmail, Outlook, Hotmail, Yahoo or iCloud securely. Donexto only reads your original mailbox.",
     how_2_t: "Donexto finds your cases",
     how_2_p: "Donexto analyzes your email and finds your real cases: charges, orders, security, appointments, documents and family.",
     how_3_t: "You review and decide",
@@ -354,7 +334,7 @@ const strings = {
     views_7_t: "Settings",
     views_7_p: "Your account, language, connected mailbox (read-only), notifications and the option to delete your account.",
     views_8_t: "Help assistant",
-    views_8_p: "Ask Donexto, by typing or by voice, how to use the app, or search your email. Nexto, the help robot, explains what each element is for.",
+    views_8_p: "Ask Donexto, by typing or by voice, how to use the app, or search your email. If you like, turn on Nexto, the optional assistant that explains what each element is for.",
     prov_title: "All your email in one place",
     prov_lede: "Connect Gmail, Outlook, Hotmail, Yahoo and iCloud and review your cases together, without jumping from one inbox to another.",
     sec_title: "Real security and privacy",
@@ -379,7 +359,7 @@ const strings = {
     kicker: "Les vrais dossiers de votre courrier",
     hero_title: "Ne manquez plus rien d’important",
     hero_tagline: "Donexto détecte les vrais dossiers de votre courrier.",
-    hero_lede: "Donexto détecte tout seul les vrais dossiers de votre courrier : prélèvements bancaires, commandes, sécurité, rendez-vous, factures, santé, foyer, travail et famille. Ainsi, rien d’important ne se perd parmi les promotions, et votre boîte d’origine n’est ni modifiée ni supprimée.",
+    hero_lede: "Prélèvements bancaires, commandes, sécurité, rendez-vous, factures, santé, foyer, travail et famille. Ainsi, rien d’important ne se perd parmi les promotions, et votre boîte d’origine n’est ni modifiée ni supprimée.",
     cta_app: "Entrer dans Donexto",
     cta_app2: "Essayer l’app",
     cta_app3: "Ouvrir l’app",
@@ -387,18 +367,8 @@ const strings = {
     cta_android: "🤖 Installer sur Android",
     cta_mail: "support@donexto.com",
     trust_1: "Lecture seule : votre boîte d’origine reste intacte",
-    trust_2: "Fonctionne avec Gmail, Yahoo et Outlook",
+    trust_2: "Fonctionne avec Gmail, Outlook, Hotmail, Yahoo et iCloud",
     trust_3: "Android et Huawei, iPhone et iPad, Windows, Mac et web",
-    video_title: "Donexto en 40 secondes",
-    video_lede: "On dit Do-NEX-to. Découvrez la marque et son fonctionnement.",
-    video_caption: "Images de marque. Le clip avec voix sera publié quand il sera prêt.",
-    story_play: "Lecture",
-    story_pause: "Pause",
-    story_prev: "Précédent",
-    story_next: "Suivant",
-    story_vo_toggle: "Lire le texte de l’histoire",
-    story_vo_full:
-      "Donexto. Do Next To… Attention sur votre courrier personnel. Ce qui demande une action monte ; l’offre attend. Outlook chez Microsoft ; Gmail chez Google ; Yahoo et iCloud avec mot de passe d’app. Vous confirmez, autorisez la lecture et voyez la suite. app.donexto.com",
     price_title: 'Un prix clair',
     price_lede: 'Essai gratuit de 3 jours (bientôt). Ensuite, un abonnement mensuel ou annuel.',
     price_plan_t: 'Abonnement mensuel : 19,99 US$ / 19,99 €',
@@ -411,7 +381,7 @@ const strings = {
     price_fx_p: 'Nous affichons le prix converti dans la devise de votre pays, détecté via votre connexion, à titre indicatif. Le paiement réel se fait en dollars (USD) sur le continent américain et en euros (EUR) dans l’Union européenne et le reste du monde. Votre banque peut appliquer son propre taux de change et ses frais. Les paiements sont traités par notre prestataire de paiement, qui calcule aussi les taxes.',
     how_title: "Comment ça marche",
     how_1_t: "Connectez votre courrier",
-    how_1_p: "Connectez votre Gmail, Yahoo ou Outlook en toute sécurité. Donexto lit seulement votre boîte d’origine.",
+    how_1_p: "Connectez votre Gmail, Outlook, Hotmail, Yahoo ou iCloud en toute sécurité. Donexto lit seulement votre boîte d’origine.",
     how_2_t: "Donexto détecte vos dossiers",
     how_2_p: "Donexto analyse votre courrier et détecte vos vrais dossiers : prélèvements, commandes, sécurité, rendez-vous, documents et famille.",
     how_3_t: "Vous vérifiez et décidez",
@@ -540,7 +510,7 @@ const strings = {
     views_7_t: "Paramètres",
     views_7_p: "Votre compte, la langue, la boîte connectée (lecture seule), les notifications et l’option de supprimer votre compte.",
     views_8_t: "Assistant d’aide",
-    views_8_p: "Demandez à Donexto, par écrit ou à la voix, comment utiliser l’app, ou recherchez dans votre courrier. Nexto, le robot d’aide, vous explique à quoi sert chaque élément.",
+    views_8_p: "Demandez à Donexto, par écrit ou à la voix, comment utiliser l’app, ou recherchez dans votre courrier. Si vous le souhaitez, activez Nexto, l’assistant facultatif qui vous explique à quoi sert chaque élément.",
     prov_title: "Tous vos courriers au même endroit",
     prov_lede: "Connectez Gmail, Outlook, Hotmail, Yahoo et iCloud et consultez vos dossiers ensemble, sans passer d’une boîte à l’autre.",
     sec_title: "Une vraie sécurité et confidentialité",
@@ -565,7 +535,7 @@ const strings = {
     kicker: "I casi reali della tua posta",
     hero_title: "Non perderti più nulla di importante",
     hero_tagline: "Donexto individua i casi reali della tua posta.",
-    hero_lede: "Donexto individua da solo i casi reali della tua posta: addebiti bancari, ordini, sicurezza, appuntamenti, bollette, salute, casa, lavoro e famiglia. Così non ti sfugge nulla di importante tra le promozioni, e la tua casella originale non viene modificata né cancellata.",
+    hero_lede: "Addebiti bancari, ordini, sicurezza, appuntamenti, bollette, salute, casa, lavoro e famiglia. Così non ti sfugge nulla di importante tra le promozioni, e la tua casella originale non viene modificata né cancellata.",
     cta_app: "Entra in Donexto",
     cta_app2: "Prova l’app",
     cta_app3: "Apri l’app",
@@ -573,18 +543,8 @@ const strings = {
     cta_android: "🤖 Installa su Android",
     cta_mail: "support@donexto.com",
     trust_1: "Sola lettura: la tua casella originale resta intatta",
-    trust_2: "Funziona con Gmail, Yahoo e Outlook",
+    trust_2: "Funziona con Gmail, Outlook, Hotmail, Yahoo e iCloud",
     trust_3: "Android e Huawei, iPhone e iPad, Windows, Mac e web",
-    video_title: "Donexto in 40 secondi",
-    video_lede: "Si dice Do-NEX-to. Scopri il marchio e come funziona.",
-    video_caption: "Immagini di marca. Il clip con voce si pubblica quando è pronto.",
-    story_play: "Riproduci",
-    story_pause: "Pausa",
-    story_prev: "Indietro",
-    story_next: "Avanti",
-    story_vo_toggle: "Leggi il testo della storia",
-    story_vo_full:
-      "Donexto. Do Next To… Attenzione sulla posta personale. Ciò che chiede azione sale; l’offerta aspetta. Outlook su Microsoft; Gmail su Google; Yahoo e iCloud con password per l’app. Confermi, autorizzi la lettura e vedi cosa fare. app.donexto.com",
     price_title: 'Prezzo chiaro',
     price_lede: 'Prova gratuita di 3 giorni (in arrivo). Poi un piano mensile o annuale.',
     price_plan_t: 'Piano mensile: US$19,99 / €19,99',
@@ -597,7 +557,7 @@ const strings = {
     price_fx_p: 'Mostriamo il prezzo convertito nella valuta del tuo paese, rilevato dalla tua connessione, come riferimento approssimativo. L’addebito reale è in dollari (USD) nelle Americhe e in euro (EUR) nell’Unione europea e nel resto del mondo. La tua banca può applicare il proprio cambio e commissioni. I pagamenti sono gestiti dal nostro processore di pagamento, che calcola anche le imposte.',
     how_title: "Come funziona",
     how_1_t: "Collega la tua posta",
-    how_1_p: "Collega il tuo Gmail, Yahoo o Outlook in modo sicuro. Donexto legge soltanto la tua casella originale.",
+    how_1_p: "Collega il tuo Gmail, Outlook, Hotmail, Yahoo o iCloud in modo sicuro. Donexto legge soltanto la tua casella originale.",
     how_2_t: "Donexto individua i tuoi casi",
     how_2_p: "Donexto analizza la tua posta e individua i tuoi casi reali: addebiti, ordini, sicurezza, appuntamenti, documenti e famiglia.",
     how_3_t: "Controlli e decidi",
@@ -726,7 +686,7 @@ const strings = {
     views_7_t: "Impostazioni",
     views_7_p: "Il tuo account, la lingua, la casella collegata (sola lettura), le notifiche e l’opzione per eliminare l’account.",
     views_8_t: "Assistente di aiuto",
-    views_8_p: "Chiedi a Donexto, scrivendo o a voce, come usare l’app, oppure cerca nella tua posta. Nexto, il robot di aiuto, ti spiega a cosa serve ogni elemento.",
+    views_8_p: "Chiedi a Donexto, scrivendo o a voce, come usare l’app, oppure cerca nella tua posta. Se vuoi, attiva Nexto, l’assistente facoltativo che ti spiega a cosa serve ogni elemento.",
     prov_title: "Tutta la tua posta in un unico posto",
     prov_lede: "Collega Gmail, Outlook, Hotmail, Yahoo e iCloud e controlla i tuoi casi insieme, senza passare da una casella all’altra.",
     sec_title: "Sicurezza e privacy vere",
@@ -751,7 +711,7 @@ const strings = {
     kicker: "Casos reais do seu e-mail",
     hero_title: "Não deixe escapar nada importante",
     hero_tagline: "O Donexto detecta os casos reais do seu e-mail.",
-    hero_lede: "O Donexto detecta sozinho os casos reais do seu e-mail: cobranças bancárias, encomendas, segurança, consultas, faturas, saúde, casa, trabalho e família. Assim nada importante se perde entre as promoções, e sua caixa original não é modificada nem apagada.",
+    hero_lede: "Cobranças bancárias, encomendas, segurança, consultas, faturas, saúde, casa, trabalho e família. Assim nada importante se perde entre as promoções, e sua caixa original não é modificada nem apagada.",
     cta_app: "Entrar no Donexto",
     cta_app2: "Provar a app",
     cta_app3: "Abrir a app",
@@ -759,18 +719,8 @@ const strings = {
     cta_android: "🤖 Instalar no Android",
     cta_mail: "support@donexto.com",
     trust_1: "Somente leitura: sua caixa original fica intacta",
-    trust_2: "Funciona com Gmail, Yahoo e Outlook",
+    trust_2: "Funciona com Gmail, Outlook, Hotmail, Yahoo e iCloud",
     trust_3: "Android e Huawei, iPhone e iPad, Windows, Mac e web",
-    video_title: "Donexto em 40 segundos",
-    video_lede: "Diz-se Do-NEX-to. Conheça a marca e como funciona.",
-    video_caption: "Imagens de marca. O clipe com voz publica-se quando estiver pronto.",
-    story_play: "Reproduzir",
-    story_pause: "Pausar",
-    story_prev: "Anterior",
-    story_next: "Seguinte",
-    story_vo_toggle: "Ler o texto da história",
-    story_vo_full:
-      "Donexto. Do Next To… Atenção sobre o correio pessoal. O que pede ação sobe; a oferta espera. Outlook na Microsoft; Gmail no Google; Yahoo e iCloud com palavra-passe de app. Confirma, autoriza a leitura e vê o que segue. app.donexto.com",
     price_title: 'Preço claro',
     price_lede: 'Teste grátis de 3 dias (em breve). Depois, um plano mensal ou anual.',
     price_plan_t: 'Plano mensal: US$19,99 / €19,99',
@@ -783,7 +733,7 @@ const strings = {
     price_fx_p: 'Mostramos o preço convertido para a moeda do seu país, detectado pela sua conexão, como referência aproximada. A cobrança real é em dólares (USD) nas Américas e em euros (EUR) na União Europeia e no resto do mundo. Seu banco pode aplicar a própria taxa de câmbio e tarifas. Os pagamentos são feitos pelo nosso processador de pagamentos, que também calcula os impostos.',
     how_title: "Como funciona",
     how_1_t: "Conecte seu e-mail",
-    how_1_p: "Conecte seu Gmail, Yahoo ou Outlook com segurança. O Donexto apenas lê sua caixa original.",
+    how_1_p: "Conecte seu Gmail, Outlook, Hotmail, Yahoo ou iCloud com segurança. O Donexto apenas lê sua caixa original.",
     how_2_t: "O Donexto detecta seus casos",
     how_2_p: "O Donexto analisa seu e-mail e detecta seus casos reais: cobranças, encomendas, segurança, consultas, documentos e família.",
     how_3_t: "Você revisa e decide",
@@ -912,7 +862,7 @@ const strings = {
     views_7_t: "Configurações",
     views_7_p: "Sua conta, o idioma, a caixa conectada (somente leitura), as notificações e a opção de excluir sua conta.",
     views_8_t: "Assistente de ajuda",
-    views_8_p: "Pergunte ao Donexto, escrevendo ou por voz, como usar o app, ou busque no seu e-mail. Nexto, o robô de ajuda, explica para que serve cada elemento.",
+    views_8_p: "Pergunte ao Donexto, escrevendo ou por voz, como usar o app, ou busque no seu e-mail. Se quiser, ative o Nexto, o assistente opcional que explica para que serve cada elemento.",
     prov_title: "Todos os seus e-mails em um só lugar",
     prov_lede: "Conecte Gmail, Outlook, Hotmail, Yahoo e iCloud e veja seus casos juntos, sem pular de uma caixa para outra.",
     sec_title: "Segurança e privacidade de verdade",
@@ -930,147 +880,6 @@ const strings = {
     intl_p: "O site e o app estão disponíveis em espanhol, inglês, francês, italiano e português, e continuamos adicionando idiomas.",
     soon: "Em breve",
   },
-};
-
-const storyShots = {
-  es: [
-    {
-      id: "marca",
-      duration: 6,
-      label: "01 · 0:00–0:06",
-      chapter: "Marca",
-      line: "Donexto. Do Next To… Atención sobre tu correo personal.",
-      html: `<img class="vis-photo" src="./brand-youtube.webp" alt="" />`,
-    },
-    {
-      id: "para-quien",
-      duration: 8,
-      label: "02 · 0:06–0:14",
-      chapter: "Casos",
-      line: "Lo que pide acción. El resto espera.",
-      html: `<img class="vis-photo wide" src="./brand-escritorio.webp" alt="" />`,
-    },
-    {
-      id: "google",
-      duration: 8,
-      label: "03 · 0:14–0:22",
-      chapter: "Acceso",
-      line: "Outlook en Microsoft. Gmail en Google. Yahoo e iCloud con clave de app.",
-      html: `
-        <div class="vis-steps">
-          <div class="vis-step"><span>1</span><strong>Outlook</strong><p style="margin:.35rem 0 0;color:var(--muted);font-size:.85rem">Microsoft</p></div>
-          <div class="vis-step"><span>2</span><strong>Gmail</strong><p style="margin:.35rem 0 0;color:var(--muted);font-size:.85rem">Google</p></div>
-          <div class="vis-step"><span>3</span><strong>Yahoo / iCloud</strong><p style="margin:.35rem 0 0;color:var(--muted);font-size:.85rem">clave de app</p></div>
-        </div>`,
-    },
-    {
-      id: "mismo-gmail",
-      duration: 6,
-      label: "04 · 0:22–0:28",
-      chapter: "Cuenta",
-      line: "El mismo correo es cuenta Donexto y buzón vigilado.",
-      html: `
-        <div class="vis-phone">
-          <span class="vis-chip">tú@correo.com</span>
-          <div class="vis-row good"><strong>Cuenta Donexto</strong><span class="tag">mismo</span></div>
-          <div class="vis-row good"><strong>Buzón</strong><span class="tag">mismo</span></div>
-        </div>`,
-    },
-    {
-      id: "verificar",
-      duration: 7,
-      label: "05 · 0:28–0:35",
-      chapter: "Lectura",
-      line: "Confirmas el mail y autorizas la lectura. El buzón no se reescribe.",
-      html: `
-        <div class="vis-stack">
-          <div class="vis-row"><strong>Correo de Donexto</strong><em>confirmar</em></div>
-          <div class="vis-row good"><strong>Autorizas lectura</strong><span class="tag">OK</span></div>
-        </div>`,
-    },
-    {
-      id: "priorizar",
-      duration: 5,
-      label: "06 · 0:35–0:40",
-      chapter: "Tus casos",
-      line: "Donexto te muestra tus casos. app.donexto.com",
-      html: `
-        <div class="vis-cta">
-          <img class="vis-photo" src="./brand-youtube.webp" alt="" />
-          <strong>app.donexto.com</strong>
-          <span>Donexto · Do Next To…</span>
-        </div>`,
-    },
-  ],
-  en: [
-    {
-      id: "marca",
-      duration: 6,
-      label: "01 · 0:00–0:06",
-      chapter: "Brand",
-      line: "Donexto. Do Next To… Attention on personal email.",
-      html: `<img class="vis-photo" src="./brand-youtube.webp" alt="" />`,
-    },
-    {
-      id: "para-quien",
-      duration: 8,
-      label: "02 · 0:06–0:14",
-      chapter: "Cases",
-      line: "What needs action. Everything else waits.",
-      html: `<img class="vis-photo wide" src="./brand-escritorio.webp" alt="" />`,
-    },
-    {
-      id: "google",
-      duration: 8,
-      label: "03 · 0:14–0:22",
-      chapter: "Access",
-      line: "Outlook on Microsoft. Gmail on Google. Yahoo and iCloud with an app password.",
-      html: `
-        <div class="vis-steps">
-          <div class="vis-step"><span>1</span><strong>Outlook</strong><p style="margin:.35rem 0 0;color:var(--muted);font-size:.85rem">Microsoft</p></div>
-          <div class="vis-step"><span>2</span><strong>Gmail</strong><p style="margin:.35rem 0 0;color:var(--muted);font-size:.85rem">Google</p></div>
-          <div class="vis-step"><span>3</span><strong>Yahoo / iCloud</strong><p style="margin:.35rem 0 0;color:var(--muted);font-size:.85rem">app password</p></div>
-        </div>`,
-    },
-    {
-      id: "mismo-gmail",
-      duration: 6,
-      label: "04 · 0:22–0:28",
-      chapter: "Account",
-      line: "The same address is Donexto account and watched mailbox.",
-      html: `
-        <div class="vis-phone">
-          <span class="vis-chip">you@email.com</span>
-          <div class="vis-row good"><strong>Donexto account</strong><span class="tag">same</span></div>
-          <div class="vis-row good"><strong>Mailbox</strong><span class="tag">same</span></div>
-        </div>`,
-    },
-    {
-      id: "verificar",
-      duration: 7,
-      label: "05 · 0:28–0:35",
-      chapter: "Reading",
-      line: "You confirm the email and authorize reading. The mailbox is not rewritten.",
-      html: `
-        <div class="vis-stack">
-          <div class="vis-row"><strong>Email from Donexto</strong><em>confirm</em></div>
-          <div class="vis-row good"><strong>Authorize reading</strong><span class="tag">OK</span></div>
-        </div>`,
-    },
-    {
-      id: "priorizar",
-      duration: 5,
-      label: "06 · 0:35–0:40",
-      chapter: "Your cases",
-      line: "Donexto shows you your cases. app.donexto.com",
-      html: `
-        <div class="vis-cta">
-          <img class="vis-photo" src="./brand-youtube.webp" alt="" />
-          <strong>app.donexto.com</strong>
-          <span>Donexto · Do Next To…</span>
-        </div>`,
-    },
-  ],
 };
 
 const LANGUAGE_STORAGE_KEY = "donexto-language";
@@ -1108,134 +917,7 @@ function languageFromBrowser() {
 }
 
 let lang = readStoredLanguage() || languageFromBrowser();
-let shotIndex = 0;
-let playing = false;
-let rafId = 0;
-let shotStartedAt = 0;
-let elapsedInShot = 0;
-
-function shots() {
-  return storyShots[lang] || storyShots.en;
-}
-
-function totalDuration() {
-  return shots().reduce((s, x) => s + x.duration, 0);
-}
-
-function formatTime(sec) {
-  const s = Math.max(0, Math.floor(sec));
-  const m = Math.floor(s / 60);
-  const r = s % 60;
-  return `${m}:${String(r).padStart(2, "0")}`;
-}
-
-function timeBeforeShot(i) {
-  return shots()
-    .slice(0, i)
-    .reduce((s, x) => s + x.duration, 0);
-}
-
-function renderShot(i, preserveProgress) {
-  const list = shots();
-  const shot = list[Math.max(0, Math.min(i, list.length - 1))];
-  shotIndex = list.indexOf(shot);
-
-  const visual = document.getElementById("storyVisual");
-  const line = document.getElementById("storyLine");
-  const label = document.getElementById("storyShotLabel");
-  if (visual) visual.innerHTML = shot.html;
-  if (line) line.textContent = shot.line;
-  if (label) label.textContent = shot.label;
-
-  document.querySelectorAll("#storyChapters button").forEach((btn, idx) => {
-    btn.setAttribute("aria-current", idx === shotIndex ? "true" : "false");
-  });
-
-  if (!preserveProgress) {
-    elapsedInShot = 0;
-    shotStartedAt = performance.now();
-  }
-  updateProgress();
-}
-
-function updateProgress() {
-  const list = shots();
-  const shot = list[shotIndex];
-  const total = totalDuration();
-  const abs = timeBeforeShot(shotIndex) + Math.min(elapsedInShot, shot.duration);
-  const pct = (abs / total) * 100;
-  const bar = document.getElementById("storyProgress");
-  const time = document.getElementById("storyTime");
-  if (bar) bar.style.width = `${pct}%`;
-  if (time) time.textContent = `${formatTime(abs)} / ${formatTime(total)}`;
-}
-
-function tick(now) {
-  if (!playing) return;
-  const list = shots();
-  const shot = list[shotIndex];
-  elapsedInShot = (now - shotStartedAt) / 1000;
-  updateProgress();
-
-  if (elapsedInShot >= shot.duration) {
-    if (shotIndex < list.length - 1) {
-      shotIndex += 1;
-      renderShot(shotIndex, false);
-    } else {
-      playing = false;
-      syncPlayButton();
-      elapsedInShot = shot.duration;
-      updateProgress();
-      return;
-    }
-  }
-  rafId = requestAnimationFrame(tick);
-}
-
-function setPlaying(next) {
-  playing = next;
-  syncPlayButton();
-  if (playing) {
-    shotStartedAt = performance.now() - elapsedInShot * 1000;
-    cancelAnimationFrame(rafId);
-    rafId = requestAnimationFrame(tick);
-  } else {
-    cancelAnimationFrame(rafId);
-  }
-}
-
-function syncPlayButton() {
-  const btn = document.getElementById("storyPlay");
-  const dict = strings[lang] || strings.es;
-  if (!btn) return;
-  btn.textContent = playing ? dict.story_pause : dict.story_play;
-}
-
-function buildChapters() {
-  const ol = document.getElementById("storyChapters");
-  if (!ol) return;
-  ol.innerHTML = "";
-  shots().forEach((shot, idx) => {
-    const li = document.createElement("li");
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.textContent = shot.chapter;
-    btn.addEventListener("click", () => {
-      shotIndex = idx;
-      renderShot(shotIndex, false);
-      if (playing) {
-        shotStartedAt = performance.now();
-      }
-    });
-    li.appendChild(btn);
-    ol.appendChild(li);
-  });
-}
-
 function applyLang() {
-  const wasPlaying = playing;
-  if (wasPlaying) setPlaying(false);
-
   writeStoredLanguage(lang);
   const dict = strings[lang] || strings.es;
   document.documentElement.lang = lang;
@@ -1274,10 +956,6 @@ function applyLang() {
     }
   });
 
-  buildChapters();
-  shotIndex = Math.min(shotIndex, shots().length - 1);
-  renderShot(shotIndex, false);
-  syncPlayButton();
 }
 
 document.getElementById("langSelect")?.addEventListener("change", (event) => {
@@ -1291,26 +969,6 @@ document.getElementById("langSelect")?.addEventListener("change", (event) => {
 });
 
 document.getElementById("year").textContent = String(new Date().getFullYear());
-
-document.getElementById("storyPlay")?.addEventListener("click", () => {
-  if (!playing && shotIndex === shots().length - 1 && elapsedInShot >= shots()[shotIndex].duration - 0.05) {
-    shotIndex = 0;
-    renderShot(0, false);
-  }
-  setPlaying(!playing);
-});
-
-document.getElementById("storyPrev")?.addEventListener("click", () => {
-  shotIndex = Math.max(0, shotIndex - 1);
-  renderShot(shotIndex, false);
-  if (playing) shotStartedAt = performance.now();
-});
-
-document.getElementById("storyNext")?.addEventListener("click", () => {
-  shotIndex = Math.min(shots().length - 1, shotIndex + 1);
-  renderShot(shotIndex, false);
-  if (playing) shotStartedAt = performance.now();
-});
 
 const CONTACT_API =
   "/api/hms/public/contact";

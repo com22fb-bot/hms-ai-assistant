@@ -263,7 +263,10 @@
             registros técnicos esenciales (registros de sesión, errores y
             seguridad).
           </li>
-        </ul>
+        <li>Adjuntos: al importar guardamos solo el nombre, el tipo y el tamaño de los adjuntos. El archivo se obtiene de tu proveedor cuando lo abres. Los correos que excluyes en la importación no se descargan.</li>
+<li>Notificaciones: si las activas, guardamos los datos del dispositivo necesarios para enviarte avisos. Puedes desactivarlas en Configuración.</li>
+<li>Formulario de contacto y ayuda: si nos escribes desde el sitio, guardamos tu nombre, correo, país, idioma y mensaje para responderte. Usamos Cloudflare Turnstile para evitar envíos automáticos y abusos. Si la función está activa, OpenAI puede ayudar a preparar un borrador de respuesta, que no se envía sin autorización, o a responder en el chat público de ayuda.</li>
+</ul>
         <p>
           Finalidad: clasificar el correo que llega y crear casos (casos, no
           correos) en tu panel. Tú eliges qué se alerta y qué no.
@@ -302,8 +305,7 @@
           importa: la cuenta, la autorización de lectura cifrada, metadatos,
           el contenido de los correos, las categorías, tus correcciones y
           registros técnicos. Esa copia se guarda en nuestra base de datos
-          (Supabase); algunos cuerpos de correo pesados o antiguos pueden
-          guardarse comprimidos en Cloudflare R2. Esa
+          (Supabase); algunos cuerpos de correo pesados o antiguos pueden guardarse comprimidos en Cloudflare R2, donde Cloudflare los cifra en reposo. Esos cuerpos no caducan con los respaldos: se conservan mientras exista tu cuenta. Esa
           información permanece en nuestra base de datos después de cerrar el
           navegador, hasta que elimines tu cuenta.
         </p>
@@ -456,7 +458,7 @@
             usamos tu correo para entrenar modelos públicos de OpenAI.
           </li>
         </ul>
-        <p>GitHub no es un encargado de este servicio.</p>
+        <p>GitHub ejecuta los procesos automáticos que generan, cifran y verifican los respaldos, y los sube a Cloudflare R2. Google Fonts sirve las tipografías del sitio público y recibe datos técnicos de la conexión, como la dirección IP. Apple interviene si conectas iCloud Mail. El procesador de pagos recibe los datos necesarios para cobrar cuando contratas un plan.</p>
 
         <h2 id="transferencias">5. Transferencias a la nube en Estados Unidos</h2>
         <p>
@@ -500,7 +502,7 @@
         <p>
           Para ejercer estos derechos:
           <a href="mailto:support@donexto.com">support@donexto.com</a>, o
-          Ajustes → Eliminar cuenta si lo que buscas es la baja.
+          Configuración › Cuenta › Eliminar cuenta si lo que buscas es la baja.
         </p>
         <p>
           Los anexos de México, Estados Unidos y Canadá, más abajo, detallan lo
@@ -510,7 +512,7 @@
         <h2 id="baja">7. Baja, bloqueo y borrado</h2>
         <p>Puedes darte de baja en cualquier momento:</p>
         <ul>
-          <li>Desde la aplicación: Ajustes → Eliminar cuenta.</li>
+          <li>Desde la aplicación: Configuración › Cuenta › Eliminar cuenta.</li>
           <li>
             Por correo:
             <a href="mailto:support@donexto.com">support@donexto.com</a>.
@@ -557,6 +559,8 @@
           conectar un buzón, importamos los últimos 90 días de correo con el
           plan mensual y los últimos 6 meses con el plan anual.
         </p>
+<p>Guardamos la copia de lectura de tus correos en Supabase; algunos cuerpos de correo pesados o antiguos pueden guardarse comprimidos en Cloudflare R2, cifrados en reposo por Cloudflare. Los respaldos se guardan cifrados en Cloudflare R2: 30 días los diarios y 90 días los semanales. Al eliminar tu cuenta, esas copias de respaldo desaparecen cuando vence su plazo.</p>
+
 
         <h2 id="cookies">8. Cookies</h2>
         <p>
@@ -657,6 +661,10 @@
           en el apartado 4. Tienes derecho a presentar una reclamación ante la
           autoridad de control de protección de datos de tu país.
         </p>
+<p>Bases legales: tratamos tus datos de cuenta y de correo para prestarte el servicio que contratas (artículo 6.1.b del GDPR); los datos sensibles que aparezcan en tus correos, con tu consentimiento explícito (artículo 9.2.a); los registros de seguridad y la prevención de abusos, por nuestro interés legítimo en proteger el servicio (artículo 6.1.f); y los datos de facturación que debamos conservar, para cumplir obligaciones legales (artículo 6.1.c).</p>
+<p>Responderemos a tu solicitud sin demora y, como regla general, en el plazo de un mes, conforme al artículo 12 del GDPR. La categorización de tus correos sirve para mostrarte casos y avisos; tú puedes corregir la categoría de un correo y decides qué hacer con la información.</p>
+<p>En la Unión Europea el cobro es en euros (EUR): plan mensual de €19.99 al mes y plan anual de €175.99 al año. Tu responsable de datos sigue siendo el mismo, con domicilio en Chihuahua, México, y el mismo canal de contacto: support@donexto.com.</p>
+
         <p>
           Contacto:
           <a href="mailto:support@donexto.com">support@donexto.com</a>

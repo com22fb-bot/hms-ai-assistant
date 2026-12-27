@@ -42,8 +42,8 @@ test("la landing no muestra códigos internos R1/R2/R3 (ni N1/N2/N3) en HTML ni 
     const hits = Object.values(strings[lang]).join("\n").match(LEVEL_CODES) ?? [];
     assert.deepEqual(hits, [], `códigos internos en textos ${lang}`);
   }
-  const shots = js.slice(js.indexOf("const storyShots"));
-  assert.deepEqual(shots.match(LEVEL_CODES) ?? [], [], "códigos internos en la historia de 40 s");
+  const shots = js.slice(js.indexOf("const LANGUAGE_STORAGE_KEY"));
+  assert.deepEqual(shots.match(LEVEL_CODES) ?? [], [], "códigos internos en app.js");
 });
 
 test("la landing no usa jerga de clasificaciones en ningún idioma", () => {
@@ -127,8 +127,8 @@ test("la landing no muestra puntajes, porcentajes internos ni jerga técnica aud
     const h = Object.values(strings[lang]).join("\n").match(INTERNAL_JARGON) ?? [];
     assert.deepEqual(h, [], `jerga interna en textos ${lang}`);
   }
-  const shots = js.slice(js.indexOf("const storyShots"));
-  assert.deepEqual(shots.match(INTERNAL_JARGON) ?? [], [], "jerga interna en la historia de 40 s");
+  const shots = js.slice(js.indexOf("const LANGUAGE_STORAGE_KEY"));
+  assert.deepEqual(shots.match(INTERNAL_JARGON) ?? [], [], "jerga interna en app.js");
 });
 
 test("la landing presenta la categorización estandarizada y las categorías personalizadas", () => {

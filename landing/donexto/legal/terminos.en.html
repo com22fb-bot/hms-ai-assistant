@@ -22,6 +22,7 @@
     <a href="#responsabilidad">7. Scope of liability</a>
     <a href="#ip">8. Intellectual property, trademarks, and copyright</a>
     <a href="#baja">9. Leaving the service and governing law</a>
+<a href="#eu">10. European Union annex</a>
   </nav>
   <h2 id="quien">1. Who operates Donexto</h2>
   <p>The service is operated by Donexto (Do Next To…), run by Héctor Marcial Salcido Roacho (the Owner), with operations and address in Chihuahua, Mexico. The public and official contact is <a href="mailto:support@donexto.com">support@donexto.com</a>. This document does not list a tax ID (RFC) or a company: the service is provided under the regime of an individual with business activity.</p>
@@ -63,6 +64,8 @@
   <p>Processing is automatic: we classify incoming email to show what needs attention. Part of that classification happens on our servers (Railway). When model analysis is active, a processor (today OpenAI) may receive message fragments only for that classification. You decide what is alerted and what is not. Donexto shows that information in your dashboard; it does not describe every possible system failure.</p>
   <h2 id="conservacion">5a. Account retention and deletion</h2>
   <p>If your free trial ends and you do not subscribe, we keep your account and its data for 1 more week. If your subscription is not renewed, we keep your account for 1 month after it lapses. After that period, an automatic maintenance process that runs every day at 3:00 a.m. (Mexico City time) deletes the account, the connected mailboxes, and their data in Donexto. Your email stays intact at your provider. We email you twice before deletion: at the midpoint of the period and 1 day before.</p>
+<p>We store the read copy of your emails in Supabase; some large or older email bodies may be stored compressed in Cloudflare R2, encrypted at rest by Cloudflare. Backups are stored encrypted in Cloudflare R2: 30 days for daily backups and 90 days for weekly backups. When you delete your account, those backup copies disappear when their retention period ends.</p>
+
   <h2 id="disponibilidad">6. Availability and product changes</h2>
   <p>We provide Donexto as available. There may be outages, sync delays, or feature changes. Donexto depends on Google (if you connect Gmail), Microsoft (if you connect Outlook or Hotmail), Yahoo's IMAP (if you connect Yahoo), Apple's IMAP (if you connect iCloud), your connection, and our cloud providers: Google, Supabase, Railway, Cloudflare, Resend, and, when model analysis is active, OpenAI. If any of them fails, the attention layer for that mailbox may be interrupted or incomplete.</p>
   <p>We may modify, interrupt, or discontinue parts of the service. If a change is substantial, we will reflect it on the site or in the app when reasonable. You can leave at any time, as described in section 9.</p>
@@ -81,11 +84,14 @@
   <h2 id="baja">9. Leaving the service and governing law</h2>
   <p>You can leave the service at any time, in either of these two ways:</p>
   <ul>
-    <li>From the app: Settings → Delete account. You confirm and the closure begins.</li>
+    <li>From the app: Settings › Account › Delete account. You confirm and the closure begins.</li>
     <li>By email: <a href="mailto:support@donexto.com">support@donexto.com</a>.</li>
   </ul>
   <p>When we process your request: we stop reading your mailbox; we delete or stop using the read authorization in Donexto; and we block or delete Donexto data as described in the Privacy Policy. The app has no button to disconnect the mailbox: to stop Donexto from reading your email, revoke access with your provider. In Gmail, also revoke Donexto at <a href="https://myaccount.google.com/permissions" rel="noopener noreferrer">https://myaccount.google.com/permissions</a>. In Outlook/Hotmail, revoke Donexto in your Microsoft account. In Yahoo, revoke the app password in your Yahoo account security. In iCloud, revoke the app-specific password at account.apple.com.</p>
   <p>We may update these terms at <a href="https://www.donexto.com/terminos.html">https://www.donexto.com/terminos.html</a>. If a change is substantial, we will notify you on the site or in the app when reasonable. Continued use after a substantial change, where the law allows, means you accept the current version. You can leave at any time.</p>
   <p class="legal-note">These terms are generally governed by the laws of the United Mexican States, and ordinary disputes will be heard by the courts of Chihuahua, Mexico. If you are a consumer residing in the United States, Mexico, or Canada, the jurisdiction and consumer protection law reserved to you by the rules of your place of residence will be respected.</p>
-  <p>© 2026 Donexto™ · the Owner · Chihuahua, Mexico · All rights reserved.</p>
+  <h2 id="eu">10. European Union annex</h2>
+<p>If you live in the European Union, these terms also apply to your use of Donexto. Charges are in euros (EUR): monthly plan €19.99 per month and annual plan €175.99 per year. You can cancel at any time to stop future charges.</p>
+<p>Your personal data is processed in accordance with the General Data Protection Regulation (GDPR), as explained in the <a href="./privacidad.html#eu">European Union annex of the Privacy Policy</a>. Nothing in these terms limits your mandatory rights as a consumer in the European Union, including the right of withdrawal where applicable and the ability to bring proceedings before the courts of your country of residence.</p>
+<p>© 2026 Donexto™ · the Owner · Chihuahua, Mexico · All rights reserved.</p>
 </article>
