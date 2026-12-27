@@ -1,0 +1,59 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Firma de release: solo desde variables de entorno (nunca en el repo).
+// DONEXTO_ANDROID_KEYSTORE, DONEXTO_ANDROID_KEYSTORE_PASSWORD,
+// DONEXTO_ANDROID_KEY_ALIAS, DONEXTO_ANDROID_KEY_PASSWORD
+def ksPath = System.getenv("DONEXTO_ANDROID_KEYSTORE")
+def hasKs = ksPath != null && !ksPath.isEmpty() && file(ksPath).exists()
+
+android {
+    namespace 'com.donexto.app'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "com.donexto.app"
+        minSdk 26          // Android 8.0
+        targetSdk 36       // Android 16
+        versionCode 2
+        versionName "1.0.1"
+        resourceConfigurations += ['es', 'en']
+    }
+
+    signingConfigs {
+        release {
+            if (hasKs) {
+                storeFile file(ksPath)
+                storePassword System.getenv("DONEXTO_ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("DONEXTO_ANDROID_KEY_ALIAS") ?: "donexto"
+                keyPassword System.getenv("DONEXTO_ANDROID_KEY_PASSWORD") ?: System.getenv("DONEXTO_ANDROID_KEYSTORE_PASSWORD")
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            if (hasKs) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // Sin dependencias externas: solo el SDK de Android (WebView del sistema).
+    // Así no hay dependencia de Google Play Services y funciona en Huawei (EMUI/HarmonyOS).
+    dependenciesInfo {
+        includeInApk false
+        includeInBundle false
+    }
+}

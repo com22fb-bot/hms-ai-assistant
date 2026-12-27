@@ -10,5 +10,6 @@ cp -a \
   "$ROOT/cookies.html" "$ROOT/privacidad.html" "$ROOT/terminos.html" \
   "$ROOT/brand-escritorio.jpg" "$ROOT/brand-logo-3d.jpg" "$ROOT/brand-youtube.jpg" "$ROOT/brand-escritorio.webp" "$ROOT/brand-logo-3d.webp" "$ROOT/brand-youtube.webp" \
   "$ROOT/brand" "$ROOT/legal" "$ROOT/legal-i18n.js" "$ROOT/promo.mp4" "$ROOT/_headers" \
+  "$ROOT/instalar-android.html" "$ROOT/instalar-android.js" "$ROOT/descargas" \
   "$STAGE/"
 npx wrangler pages deploy "$STAGE" --project-name=donexto --commit-dirty=true --branch main
