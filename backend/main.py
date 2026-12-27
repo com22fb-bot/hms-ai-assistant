@@ -37,6 +37,7 @@ from app.api.login_passkey import (
     public_router as login_passkey_public_router,
 )
 from app.api.admin_contact import router as admin_contact_router
+from app.api.admin_knowledge import router as admin_knowledge_router
 from app.api.admin_login import router as admin_login_router
 from app.api.admin_attention import router as admin_attention_router
 from app.api.admin_ops import router as admin_ops_router
@@ -242,6 +243,7 @@ app.include_router(admin_ops_router)
 app.include_router(admin_attention_router)
 app.include_router(admin_perf_router)
 app.include_router(admin_contact_router)
+app.include_router(admin_knowledge_router)
 app.include_router(gmail_router)
 app.include_router(guided_import_router)
 app.include_router(sync_jobs_router)

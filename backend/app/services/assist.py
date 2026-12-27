@@ -34,6 +34,7 @@ from app.services.contact_inbox import (
     contact_ai_model,
     reply_language_instruction,
 )
+from app.services.donexto_knowledge import user_knowledge_text
 from app.services.support_notify import PUBLIC_CONTACT_INBOX, _send_via_resend
 
 logger = logging.getLogger(__name__)
@@ -1048,6 +1049,10 @@ def _ai_chat_reply(history: list[dict[str, str]], lang: str) -> str:
             reply_language_instruction(lang),
             "",
             DONEXTO_REPLY_FACTS,
+            "",
+            # Base de conocimiento de usuario final (donexto_knowledge). Nunca
+            # incluye el perfil de ingeniería.
+            user_knowledge_text(),
         ]
     )
     transcript = "\n".join(
