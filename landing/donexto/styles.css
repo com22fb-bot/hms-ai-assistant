@@ -1353,3 +1353,208 @@ main > * { min-width: 0; }
 .btn.install {
   border-color: #24c8ca;
 }
+
+/* Rediseño enfocado en casos: solo usa la paleta oficial existente. */
+.hero h1 {
+  font-size: clamp(2rem, 4.6vw, 3.3rem);
+  line-height: 1.08;
+}
+
+.hero-side {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.case-board {
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 1rem 1rem 0.6rem;
+  background: linear-gradient(180deg, rgba(16, 28, 40, 0.96), rgba(8, 12, 18, 0.92));
+  box-shadow:
+    0 18px 40px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(36, 200, 202, 0.12);
+}
+
+.case-board__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.case-board__head strong {
+  font-family: var(--display);
+  font-size: 1.15rem;
+}
+
+.case-board__head span {
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--magenta-2);
+}
+
+.case-board__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.case-board__list li {
+  display: grid;
+  grid-template-columns: 2.2rem minmax(0, 1fr);
+  gap: 0.7rem;
+  align-items: center;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid rgba(42, 212, 216, 0.08);
+}
+
+.case-board__list li:last-child {
+  border-bottom: 0;
+}
+
+.case-board__list em {
+  display: block;
+  font-style: normal;
+  font-weight: 600;
+  color: var(--cyan-2);
+  font-size: 0.85rem;
+}
+
+.case-board__list span:not(.case-ico) {
+  display: block;
+  color: var(--ink);
+  font-size: 0.95rem;
+}
+
+.case-ico {
+  display: inline-grid;
+  place-items: center;
+  width: 2.2rem;
+  height: 2.2rem;
+  border-radius: 12px;
+  font-size: 1.15rem;
+  background: rgba(36, 200, 202, 0.1);
+  border: 1px solid var(--line);
+}
+
+.hero-photos--compact img {
+  height: 9.5rem;
+  min-height: 9.5rem;
+}
+
+.case-grid,
+.alert-grid,
+.device-grid {
+  display: grid;
+  gap: 0.9rem;
+  grid-template-columns: 1fr;
+}
+
+@media (min-width: 640px) {
+  .case-grid,
+  .alert-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 980px) {
+  .case-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .alert-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 860px) {
+  .device-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.case-card,
+.alert-grid article,
+.device-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 1.05rem 1rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--panel);
+}
+
+.case-card h3,
+.alert-grid h3,
+.device-card h3 {
+  margin: 0.2rem 0 0;
+  font-family: var(--display);
+  font-size: 1.15rem;
+  line-height: 1.25;
+}
+
+.case-card p,
+.alert-grid p,
+.device-card p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.case-card .case-mail {
+  color: var(--cyan-2);
+  font-size: 0.92rem;
+}
+
+.case-card--note {
+  border-color: rgba(214, 61, 142, 0.35);
+}
+
+.steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.device-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: auto;
+  padding-top: 0.5rem;
+}
+
+.device-actions .btn {
+  width: auto;
+}
+
+.store-list {
+  list-style: none;
+  margin: 0.2rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.store-list li {
+  padding: 0.3rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 0.9rem;
+}
+
+@media (max-width: 520px) {
+  .device-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .device-actions .btn {
+    width: 100%;
+  }
+}
