@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app.services.body_storage import trim_noise_row
+
 from typing import Any
 
 from fastapi import HTTPException
@@ -386,6 +388,7 @@ def sync_gmail_page(
                     "case_processed": no_engine,
                     "ai_processed": False,
                 }
+                trim_noise_row(message_payload, headers)
                 staged_items.append((
                     external_message_id,
                     no_engine,

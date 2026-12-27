@@ -1,0 +1,70 @@
+/* Panel «Descarga de tu correo»: flotante que nunca tapa el menú inferior en móvil.
+   Solo posición y disposición; los colores siguen las variables del tema existente. */
+.hms-import-status-panel {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 40;
+  width: min(380px, calc(100vw - 32px));
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid rgba(127, 127, 127, 0.35);
+  background: var(--nx-surface, #10141c);
+  color: var(--nx-text, #f3f5f8);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+}
+.hms-import-status-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.hms-import-status-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.hms-import-status-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.hms-import-status-stop svg {
+  flex-shrink: 0;
+}
+.hms-import-status-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  min-height: 32px;
+}
+.hms-import-status-panel.is-minimized {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: auto;
+  max-width: calc(100vw - 32px);
+  padding: 8px 12px;
+  border-radius: 999px;
+  white-space: nowrap;
+  cursor: pointer;
+  font: inherit;
+}
+/* Móvil: la barra inferior (.nx .tabbar) mide 84px; el panel queda por encima. */
+@media (max-width: 960px) {
+  .hms-import-status-panel {
+    right: 12px;
+    left: 12px;
+    width: auto;
+    bottom: calc(84px + 12px + env(safe-area-inset-bottom, 0px));
+    max-height: calc(100dvh - 84px - 32px - env(safe-area-inset-bottom, 0px));
+  }
+  .hms-import-status-panel.is-minimized {
+    left: auto;
+  }
+}

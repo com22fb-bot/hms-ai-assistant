@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from app.services import exclusion_gate as gate
+from app.services.body_storage import headers_indicate_noise, noise_trim_enabled, trim_noise_row
+from app.services.ingest_order import imap_internal_dates, newest_first_enabled, reorder_imap_refs
+from app.services.yahoo_imap import decode_yahoo_ref
 from app.services.rfc_headers import apply_standardized_rfc_fields, record_imported_contacts
 from app.services.import_categories import skip_message
 import email
@@ -412,6 +415,18 @@ def _collect_refs(
     return grouped
 
 
+def _newest_first_refs(client: Any, refs: list[str], mailbox_provider: str = "yahoo") -> list[str]:
+    """INGEST_NEWEST_FIRST: mezcla carpetas por INTERNALDATE (más recientes primero)."""
+    if not newest_first_enabled():
+        return refs
+
+    def fetch_dates(folder: str, uids: list[str]) -> dict[str, float | None]:
+        _select_folder(client, folder, mailbox_provider)
+        return imap_internal_dates(client, uids)
+
+    return reorder_imap_refs(refs, fetch_dates, decode_yahoo_ref)
+
+
 def yahoo_initial_snapshot(
     address: str,
     app_password: str,
@@ -494,6 +509,20 @@ def yahoo_initial_snapshot(
             pass
 
     unique_eligible = list(dict.fromkeys(eligible))
+    if newest_first_enabled() and unique_eligible:
+        try:
+            date_client = _open_mailbox_client(
+                address, app_password, timeout=YAHOO_IMPORT_TIMEOUT, oauth=oauth, mailbox_provider=mailbox_provider,
+            )
+            try:
+                unique_eligible = _newest_first_refs(date_client, unique_eligible, mailbox_provider)
+            finally:
+                try:
+                    date_client.logout()
+                except Exception:
+                    pass
+        except Exception:
+            pass  # fallback: orden previo por carpeta
     return {
         "query": (
             f"{mailbox_provider}:since:{imap_search_date(start)} "
@@ -609,7 +638,7 @@ def yahoo_incremental_refs(
             + grouped.get("spam", [])
             + grouped.get("trash", [])
         )
-        return list(dict.fromkeys(ordered))
+        return _newest_first_refs(client, list(dict.fromkeys(ordered)), mailbox_provider)
     finally:
         try:
             client.logout()
@@ -627,6 +656,7 @@ def _fetch_uid_message(
     client: Any,
     uid: str,
     mailbox_provider: str = "yahoo",
+    skip_body: Any = None,
 ) -> ImapMessage:
     """Un mensaje sin bytes de adjuntos: BODYSTRUCTURE, cabeceras y solo sus partes de texto."""
     label = _provider_label(mailbox_provider)
@@ -634,7 +664,7 @@ def _fetch_uid_message(
         response = fetch_structures(client, [uid]).get(uid)
         if response is None:
             raise ImapStructureError("sin respuesta")
-        return build_message(client, uid, response)
+        return build_message(client, uid, response, skip_body=skip_body)
     except ImapStructureError as error:
         raise _provider_read_error(
             mailbox_provider,
@@ -645,6 +675,7 @@ def _fetch_uid_message(
 def _fetch_uid_batch(
     client: Any,
     uids: list[str],
+    skip_body: Any = None,
 ) -> dict[str, ImapMessage]:
     """Un UID FETCH de BODYSTRUCTURE + cabeceras para varios UIDs y luego, por
     mensaje, solo las partes text/plain y text/html (BODY.PEEK: no marca leído,
@@ -659,18 +690,18 @@ def _fetch_uid_batch(
     if not structures:
         return out
     if imap_batch_sections_enabled():
-        out = build_messages_batch(client, structures)
+        out = build_messages_batch(client, structures, skip_body=skip_body)
         for uid, response in structures.items():
             if uid in out:
                 continue
             try:
-                out[uid] = build_message(client, uid, response)
+                out[uid] = build_message(client, uid, response, skip_body=skip_body)
             except ImapStructureError:
                 continue
         return out
     for uid, response in structures.items():
         try:
-            out[uid] = build_message(client, uid, response)
+            out[uid] = build_message(client, uid, response, skip_body=skip_body)
         except ImapStructureError:
             continue
     return out
@@ -1101,6 +1132,17 @@ def sync_yahoo_page(
                     if len(error_details) < 20:
                         error_details.append(gate.error_detail(external_message_id, decision))
                     continue
+            skip_body = None
+            if noise_trim_enabled():
+                # Filtrado previo por encabezados: BODYSTRUCTURE + HEADER ya llegaron;
+                # si son de ruido claro no se piden las partes de texto.
+                noise_labels = [mailbox_provider.upper(), _role_for(folder).upper()]
+                noise_direction = "outbound" if _role_for(folder) == "sent" else "inbound"
+                skip_body = (
+                    lambda hdr, noise_labels=noise_labels, noise_direction=noise_direction: headers_indicate_noise(
+                        hdr, noise_labels, noise_direction
+                    )
+                )
             try:
                 _ensure_folder(folder)
                 if (folder, uid) not in prefetched:
@@ -1113,7 +1155,7 @@ def sync_yahoo_page(
                         try:
                             fetched_batch = _imap_call(
                                 folder,
-                                lambda c, chunk=chunk: _fetch_uid_batch(c, chunk),
+                                lambda c, chunk=chunk, sb=skip_body: _fetch_uid_batch(c, chunk, **({"skip_body": sb} if sb else {})),
                             )
                             for got_uid, value in fetched_batch.items():
                                 prefetched[(folder, got_uid)] = value
@@ -1130,7 +1172,7 @@ def sync_yahoo_page(
                         try:
                             cached = _imap_call(
                                 folder,
-                                lambda c, uid=uid: _fetch_uid_message(c, uid, mailbox_provider),
+                                lambda c, uid=uid, sb=skip_body: _fetch_uid_message(c, uid, mailbox_provider, **({"skip_body": sb} if sb else {})),
                             )
                         except Exception as single_error:
                             if (
@@ -1142,7 +1184,7 @@ def sync_yahoo_page(
                             individual_fetch_retries += 1
                             cached = _imap_call(
                                 folder,
-                                lambda c, uid=uid: _fetch_uid_message(c, uid, mailbox_provider),
+                                lambda c, uid=uid, sb=skip_body: _fetch_uid_message(c, uid, mailbox_provider, **({"skip_body": sb} if sb else {})),
                             )
                     finally:
                         timing["imap_s"] += time.monotonic() - t0
@@ -1192,14 +1234,7 @@ def sync_yahoo_page(
                 no_engine = folder_role in NO_ENGINE_FOLDER_ROLES
                 thread_key = _external_thread_id(parsed, external_message_id)
                 pending_attachments[external_message_id] = attachment_metas
-                staged_items.append((
-                    external_message_id,
-                    folder_role,
-                    thread_key,
-                    subject,
-                    participants,
-                    received_at_iso or _to_iso(_utc_now()) or "",
-                    {
+                row_to_store: dict[str, Any] = {
                         "account_id": account_id,
                         "provider": mailbox_provider,
                         "external_message_id": external_message_id,
@@ -1233,7 +1268,16 @@ def sync_yahoo_page(
                         ],
                         "case_processed": no_engine,
                         "ai_processed": False,
-                    },
+                    }
+                trim_noise_row(row_to_store, parsed)
+                staged_items.append((
+                    external_message_id,
+                    folder_role,
+                    thread_key,
+                    subject,
+                    participants,
+                    received_at_iso or _to_iso(_utc_now()) or "",
+                    row_to_store,
                 ))
             except Exception as error:
                 error_text = str(error).lower()

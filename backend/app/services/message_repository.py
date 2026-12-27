@@ -205,6 +205,9 @@ def get_stored_conversation(message_id: str) -> dict[str, Any]:
     for link in links:
         links_by_message.setdefault(str(link.get("message_id")), []).append(link)
 
+    from app.services.body_storage import hydrate_bodies
+
+    hydrate_bodies(messages)  # cuerpos en R2: lectura transparente con fallback al resumen
     enriched: list[dict[str, Any]] = []
     for row in messages:
         row_id = str(row["id"])

@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, LoaderCircle, Square, X } from "lucide-react";
+import { AlertTriangle, ChevronDown, LoaderCircle, Maximize2, Square, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { hmsJson } from "@/lib/hmsApi";
@@ -11,6 +11,17 @@ import {
   IMPORT_PANEL_AUTO_CLOSE_MS,
   nextImportPanelState,
 } from "@/lib/nucleo/importPanelState";
+import {
+  expandPanel,
+  IMPORT_PANEL_MINIMIZED_KEY,
+  initialPanelMemory,
+  minimizePanel,
+  nextPanelMemory,
+  panelOnImportStarted,
+  panelView,
+  type ImportPanelMemory,
+} from "@/lib/nucleo/importUiState";
+import "./import-status-panel.css";
 
 /** Estado REAL de la importación guiada, leído del job en el servidor (nada simulado). */
 type Status = {
@@ -39,13 +50,13 @@ type Status = {
 const TXT = {
   es: {
     title: "Descarga de tu correo",
-    identifying: "Identificando casos",
+    identifying: "Correos revisados",
     of: "de",
     rate: "{n} mensajes/min",
     eta: "Faltan ~{t}",
     etaCalc: "Calculando tiempo restante…",
-    cases: "Casos encontrados",
-    identified: "identificados",
+    cases: "Casos creados",
+    identified: "",
     stop: "Detener descarga",
     stopping: "Deteniendo…",
     stopped: "Descarga detenida. Lo ya descargado se conserva.",
@@ -58,16 +69,18 @@ const TXT = {
     lastError: "Último error: {e}",
     errors: "{n} incidencias",
     close: "Cerrar",
+    minimize: "Minimizar",
+    expand: "Mostrar avance de la descarga",
   },
   en: {
     title: "Downloading your mail",
-    identifying: "Identifying cases",
+    identifying: "Emails reviewed",
     of: "of",
     rate: "{n} messages/min",
     eta: "~{t} left",
     etaCalc: "Estimating time left…",
-    cases: "Cases found",
-    identified: "identified",
+    cases: "Cases created",
+    identified: "",
     stop: "Stop download",
     stopping: "Stopping…",
     stopped: "Download stopped. What was already downloaded is kept.",
@@ -80,6 +93,8 @@ const TXT = {
     lastError: "Last error: {e}",
     errors: "{n} issues",
     close: "Close",
+    minimize: "Minimize",
+    expand: "Show download progress",
   },
 };
 
@@ -103,6 +118,33 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
   const wasActive = useRef(false);
   const manuallyClosed = useRef(false);
   const autoCloseTimer = useRef<number | undefined>(undefined);
+  // Minimizado por el usuario durante la descarga activa (no detiene la descarga).
+  const [memory, setMemory] = useState<ImportPanelMemory>(() => {
+    const base = initialPanelMemory();
+    if (typeof window === "undefined") return base;
+    try {
+      if (window.sessionStorage.getItem(IMPORT_PANEL_MINIMIZED_KEY) === "1") base.minimized = true;
+    } catch {
+      /* sin almacenamiento: se usa el estado en memoria */
+    }
+    return base;
+  });
+  const rememberMinimized = useCallback((minimized: boolean) => {
+    try {
+      if (minimized) window.sessionStorage.setItem(IMPORT_PANEL_MINIMIZED_KEY, "1");
+      else window.sessionStorage.removeItem(IMPORT_PANEL_MINIMIZED_KEY);
+    } catch {
+      /* ignorar */
+    }
+  }, []);
+  const handleMinimize = useCallback(() => {
+    setMemory((current) => minimizePanel(current));
+    rememberMinimized(true);
+  }, [rememberMinimized]);
+  const handleExpand = useCallback(() => {
+    setMemory((current) => expandPanel(current));
+    rememberMinimized(false);
+  }, [rememberMinimized]);
 
   const clearAutoClose = useCallback(() => {
     if (autoCloseTimer.current !== undefined) {
@@ -126,6 +168,7 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
       setStatus(data);
       onStatus?.(downloadIssueFrom(data));
       const active = Boolean(data.active);
+      setMemory((current) => nextPanelMemory(current, active));
       const next = nextImportPanelState(
         { visible, wasActive: wasActive.current, manuallyClosed: manuallyClosed.current },
         { active, jobStatus: data.job_status },
@@ -166,13 +209,18 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
       window.clearTimeout(timer);
       void tick();
     };
-    window.addEventListener("hms:import-started", kick);
+    const started = () => {
+      setMemory((current) => panelOnImportStarted(current));
+      rememberMinimized(false);
+      kick();
+    };
+    window.addEventListener("hms:import-started", started);
     return () => {
       stop = true;
       window.clearTimeout(timer);
-      window.removeEventListener("hms:import-started", kick);
+      window.removeEventListener("hms:import-started", started);
     };
-  }, [load]);
+  }, [load, rememberMinimized]);
 
   async function stopDownload() {
     setStopping(true);
@@ -184,9 +232,31 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
     }
   }
 
-  if (!visible || !status) return null;
+  if (!status) return null;
   const p = status.progress;
   const active = Boolean(status.active);
+  const view = panelView(memory, active, visible);
+  if (view === "hidden") return null;
+  const expectedNow = p?.expected || 0;
+  const processedNow = p?.processed ?? p?.downloaded ?? 0;
+  const pctNow = expectedNow ? Math.min(100, Math.round((processedNow * 100) / expectedNow)) : 0;
+  if (view === "minimized") {
+    return (
+      <button
+        type="button"
+        className="hms-import-status-panel is-minimized"
+        data-testid="import-status-minimized"
+        aria-label={t.expand}
+        title={t.expand}
+        onClick={handleExpand}
+      >
+        <LoaderCircle className="app-spin" size={16} aria-hidden />
+        <span>{t.title}</span>
+        <span>{pctNow}%</span>
+        <Maximize2 size={16} aria-hidden />
+      </button>
+    );
+  }
   const js = status.job_status ?? "";
   const hbAge = status.heartbeat_at && status.server_time
     ? (Date.parse(status.server_time) - Date.parse(status.heartbeat_at)) / 1000
@@ -196,23 +266,33 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
   const pct = expected ? Math.min(100, Math.round((processed * 100) / expected)) : 0;
 
   return (
-    <section className="hms-import-status-panel" aria-live="polite" style={{
-      position: "fixed", right: 16, bottom: 16, zIndex: 40, width: "min(380px, calc(100vw - 32px))",
-      padding: 16, borderRadius: 16, border: "1px solid rgba(127,127,127,.35)",
-      background: "var(--nx-surface, #10141c)", color: "var(--nx-text, #f3f5f8)", boxShadow: "0 12px 32px rgba(0,0,0,.35)",
-    }}>
-      <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+    <section className="hms-import-status-panel" data-testid="import-status-panel" aria-live="polite">
+      <header className="hms-import-status-head">
         <strong>{t.title}</strong>
-        {active ? (
-          <button type="button" onClick={() => void stopDownload()} disabled={stopping}>
-            {stopping ? <LoaderCircle className="app-spin" size={16} /> : <Square size={16} />}
-            {" "}{stopping ? t.stopping : t.stop}
-          </button>
-        ) : (
-          <button type="button" data-testid="import-status-close" aria-label={t.close} onClick={handleClose}>
-            <X size={16} aria-hidden />
-          </button>
-        )}
+        <div className="hms-import-status-actions">
+          {active ? (
+            <>
+              <button type="button" className="hms-import-status-stop" onClick={() => void stopDownload()} disabled={stopping}>
+                {stopping ? <LoaderCircle className="app-spin" size={16} aria-hidden /> : <Square size={14} aria-hidden />}
+                <span>{stopping ? t.stopping : t.stop}</span>
+              </button>
+              <button
+                type="button"
+                className="hms-import-status-icon"
+                data-testid="import-status-minimize"
+                aria-label={t.minimize}
+                title={t.minimize}
+                onClick={handleMinimize}
+              >
+                <ChevronDown size={18} aria-hidden />
+              </button>
+            </>
+          ) : (
+            <button type="button" className="hms-import-status-icon" data-testid="import-status-close" aria-label={t.close} onClick={handleClose}>
+              <X size={16} aria-hidden />
+            </button>
+          )}
+        </div>
       </header>
 
       {p ? (
@@ -227,7 +307,7 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
               {fmt(t.rate, { n: Math.round(p.rate_per_min ?? 0) })}
               {" · "}
               {p.eta_seconds != null ? fmt(t.eta, { t: duration(p.eta_seconds) }) : t.etaCalc}
-              {" · "}{t.identifying}: {p.classified.toLocaleString()} {t.identified}
+              {" · "}{t.identifying}: {p.classified.toLocaleString()}
             </small>
           ) : null}
           <div style={{ marginTop: 10 }}>

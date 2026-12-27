@@ -78,6 +78,7 @@ import {
 import { itemMatchesRules } from "@/lib/nucleo/rules";
 import { playAlertTone, speakText, stopSpeaking, vibrateDevice } from "@/lib/nucleo/speech";
 import { supabase } from "@/lib/supabase";
+import { shouldShowImportBanner } from "@/lib/nucleo/importUiState";
 
 import { AttachmentList } from "@/components/nucleo/AttachmentList";
 import { CommandCenter, areaLabel } from "@/components/nucleo/CommandCenter";
@@ -1603,7 +1604,7 @@ export function NucleoApp(props: NucleoAppProps) {
 
           {props.yahooPending ? <Banner title={t("bannerYahooTitle")} body={t("bannerYahooBody")} /> : null}
           {props.gmailPending ? <Banner title={t("bannerGmailTitle")} body={t("bannerGmailBody")} /> : null}
-          {props.importPending ? (
+          {shouldShowImportBanner(props.importPending, downloadIssue) ? (
             <Banner title={t("bannerImportTitle")} body={t("bannerImportBody")} action={<button type="button" className="btn primary sm" onClick={props.onOpenImport}>{t("bannerImportCta")}</button>} />
           ) : null}
           {toast ? <p className="error-line" role="status">{toast}</p> : null}
