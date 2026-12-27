@@ -114,7 +114,7 @@ def stored_threads(
     offset: int = Query(default=0, ge=0),
     direction: str | None = Query(default=None),
     triage_category: str | None = Query(default=None),
-    search: str | None = Query(default=None),
+    search: str | None = Query(default=None, max_length=200),
     favorites_only: bool = Query(default=False),
 ) -> dict[str, Any]:
     return list_stored_threads(
@@ -133,7 +133,7 @@ def stored_messages_compatibility(
     offset: int = Query(default=0, ge=0),
     direction: str | None = Query(default=None),
     triage_category: str | None = Query(default=None),
-    search: str | None = Query(default=None),
+    search: str | None = Query(default=None, max_length=200),
     favorites_only: bool = Query(default=False),
 ) -> dict[str, Any]:
     # Compatibilidad: ahora la bandeja principal devuelve conversaciones.

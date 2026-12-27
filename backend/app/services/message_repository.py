@@ -214,6 +214,8 @@ def get_stored_conversation(message_id: str) -> dict[str, Any]:
             if str(link.get("case_id")) in case_map
         ]
         insight = safe_insight(row)
+        # search_fold es solo para el índice de búsqueda: no se envía al cliente.
+        row.pop("search_fold", None)
         enriched.append(
             {
                 **row,

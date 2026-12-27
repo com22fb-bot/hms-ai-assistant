@@ -627,8 +627,10 @@
   .hms-mailbox-header { align-items: flex-start; }
   .hms-mailbox-header p { font-size: 0.82rem; }
   .hms-mailbox-toolbar { align-items: stretch; flex-direction: column; margin: 12px 0; }
-  .hms-mailbox-toolbar form { grid-template-columns: auto minmax(0,1fr) auto; }
-  .hms-mailbox-toolbar form button.clear { display: none; }
+  /* En móvil el botón Limpiar sigue visible: antes quedaba oculto y no había
+     forma clara de quitar la búsqueda. */
+  .hms-mailbox-toolbar form { grid-template-columns: auto minmax(0,1fr) auto auto; }
+  .hms-mailbox-toolbar form button.clear { padding: 0 10px; }
   .hms-mailbox-refresh { width: 100%; }
   .hms-mailbox-filters { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 8px; }
   .hms-mailbox-list { max-height: none; overflow: visible; }
@@ -647,4 +649,13 @@
   .hms-message-summary,
   .hms-mail-related-case { margin-inline: 8px; }
   .hms-mail-content { margin: 0 8px 8px; }
+}
+
+/* Coincidencias de búsqueda: solo negrita y subrayado, sin cambiar colores. */
+.hms-mailbox-list mark.hms-mail-hit {
+  background: transparent;
+  color: inherit;
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
