@@ -9,6 +9,7 @@ from fastapi import HTTPException, Request
 
 from app.database.supabase import get_supabase_client
 from app.security import auth_cache
+from app.services.supabase_retry import retry_supabase
 from app.security.donexto_verified import (
     trusted_donexto_verified,
     user_has_oauth_identity,
@@ -225,12 +226,13 @@ def _authenticate_remote(access_token: str) -> AuthenticatedUser:
 
 def _ensure_profile(user: AuthenticatedUser) -> dict[str, Any]:
     client = get_supabase_client()
-    response = (
-        client.table("profiles")
+    response = retry_supabase(
+        lambda: client.table("profiles")
         .select("id,email,full_name,is_active")
         .eq("id", user.id)
         .limit(1)
-        .execute()
+        .execute(),
+        label="identity_profile",
     )
     profile = _first_row(response)
 
@@ -365,14 +367,15 @@ def _ensure_personal_workspace(user: AuthenticatedUser) -> None:
 
 def _active_memberships(user_id: str) -> list[dict[str, Any]]:
     client = get_supabase_client()
-    response = (
-        client.table("workspace_members")
+    response = retry_supabase(
+        lambda: client.table("workspace_members")
         .select("workspace_id,profile_id,role,status,joined_at,created_at")
         .eq("profile_id", user_id)
         .eq("status", "active")
         .order("joined_at", desc=False)
         .order("created_at", desc=False)
-        .execute()
+        .execute(),
+        label="identity_memberships",
     )
     return _rows(response)
 
@@ -415,14 +418,17 @@ def _active_mailbox(workspace_id: str) -> dict[str, Any] | None:
     # puede ser Gmail, Yahoo u Outlook/Microsoft.
     client = get_supabase_client()
     return _first_row(
-        client.table("communication_accounts")
-        .select("*")
-        .eq("workspace_id", workspace_id)
-        .in_("provider", MAILBOX_PROVIDERS)
-        .eq("status", "active")
-        .order("updated_at", desc=True)
-        .limit(1)
-        .execute()
+        retry_supabase(
+            lambda: client.table("communication_accounts")
+            .select("*")
+            .eq("workspace_id", workspace_id)
+            .in_("provider", MAILBOX_PROVIDERS)
+            .eq("status", "active")
+            .order("updated_at", desc=True)
+            .limit(1)
+            .execute(),
+            label="identity_mailbox",
+        )
     )
 
 
@@ -489,11 +495,14 @@ def _resolve_workspace(
 
     client = get_supabase_client()
     workspace = _first_row(
-        client.table("workspaces")
-        .select("id,name,status,owner_profile_id")
-        .eq("id", workspace_id)
-        .limit(1)
-        .execute()
+        retry_supabase(
+            lambda: client.table("workspaces")
+            .select("id,name,status,owner_profile_id")
+            .eq("id", workspace_id)
+            .limit(1)
+            .execute(),
+            label="identity_workspace",
+        )
     )
 
     if not workspace or str(workspace.get("status") or "active") != "active":

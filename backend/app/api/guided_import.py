@@ -22,7 +22,7 @@ from app.services.guided_import_job_service import (
 from app.services.oauth_storage import oauth_storage
 from app.services.icloud_imap import IcloudImapError, stored_icloud_uses_app_password
 from app.services.yahoo_imap import YahooImapError, yahoo_imap_access
-from app.services.yahoo_import import is_yahoo_provider, yahoo_inventory
+from app.services.yahoo_import import is_yahoo_provider
 from app.services.microsoft_import import (
     MicrosoftImportError,
     is_microsoft_provider,
@@ -109,55 +109,100 @@ def _plan_history_days(account: dict[str, Any]) -> int:
     return history_days_for_mailbox(get_supabase_client(), account)
 
 
+def _inventory_or_deferred(
+    account: dict[str, Any],
+    days: int,
+    compute: Any,
+    *credential_errors: type[BaseException],
+) -> dict[str, Any]:
+    """Conteo acotado: si tarda o falla de forma transitoria responde 200 diferido.
+
+    Los errores de credenciales (reconectar el buzón) se siguen reportando.
+    """
+    from fastapi import HTTPException as _HTTPException
+
+    from app.services.import_inventory_fast import (
+        InventoryDeadlineExceeded,
+        deferred_inventory,
+        run_with_deadline,
+    )
+
+    try:
+        result = run_with_deadline(compute)
+    except _HTTPException:
+        raise
+    except credential_errors:
+        raise
+    except InventoryDeadlineExceeded:
+        logger.warning("import inventory deferred account_provider=%s reason=timeout", account.get("provider"))
+        return deferred_inventory(account, history_days=days, reason="timeout")
+    except Exception as error:  # noqa: BLE001
+        code = str(getattr(error, "code", "") or "")
+        if code in _YAHOO_CREDENTIAL_CODES or code.endswith("credentials_missing"):
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "status": "inventory_credentials_failed",
+                    "code": code,
+                    "message": str(error),
+                },
+            ) from error
+        logger.warning(
+            "import inventory deferred account_provider=%s reason=%s",
+            account.get("provider"), type(error).__name__,
+        )
+        return deferred_inventory(account, history_days=days, reason=type(error).__name__)
+    if isinstance(result, dict):
+        result.setdefault("inventory_deferred", False)
+        result.setdefault("estimated_from_cache", False)
+    return result
+
+
 @router.get("/inventory")
 def import_inventory() -> dict[str, Any]:
+    from app.services.import_inventory_fast import yahoo_inventory_fast
+
     account = _mailbox_account()
     days = _plan_history_days(account)
     if is_icloud_provider(account):
         email, app_password = _icloud_secret(account)
-        try:
-            return yahoo_inventory(
+        provider = _app_password_provider(account)
+        return _inventory_or_deferred(
+            account,
+            days,
+            lambda deadline: yahoo_inventory_fast(
                 email,
                 app_password,
                 oauth=False,
-                mailbox_provider=_app_password_provider(account),
+                mailbox_provider=provider,
                 history_days=days,
-            )
-        except IcloudImapError as error:
-            raise HTTPException(
-                status_code=400,
-                detail={
-                    "status": "icloud_inventory_failed",
-                    "code": error.code,
-                    "message": str(error),
-                },
-            ) from error
+                deadline=deadline,
+            ),
+        )
     if is_yahoo_provider(account):
         email, app_password, oauth = _yahoo_secret(account)
-        try:
-            return yahoo_inventory(
-                email, app_password, oauth=oauth, history_days=days
-            )
-        except YahooImapError as error:
-            raise HTTPException(
-                status_code=400,
-                detail={
-                    "status": "yahoo_inventory_failed",
-                    "message": str(error),
-                },
-            ) from error
+        return _inventory_or_deferred(
+            account,
+            days,
+            lambda deadline: yahoo_inventory_fast(
+                email,
+                app_password,
+                oauth=oauth,
+                history_days=days,
+                deadline=deadline,
+            ),
+        )
     if is_microsoft_provider(account):
-        try:
-            return microsoft_inventory(account, history_days=days)
-        except MicrosoftImportError as error:
-            raise HTTPException(
-                status_code=400,
-                detail={
-                    "status": "microsoft_inventory_failed",
-                    "message": str(error),
-                },
-            ) from error
-    return inventory(_google_credentials(account), history_days=days)
+        return _inventory_or_deferred(
+            account,
+            days,
+            lambda deadline: microsoft_inventory(account, history_days=days),
+        )
+    return _inventory_or_deferred(
+        account,
+        days,
+        lambda deadline: inventory(_google_credentials(account), history_days=days),
+    )
 
 
 @router.get("/preview")

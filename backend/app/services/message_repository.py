@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from app.security.identity import require_google_account
 from app.services.oauth_storage import OAuthStorage
 from app.services.insight_attach import attach_thread_insights
+from app.services.supabase_retry import retry_supabase
 from app.services.mail_insights import safe_insight
 
 
@@ -99,7 +100,9 @@ def list_stored_threads(
             },
         )
 
-    response = storage.client.rpc(
+    # RPC de solo lectura: reintenta microcortes transitorios de Supabase.
+    response = retry_supabase(
+        lambda: storage.client.rpc(
         "hms_mail_threads",
         {
             "p_account_id": account_id,
@@ -111,7 +114,9 @@ def list_stored_threads(
             "p_limit": safe_limit,
             "p_offset": safe_offset,
         },
-    ).execute()
+        ).execute(),
+        label="messages_threads",
+    )
     rows = _rows(response)
     total = int(rows[0].get("total_count") or 0) if rows else 0
 

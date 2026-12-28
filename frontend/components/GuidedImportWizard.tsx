@@ -22,6 +22,13 @@ import { shouldSurfacePollError } from "@/lib/networkRetry";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import { importCategoryLabel, importText, type ImportKey } from "@/lib/i18n/importWizard";
 import { downloadPlan } from "@/lib/importPlan";
+import {
+  INVENTORY_CLIENT_TIMEOUT_MS,
+  deferredInventoryFromStatus,
+  isInventoryDeferred,
+  normalizeInventory,
+  withTimeout,
+} from "@/lib/importInventoryFallback";
 import { useModalClose } from "@/hooks/useModalClose";
 
 
@@ -45,6 +52,9 @@ type Inventory = {
     trash: number;
   };
   notice: string;
+  /** DON-95: el conteo remoto tardó o falló; el total se calcula al iniciar la descarga. */
+  inventory_deferred?: boolean;
+  estimated_from_cache?: boolean;
 };
 
 type PlanStatus = {
@@ -226,6 +236,7 @@ export function GuidedImportWizard({
   const [exclude, setExclude] = useState<string[]>([]);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [focusArea, setFocusArea] = useState<string | null>(null);
+  const [retryingLoad, setRetryingLoad] = useState(false);
   const processingSeen = useRef(false);
   const completionSent = useRef(false);
 
@@ -238,11 +249,18 @@ export function GuidedImportWizard({
     return data;
   }
 
-  async function loadInventory() {
-    const data = await hmsJson<Inventory>(
-      `${API}/inventory`,
-      { cache: "no-store" },
-    );
+  async function loadInventory(current: ImportStatus | null = null) {
+    let data: Inventory;
+    try {
+      // DON-95: si el conteo tarda o falla, no se bloquea la descarga.
+      const remote = await withTimeout(
+        hmsJson<Inventory>(`${API}/inventory`, { cache: "no-store" }),
+        INVENTORY_CLIENT_TIMEOUT_MS,
+      );
+      data = normalizeInventory(remote, current) as Inventory;
+    } catch {
+      data = deferredInventoryFromStatus(current) as Inventory;
+    }
     setInventory(data);
     // Vista previa por esferas/áreas: no bloquea el botón de descarga.
     setPreviewLoading(true);
@@ -310,7 +328,13 @@ export function GuidedImportWizard({
           && current.needs_initial_import
           && !current.active
         ) {
-          await loadInventory();
+          try {
+            await loadInventory(current);
+          } catch {
+            if (!cancelled) {
+              setInventory(deferredInventoryFromStatus(current) as Inventory);
+            }
+          }
         }
       } catch (reason) {
         if (!cancelled) {
@@ -431,6 +455,23 @@ export function GuidedImportWizard({
     }
   }
 
+  async function retryInitialize() {
+    setRetryingLoad(true);
+    setLoading(true);
+    setError(null);
+    try {
+      const current = await loadStatus();
+      if (current.needs_initial_import && !current.active) {
+        await loadInventory(current);
+      }
+    } catch (reason) {
+      setError(readableError(reason, T("errPrepare")));
+    } finally {
+      setLoading(false);
+      setRetryingLoad(false);
+    }
+  }
+
   const progress = status?.progress;
 
   const canMinimize = Boolean(onMinimize) && Boolean(status?.active);
@@ -505,6 +546,18 @@ export function GuidedImportWizard({
           <div className="hms-import-error" role="alert">
             <AlertTriangle size={20} />
             <span>{error}</span>
+            {!loading ? (
+              <button
+                type="button"
+                className="secondary"
+                data-testid="guided-import-retry"
+                disabled={retryingLoad || starting}
+                onClick={() => void retryInitialize()}
+              >
+                <RefreshCw size={16} aria-hidden />
+                {retryingLoad ? T("retrying") : T("retry")}
+              </button>
+            ) : null}
           </div>
         ) : null}
 
@@ -538,7 +591,9 @@ export function GuidedImportWizard({
                 <strong>
                   {(inventory.history_days ?? 0) < 0
                     ? T("allHistory")
-                    : formatLocalDate(inventory.period_start_local, locale)}
+                    : isInventoryDeferred(inventory) && inventory.history_days === undefined
+                      ? T("inventoryDeferredShort")
+                      : formatLocalDate(inventory.period_start_local, locale)}
                   {" – "}
                   {formatLocalDate(inventory.period_end_local, locale)}
                 </strong>
@@ -547,7 +602,9 @@ export function GuidedImportWizard({
                 <Inbox size={18} />
                 <span>{T("eligible")}</span>
                 <strong>
-                  {inventory.eligible_messages.toLocaleString()}
+                  {isInventoryDeferred(inventory) && !(inventory.eligible_messages > 0)
+                    ? T("inventoryDeferredShort")
+                    : `${isInventoryDeferred(inventory) ? "~" : ""}${inventory.eligible_messages.toLocaleString()}`}
                 </strong>
               </div>
               <div>
@@ -556,6 +613,14 @@ export function GuidedImportWizard({
                 <strong>{planLabel(preview?.plan, T)}</strong>
               </div>
             </section>
+
+            {isInventoryDeferred(inventory) ? (
+              <p className="hms-import-line" role="status" data-testid="guided-import-inventory-deferred">
+                {inventory.eligible_messages > 0
+                  ? T("inventoryDeferredEstimate", { n: inventory.eligible_messages.toLocaleString() })
+                  : T("inventoryDeferred")}
+              </p>
+            ) : null}
 
             <p className="hms-import-line">
               {inventory.breakdown.map((item) => `${importCategoryLabel(language, item.key)} ${item.count.toLocaleString()}`).join(" · ")}
@@ -734,7 +799,9 @@ export function GuidedImportWizard({
                     ? plan
                       ? T("startChosenN", { n: `${approx}${estimate(plan.to_process, preview?.scale ?? 1).toLocaleString()}` })
                       : T("startChosen")
-                    : T("startAll", { n: inventory.eligible_messages.toLocaleString() })}
+                    : isInventoryDeferred(inventory) && !(inventory.eligible_messages > 0)
+                      ? T("startAllUnknown")
+                      : T("startAll", { n: inventory.eligible_messages.toLocaleString() })}
               </button>
             </div>
           </>

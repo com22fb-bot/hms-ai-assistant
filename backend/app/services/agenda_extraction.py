@@ -190,14 +190,19 @@ def _missing_table(error: BaseException) -> bool:
 
 def scan_messages(client: Any, account_id: str, *, limit: int = SCAN_LIMIT) -> list[dict[str, Any]]:
     """Lee (solo SELECT) los últimos correos recibidos y devuelve sus fechas."""
+    from app.services.supabase_retry import retry_supabase
+
     rows = _rows(
-        client.table("communication_messages")
-        .select("id,subject,snippet,body_text,received_at,direction")
-        .eq("account_id", account_id)
-        .eq("direction", "inbound")
-        .order("received_at", desc=True)
-        .limit(min(max(limit, 1), SCAN_LIMIT))
-        .execute()
+        retry_supabase(
+            lambda: client.table("communication_messages")
+            .select("id,subject,snippet,body_text,received_at,direction")
+            .eq("account_id", account_id)
+            .eq("direction", "inbound")
+            .order("received_at", desc=True)
+            .limit(min(max(limit, 1), SCAN_LIMIT))
+            .execute(),
+            label="agenda_scan",
+        )
     )
     found: list[dict[str, Any]] = []
     for row in rows:
@@ -236,15 +241,20 @@ def _store(client: Any, account: dict[str, Any], items: list[dict[str, Any]]) ->
 
 def _stored(client: Any, account_id: str, since: datetime, until: datetime) -> list[dict[str, Any]] | None:
     try:
+        from app.services.supabase_retry import retry_supabase
+
         return _rows(
-            client.table(TABLE)
-            .select("source_type,source_id,kind,status,starts_at,time_known,tz,title")
-            .eq("account_id", account_id)
-            .gte("starts_at", since.isoformat())
-            .lte("starts_at", until.isoformat())
-            .order("starts_at")
-            .limit(300)
-            .execute()
+            retry_supabase(
+                lambda: client.table(TABLE)
+                .select("source_type,source_id,kind,status,starts_at,time_known,tz,title")
+                .eq("account_id", account_id)
+                .gte("starts_at", since.isoformat())
+                .lte("starts_at", until.isoformat())
+                .order("starts_at")
+                .limit(300)
+                .execute(),
+                label="agenda_stored",
+            )
         )
     except Exception as error:  # noqa: BLE001
         if _missing_table(error):
@@ -295,12 +305,17 @@ def build_agenda(
     until = now + timedelta(days=max(1, min(days_ahead, 180)))
     account_id = str(account["id"])
 
+    from app.services.supabase_retry import retry_supabase
+
     cases = _rows(
-        client.table("intelligent_cases")
-        .select("id,title,due_at,event_at")
-        .eq("account_id", account_id)
-        .limit(200)
-        .execute()
+        retry_supabase(
+            lambda: client.table("intelligent_cases")
+            .select("id,title,due_at,event_at")
+            .eq("account_id", account_id)
+            .limit(200)
+            .execute(),
+            label="agenda_cases",
+        )
     )
     items: list[dict[str, Any]] = []
     for case in cases:
