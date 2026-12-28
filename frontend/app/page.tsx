@@ -341,6 +341,8 @@ function Dashboard({
 
   const [notice, setNotice] = useState<string | null>(null);
   const [guidedImportOpen, setGuidedImportOpen] = useState(false);
+  // DON-93: el asistente de descarga se puede minimizar a una píldora sin detener la descarga.
+  const [guidedImportMinimized, setGuidedImportMinimized] = useState(false);
   const [mailboxPickerOpen, setMailboxPickerOpen] = useState(false);
   const [mailOpen, setMailOpen] = useState(false);
   const [downloadIssue, setDownloadIssue] = useState<DownloadIssue>(null);
@@ -366,6 +368,7 @@ function Dashboard({
     if (!canOpenInitialImport(wantsInitialImport, pushOnboarding)) return;
     const timer = window.setTimeout(() => {
       setWantsInitialImport(false);
+      setGuidedImportMinimized(false);
       setGuidedImportOpen(true);
     }, 0);
     return () => window.clearTimeout(timer);
@@ -588,6 +591,7 @@ function Dashboard({
 
   function requestMailboxOrExplain() {
     if (connection?.connected) {
+      setGuidedImportMinimized(false);
       setGuidedImportOpen(true);
       return;
     }
@@ -625,6 +629,7 @@ function Dashboard({
         downloadIssue?.kind === "running",
       ) === "wizard"
     ) {
+      setGuidedImportMinimized(false);
       setGuidedImportOpen(true);
       return;
     }
@@ -674,10 +679,13 @@ function Dashboard({
         mailSync={mailSync}
         onMailSyncDismiss={() => setMailSync({ phase: "idle" })}
         onAutoRefreshMinutes={setAutoRefreshMinutes}
-        overlayOpen={guidedImportOpen || mailboxPickerOpen || mailOpen}
+        overlayOpen={(guidedImportOpen && !guidedImportMinimized) || mailboxPickerOpen || mailOpen}
         onPushOnboardingState={setPushOnboarding}
         onOpenInbox={openMailView}
-        onOpenImport={() => setGuidedImportOpen(true)}
+        onOpenImport={() => {
+          setGuidedImportMinimized(false);
+          setGuidedImportOpen(true);
+        }}
         onPlan={() => {
           void startNormalPlanCheckout();
         }}
@@ -799,6 +807,9 @@ function Dashboard({
         {guidedImportOpen ? (
           <GuidedImportWizard
             onClose={() => setGuidedImportOpen(false)}
+            minimized={guidedImportMinimized}
+            onMinimize={() => setGuidedImportMinimized(true)}
+            onRestore={() => setGuidedImportMinimized(false)}
             onReconnect={() => {
               setGuidedImportOpen(false);
               openMailboxConnect();

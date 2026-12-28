@@ -8,6 +8,8 @@ import {
   Inbox,
   LoaderCircle,
   Mail,
+  Maximize2,
+  Minimize2,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -20,6 +22,7 @@ import { shouldSurfacePollError } from "@/lib/networkRetry";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import { importCategoryLabel, importText, type ImportKey } from "@/lib/i18n/importWizard";
 import { downloadPlan } from "@/lib/importPlan";
+import { useModalClose } from "@/hooks/useModalClose";
 
 
 type Breakdown = {
@@ -177,15 +180,34 @@ function formatLocalDate(value: string, locale: string): string {
   }).format(new Date(value));
 }
 
+const MINIMIZE_LABEL: Record<string, string> = {
+  es: "Minimizar",
+  en: "Minimize",
+  fr: "Réduire",
+  it: "Riduci",
+  pt: "Minimizar",
+};
+
+function minimizeLabel(language: string): string {
+  return MINIMIZE_LABEL[language] ?? MINIMIZE_LABEL.es;
+}
+
 export function GuidedImportWizard({
   onClose,
   onComplete,
   onReconnect,
+  minimized = false,
+  onMinimize,
+  onRestore,
 }: {
   onClose: () => void;
   onComplete: () => void;
   /** Opens the mailbox picker so an expired/revoked permission can be renewed. */
   onReconnect?: () => void;
+  /** DON-93: minimizado a una píldora; la descarga sigue y la app queda libre. */
+  minimized?: boolean;
+  onMinimize?: () => void;
+  onRestore?: () => void;
 }) {
   const { language, locale } = useLanguage();
   const T = (key: ImportKey, vars?: Record<string, string | number>) => importText(language, key, vars);
@@ -411,22 +433,63 @@ export function GuidedImportWizard({
 
   const progress = status?.progress;
 
+  const canMinimize = Boolean(onMinimize) && Boolean(status?.active);
+  const isMinimized = minimized && canMinimize;
+  // DON-93: Escape y tocar fuera cierran el asistente (sin detener la descarga, igual que la X).
+  // Minimizado, Escape no hace nada: la píldora no bloquea la app.
+  const { backdropProps } = useModalClose(onClose, { enabled: !isMinimized });
+
+  if (isMinimized) {
+    const expected = progress?.expected || 0;
+    const processed = progress?.downloaded ?? 0;
+    const pct = expected ? Math.min(100, Math.round((processed * 100) / expected)) : 0;
+    return (
+      <button
+        type="button"
+        className="hms-import-minimized-chip"
+        data-testid="guided-import-minimized"
+        onClick={onRestore}
+        aria-label={`${T("downloadingMail")} ${pct}%`}
+        title={T("keepsRunning")}
+      >
+        <LoaderCircle className="app-spin" size={16} aria-hidden />
+        <span>{T("downloadingMail")}</span>
+        <span>{pct}%</span>
+        <Maximize2 size={16} aria-hidden />
+      </button>
+    );
+  }
+
   return (
     <div
       className="hms-import-backdrop"
       role="dialog"
       aria-modal="true"
       aria-labelledby="hms-import-title"
+      {...backdropProps}
     >
       <section className={`hms-import-modal${status?.needs_initial_import && !status.active ? " is-review" : ""}`}>
         <button
           className="hms-import-close"
           type="button"
           onClick={onClose}
+          data-dx-close=""
           aria-label={T("close")}
         >
           <X size={22} />
         </button>
+        {canMinimize ? (
+          <button
+            className="hms-import-minimize dx-modal-close"
+            data-testid="guided-import-minimize"
+            type="button"
+            onClick={onMinimize}
+            aria-label={minimizeLabel(language)}
+            title={minimizeLabel(language)}
+          >
+            <Minimize2 size={20} />
+          </button>
+        ) : null}
 
         {loading ? (
           <div className="hms-logistics-loading">

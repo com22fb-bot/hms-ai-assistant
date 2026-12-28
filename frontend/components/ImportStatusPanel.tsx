@@ -22,6 +22,7 @@ import {
   type ImportPanelMemory,
 } from "@/lib/nucleo/importUiState";
 import "./import-status-panel.css";
+import { useEscapeClose } from "@/hooks/useModalClose";
 
 /** Estado REAL de la importación guiada, leído del job en el servidor (nada simulado). */
 type Status = {
@@ -232,10 +233,12 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
     }
   }
 
+  const active = Boolean(status?.active);
+  const view = panelView(memory, active, visible);
+  // DON-93: Escape minimiza el panel durante la descarga (sin detenerla) o lo cierra al terminar.
+  useEscapeClose(active ? handleMinimize : handleClose, Boolean(status) && view === "expanded", true);
   if (!status) return null;
   const p = status.progress;
-  const active = Boolean(status.active);
-  const view = panelView(memory, active, visible);
   if (view === "hidden") return null;
   const expectedNow = p?.expected || 0;
   const processedNow = p?.processed ?? p?.downloaded ?? 0;
@@ -267,7 +270,7 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
 
   return (
     <section className="hms-import-status-panel" data-testid="import-status-panel" aria-live="polite">
-      <header className="hms-import-status-head">
+      <header className="hms-import-status-head dx-modal-sticky-head">
         <strong>{t.title}</strong>
         <div className="hms-import-status-actions">
           {active ? (
@@ -278,7 +281,8 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
               </button>
               <button
                 type="button"
-                className="hms-import-status-icon"
+                className="hms-import-status-icon dx-modal-close"
+                data-dx-close=""
                 data-testid="import-status-minimize"
                 aria-label={t.minimize}
                 title={t.minimize}
@@ -288,7 +292,7 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
               </button>
             </>
           ) : (
-            <button type="button" className="hms-import-status-icon" data-testid="import-status-close" aria-label={t.close} onClick={handleClose}>
+            <button type="button" className="hms-import-status-icon dx-modal-close" data-dx-close="" data-testid="import-status-close" aria-label={t.close} onClick={handleClose}>
               <X size={16} aria-hidden />
             </button>
           )}

@@ -618,9 +618,9 @@ export function AgendaPanel(props: {
   const days = agendaDays(props.items, new Date(props.now));
   return (
     <aside className={props.full ? "dx-agenda dx-agenda-full card" : "dx-agenda"} aria-labelledby={props.full ? "dx-agenda-full-h" : "dx-agenda-h"} data-testid="dx-agenda" data-help-key="agenda">
-      <header>
+      <header className={props.onClose ? "dx-modal-sticky-head" : undefined}>
         <h2 id={props.full ? "dx-agenda-full-h" : "dx-agenda-h"}><CalendarDays className="i" aria-hidden />{t("agendaTitle")}</h2>
-        {props.onClose ? <button type="button" className="x" aria-label={t("back")} onClick={props.onClose}><X className="i sm" /></button> : null}
+        {props.onClose ? <button type="button" className="x dx-modal-close" data-dx-close="" aria-label={t("back")} onClick={props.onClose}><X className="i sm" /></button> : null}
       </header>
       <small className="dx-muted">{t("agendaHint")}</small>
       {props.error ? (

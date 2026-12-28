@@ -28,6 +28,7 @@ import {
 } from "@/lib/agendaV2";
 import { supabase } from "@/lib/supabase";
 import "@/app/admin/agendaVivo.css";
+import { useModalClose } from "@/hooks/useModalClose";
 
 const POLL_LIVE_MS = 60_000;
 const POLL_OFFLINE_MS = 30_000;
@@ -96,10 +97,8 @@ function Drawer({ c, busy, error, onClose, onStatus, onNote }: {
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
     ref.current?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+  useModalClose(onClose);
   const change = (estado: PedidoEstado) => {
     if (estado === c.estado) return;
     if (estado === "hecho" && !confirmClose) { setConfirmClose(true); return; }
@@ -107,11 +106,11 @@ function Drawer({ c, busy, error, onClose, onStatus, onNote }: {
     onStatus(estado);
   };
   return (
-    <div className="dx-ag__overlay" role="presentation" onClick={onClose}>
+    <div className="dx-ag__overlay" role="presentation" data-dx-backdrop="" onClick={onClose}>
       <aside ref={ref} tabIndex={-1} className="dx-ag__drawer" role="dialog" aria-modal="true" aria-label={c.title} onClick={(e) => e.stopPropagation()} style={tone(ESTADO_TONE[c.estado])}>
-        <header className="dx-ag__drawer-head">
+        <header className="dx-ag__drawer-head dx-modal-sticky-head">
           <span className="dx-ag__pill">{ESTADO_ICON[c.estado]} {ESTADO_PILL[c.estado]}</span>
-          <button type="button" className="dx-ag__icon" onClick={onClose} aria-label="Cerrar detalle"><X size={18} /></button>
+          <button type="button" className="dx-ag__icon dx-modal-close" data-dx-close="" onClick={onClose} aria-label="Cerrar detalle"><X size={18} /></button>
         </header>
         <h3>{c.number != null ? c.number + ". " : ""}{c.title}</h3>
         <dl className="dx-ag__dl">
@@ -173,6 +172,7 @@ function NewItemModal({ sections, busy, error, onClose, onSave }: {
   sections: string[]; busy: boolean; error: string | null; onClose: () => void; onSave: (v: NewItemInput) => void;
 }) {
   const options = sections.length > 0 ? sections : [...SECTION_ORDER];
+  useModalClose(onClose, { enabled: !busy });
   const [v, setV] = useState<NewItemInput>({
     title: "",
     summary: "",
@@ -186,9 +186,9 @@ function NewItemModal({ sections, busy, error, onClose, onSave }: {
   const set = <K extends keyof NewItemInput>(k: K, val: NewItemInput[K]) => setV((p) => ({ ...p, [k]: val }));
   const submit = (e: FormEvent) => { e.preventDefault(); onSave(v); };
   return (
-    <div className="dx-ag__overlay" role="presentation" onClick={onClose}>
+    <div className="dx-ag__overlay" role="presentation" data-dx-backdrop="" onClick={onClose}>
       <form className="dx-ag__drawer dx-ag__form" role="dialog" aria-modal="true" aria-label="Nuevo pendiente" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
-        <header className="dx-ag__drawer-head"><h3>Nuevo pendiente</h3><button type="button" className="dx-ag__icon" onClick={onClose} aria-label="Cerrar"><X size={18} /></button></header>
+        <header className="dx-ag__drawer-head dx-modal-sticky-head"><h3>Nuevo pendiente</h3><button type="button" className="dx-ag__icon dx-modal-close" data-dx-close="" onClick={onClose} aria-label="Cerrar"><X size={18} /></button></header>
         <label>Título<input required minLength={3} maxLength={200} value={v.title} onChange={(e) => set("title", e.target.value)} /></label>
         <label>Resumen<textarea rows={3} maxLength={2000} value={v.summary} onChange={(e) => set("summary", e.target.value)} placeholder="Sin correos, contraseñas ni tokens" /></label>
         <div className="dx-ag__row">

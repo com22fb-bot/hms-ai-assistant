@@ -21,6 +21,7 @@ import {
 import type { MailboxConnectMode } from "@/lib/mailboxSignup";
 
 import "./mailbox-connect.css";
+import { useModalClose } from "@/hooks/useModalClose";
 
 type ProviderChoice = "choose" | "yahoo" | "microsoft" | "gmail" | "gmail_oauth";
 
@@ -98,6 +99,9 @@ export function MailboxConnectModal({
   const showAolForm = mode === "aol";
   const canDismiss = !required;
 
+  // DON-93: Escape y tocar fuera cierran solo si el modal se puede descartar.
+  const { backdropProps } = useModalClose(onClose, { enabled: open && canDismiss });
+
   if (!open) {
     return null;
   }
@@ -165,9 +169,9 @@ export function MailboxConnectModal({
           : ACCOUNT_VS_MAILBOX.connectChooserBody;
 
   return (
-    <div className="dx-connect-overlay" role="dialog" aria-modal="true">
+    <div className="dx-connect-overlay" role="dialog" aria-modal="true" {...backdropProps}>
       <section className={showGmailImapForm && !showIcloudForm && !showAolForm ? "dx-connect-card dx-connect-card--guide" : "dx-connect-card"}>
-        <header className="dx-connect-header">
+        <header className="dx-connect-header dx-modal-sticky-head">
           <div>
             <strong>{title}</strong>
             {body ? <p>{body}</p> : null}
@@ -175,7 +179,8 @@ export function MailboxConnectModal({
           {canDismiss ? (
             <button
               type="button"
-              className="dx-connect-icon-btn"
+              className="dx-connect-icon-btn dx-modal-close"
+              data-dx-close=""
               onClick={() => {
                 if (step === "yahoo" && mode === "choose") {
                   setStep("choose");

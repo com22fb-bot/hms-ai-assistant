@@ -55,7 +55,7 @@ jobs:
           done
           aws s3api head-object --bucket donexto-backups --key "db/$F" --endpoint-url "$R2_ENDPOINT" --query '{size:ContentLength,sha256:Metadata.sha256}'
           echo "local sha256 $SHA size $(stat -c%s "$RUNNER_TEMP/$F")"
-          rm -f "$RUNNER_TEMP/$F"
+          echo "DAILY_DB_FILE=$F" >> "$GITHUB_ENV"   # lo usa el paso del bucket espejo
       - name: Checkout (checklist agenda)
         if: success()
         uses: actions/checkout@v4
@@ -93,7 +93,83 @@ jobs:
           mkdir -p "$S/v" && gpg --batch -q --pinentry-mode loopback --passphrase-fd 3 -d "$F.chk" 3<<<"$BACKUP_PASSPHRASE" | tar -C "$S/v" -xf -
           python3 scripts/backup_storage.py verify "$S/v/storage"
           echo "OK storage/$(basename "$F") sha256=$SHA objects=$N content_sha256=$CS"
-          rm -rf "$S" "$F" "$F.chk"
+          echo "DAILY_STORAGE_FILE=$(basename "$F")" >> "$GITHUB_ENV"   # lo usa el paso del bucket espejo
+          rm -rf "$S" "$F.chk"
+      - name: Bodies R2 (cuerpos de correo en bodies/) cifrado → R2 bodies-snapshots/
+        # Solo lectura sobre bodies/ (list + get). Nombre único por corrida (nunca sobrescribe). Funciona con 0 objetos.
+        if: success()
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+        run: |
+          set -euo pipefail
+          TS="$(date -u +%Y%m%dT%H%M%SZ)-r${{ github.run_id }}-a${{ github.run_attempt }}"
+          S="$RUNNER_TEMP/bd-$TS"; mkdir -p "$S"
+          python3 scripts/backup_r2_bodies.py dump "$S/bodies_dump" --bucket donexto-backups --prefix bodies/
+          python3 scripts/backup_r2_bodies.py verify "$S/bodies_dump"
+          CS=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["content_sha256"])' "$S/bodies_dump/manifest.json")
+          N=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["object_count"])' "$S/bodies_dump/manifest.json")
+          F="$RUNNER_TEMP/donexto-bodies-$TS.tar.gpg"
+          tar -C "$S" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - bodies_dump \
+            | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 3 --symmetric --cipher-algo AES256 -o "$F" 3<<<"$BACKUP_PASSPHRASE"
+          SHA=$(sha256sum "$F" | cut -d' ' -f1)
+          for i in 1 2 3 4 5; do
+            aws s3 cp "$F" "s3://donexto-backups/bodies-snapshots/$(basename "$F")" --endpoint-url "$R2_ENDPOINT" \
+              --metadata "sha256=$SHA,content-sha256=$CS,objects=$N" --only-show-errors && break
+            [ $i = 5 ] && exit 1; echo "subida falló, reintento $i"; sleep $((i*20))
+          done
+          # verificación: bajar, sha256, descifrar, extraer y recalcular hashes de cada cuerpo
+          aws s3 cp "s3://donexto-backups/bodies-snapshots/$(basename "$F")" "$F.chk" --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          echo "$SHA  $F.chk" | sha256sum -c --quiet
+          mkdir -p "$S/v" && gpg --batch -q --pinentry-mode loopback --passphrase-fd 3 -d "$F.chk" 3<<<"$BACKUP_PASSPHRASE" | tar -C "$S/v" -xf -
+          python3 scripts/backup_r2_bodies.py verify "$S/v/bodies_dump"
+          echo "OK bodies-snapshots/$(basename "$F") sha256=$SHA objects=$N content_sha256=$CS"
+          echo "DAILY_BODIES_FILE=$(basename "$F")" >> "$GITHUB_ENV"   # lo usa el paso del bucket espejo
+          rm -rf "$S" "$F.chk"
+      - name: Espejo → bucket R2 secundario (db/, storage/, bodies-snapshots/)
+        # Copia los 3 artefactos cifrados ya verificados al bucket espejo y comprueba tamaño + sha256 con head-object.
+        # Credenciales: R2_MIRROR_ACCESS_KEY_ID / R2_MIRROR_SECRET_ACCESS_KEY si existen; si no, R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY.
+        # Si el espejo falla, el respaldo principal ya quedó guardado, pero el job falla (alerta) para que no pase inadvertido.
+        if: success()
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_MIRROR_ACCESS_KEY_ID: ${{ secrets.R2_MIRROR_ACCESS_KEY_ID }}
+          R2_MIRROR_SECRET_ACCESS_KEY: ${{ secrets.R2_MIRROR_SECRET_ACCESS_KEY }}
+          R2_MIRROR_BUCKET: ${{ vars.R2_MIRROR_BUCKET || 'donexto-backups-mirror' }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+        run: |
+          set -euo pipefail
+          export AWS_ACCESS_KEY_ID="${R2_MIRROR_ACCESS_KEY_ID:-$R2_ACCESS_KEY_ID}"
+          export AWS_SECRET_ACCESS_KEY="${R2_MIRROR_SECRET_ACCESS_KEY:-$R2_SECRET_ACCESS_KEY}"
+          M="$R2_MIRROR_BUCKET"
+          [ "$M" != "donexto-backups" ] || { echo "ESPEJO FALLÓ: R2_MIRROR_BUCKET no puede ser el bucket principal donexto-backups"; exit 1; }
+          fail() { echo "ESPEJO FALLÓ: $1 (bucket espejo $M). El respaldo principal en donexto-backups sí quedó guardado."; exit 1; }
+          aws s3api head-bucket --bucket "$M" --endpoint-url "$R2_ENDPOINT" >/dev/null 2>&1 \
+            || fail "no se puede acceder al bucket espejo (¿existe? ¿las credenciales tienen permiso sobre él?)"
+          mirror() {  # $1 prefijo/carpeta, $2 nombre de archivo, $3 ruta local
+            local key="$1/$2" SRC_SHA DST_SHA SRC_SIZE DST_SIZE
+            [ -s "$3" ] || fail "falta el archivo local de $key"
+            SRC_SHA=$(sha256sum "$3" | cut -d' ' -f1); SRC_SIZE=$(stat -c%s "$3")
+            for i in 1 2 3 4 5; do
+              aws s3 cp "$3" "s3://$M/$key" --endpoint-url "$R2_ENDPOINT" --metadata "sha256=$SRC_SHA" --only-show-errors && break
+              [ $i = 5 ] && fail "no se pudo subir $key tras 5 intentos"; echo "subida al espejo falló, reintento $i"; sleep $((i*20))
+            done
+            DST_SHA=$(aws s3api head-object --bucket "$M" --key "$key" --endpoint-url "$R2_ENDPOINT" --query 'Metadata.sha256' --output text) \
+              || fail "head-object de $key"
+            DST_SIZE=$(aws s3api head-object --bucket "$M" --key "$key" --endpoint-url "$R2_ENDPOINT" --query 'ContentLength' --output text) \
+              || fail "head-object de $key"
+            [ "$DST_SHA" = "$SRC_SHA" ] && [ "$DST_SIZE" = "$SRC_SIZE" ] || fail "sha256/tamaño distinto en $key"
+            echo "OK espejo $M/$key sha256=$SRC_SHA size=$SRC_SIZE"
+          }
+          mirror db "$DAILY_DB_FILE" "$RUNNER_TEMP/$DAILY_DB_FILE"
+          mirror storage "$DAILY_STORAGE_FILE" "$RUNNER_TEMP/$DAILY_STORAGE_FILE"
+          mirror bodies-snapshots "$DAILY_BODIES_FILE" "$RUNNER_TEMP/$DAILY_BODIES_FILE"
+          rm -f "$RUNNER_TEMP/$DAILY_DB_FILE" "$RUNNER_TEMP/$DAILY_STORAGE_FILE" "$RUNNER_TEMP/$DAILY_BODIES_FILE"
       - name: Checklist · agenda de herramientas y pagos por vencer
         id: agenda
         if: success()

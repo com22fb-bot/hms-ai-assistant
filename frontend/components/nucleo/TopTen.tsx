@@ -8,6 +8,7 @@ import { areaChip } from "@/lib/nucleo/lifeAreas";
 import type { TopItem, TopReason } from "@/lib/nucleo/topTen";
 
 import { areaLabel } from "@/components/nucleo/CommandCenter";
+import { useModalClose } from "@/hooks/useModalClose";
 
 type T = (key: NxKey, vars?: Record<string, string | number>) => string;
 
@@ -43,22 +44,18 @@ export function TopTen(props: {
   const closeRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     closeRef.current?.focus({ preventScroll: true });
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") props.onClose();
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [props]);
+  }, []);
+  const { backdropProps } = useModalClose(props.onClose);
   return (
-    <div className="onboard top10-wrap" role="dialog" aria-modal="true" aria-labelledby="top10-title">
+    <div className="onboard top10-wrap" role="dialog" aria-modal="true" aria-labelledby="top10-title" {...backdropProps}>
       <section className="card top10">
-        <header className="top10-h">
+        <header className="top10-h dx-modal-sticky-head">
           <span className="top10-ic" aria-hidden><ListChecks className="i" /></span>
           <div>
             <h2 id="top10-title">{t("topTitle")}</h2>
             <p>{t("topSubtitle")}</p>
           </div>
-          <button type="button" className="x top10-x" aria-label={t("close")} onClick={props.onClose}><X className="i" /></button>
+          <button type="button" className="x top10-x dx-modal-close" data-dx-close="" aria-label={t("close")} onClick={props.onClose}><X className="i" /></button>
         </header>
         {props.rows.length === 0 ? (
           <p className="empty">{t("topEmpty")}</p>

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { hmsFetch } from "@/lib/hmsApi";
 import type { GmailMessage, GmailMessagesResponse } from "@/types/mail";
+import { useModalClose } from "@/hooks/useModalClose";
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ??
@@ -72,14 +73,16 @@ export function LiveMailPanel({
     return () => window.clearTimeout(timer);
   }, [open, load]);
 
+  const { backdropProps } = useModalClose(onClose, { enabled: open });
+
   if (!open) {
     return null;
   }
 
   return (
-    <div className="hms-mailbox-overlay" role="dialog" aria-modal="true">
+    <div className="hms-mailbox-overlay" role="dialog" aria-modal="true" {...backdropProps}>
       <section className="hms-mailbox-shell">
-        <header className="hms-mailbox-header">
+        <header className="hms-mailbox-header dx-modal-sticky-head">
           <div>
             <strong>Correos en vivo</strong>
             <p style={{ margin: "6px 0 0", fontSize: 14, opacity: 0.8 }}>
@@ -96,7 +99,7 @@ export function LiveMailPanel({
             >
               <RefreshCw size={18} className={loading ? "app-spin" : undefined} />
             </button>
-            <button type="button" onClick={onClose} aria-label="Cerrar">
+            <button type="button" className="dx-modal-close" data-dx-close="" onClick={onClose} aria-label="Cerrar">
               <X size={20} />
             </button>
           </div>

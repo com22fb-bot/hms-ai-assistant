@@ -135,6 +135,8 @@ import { SettingsView, type SettingsTab } from "@/components/nucleo/SettingsView
 
 import "./nucleo.css";
 import "./shell.css";
+import { useModalClose } from "@/hooks/useModalClose";
+import { ModalCloseButton } from "@/components/ModalCloseButton";
 
 const inter = Inter({ subsets: ["latin"], display: "swap" });
 
@@ -301,6 +303,9 @@ export function NucleoApp(props: NucleoAppProps) {
   const [agendaExtraction, setAgendaExtraction] = useState(Boolean(props.fixtureAgenda?.length));
   const [agendaLoading, setAgendaLoading] = useState(false);
   const [agendaSheet, setAgendaSheet] = useState(false);
+  // DON-93: Escape cierra la hoja de agenda y el cuadro de atajos (el de hasta arriba primero).
+  useModalClose(() => setAgendaSheet(false), { enabled: agendaSheet });
+  const shortcutsClose = useModalClose(() => setShortcuts(false), { enabled: shortcuts });
   const [catArea, setCatArea] = useState<CategoryId | null>(null);
   const [agendaError, setAgendaError] = useState(false);
   const [pendingFilter, setPendingFilter] = useState<PendingFilter>("open");
@@ -1507,7 +1512,7 @@ export function NucleoApp(props: NucleoAppProps) {
           <div className="side-spacer" />
           {newDash ? (
             <nav className="nav dx-side-help" aria-label={tr(language, "Ayuda e instalación", "Help and installation")}>
-              <button type="button" data-testid="nav-help" data-help-key="ask" onClick={() => openHelp()}>
+              <button type="button" data-testid="nav-help" data-help-key="ask" data-dx-modal-toggle="" onClick={() => openHelp()}>
                 <CircleHelp aria-hidden />
                 <span>{tr(language, "Ayuda e instalación", "Help and installation")}</span>
               </button>
@@ -1786,7 +1791,7 @@ export function NucleoApp(props: NucleoAppProps) {
         )}
       </nav>
       {newDash && agendaSheet ? (
-        <div className="dx-sheet overlay" role="dialog" aria-modal="true" aria-label={d("agendaTitle")} onClick={(event) => { if (event.target === event.currentTarget) setAgendaSheet(false); }}>
+        <div className="dx-sheet overlay" role="dialog" aria-modal="true" aria-label={d("agendaTitle")} data-dx-backdrop="" onClick={(event) => { if (event.target === event.currentTarget) setAgendaSheet(false); }}>
           <AgendaPanel t={d} lang={language} locale={locale} items={agenda} now={clock} extraction={agendaExtraction} loading={agendaLoading} error={agendaError} onRetry={() => void loadAgenda()} onOpenSource={openAgendaSource} onClose={() => setAgendaSheet(false)} />
         </div>
       ) : null}
@@ -1917,9 +1922,10 @@ export function NucleoApp(props: NucleoAppProps) {
         />
       ) : null}
       {shortcuts ? (
-        <div className="onboard" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title">
-          <section className="card onboard-card">
-            <h2 id="shortcuts-title">{t("shortcutsTitle")}</h2>
+        <div className="onboard" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title" {...shortcutsClose.backdropProps}>
+          <section className="card onboard-card" style={{ position: "relative" }}>
+            <ModalCloseButton onClose={() => setShortcuts(false)} label={t("close")} />
+            <h2 id="shortcuts-title" style={{ paddingRight: 48 }}>{t("shortcutsTitle")}</h2>
             <p>⌘K / Ctrl+K — {t("shortcutSearch")}</p>
             <p>Esc — {t("shortcutClose")}</p>
             <p>? — {t("keyboardHelp")}</p>
