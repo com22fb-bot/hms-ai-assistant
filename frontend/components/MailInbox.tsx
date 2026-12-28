@@ -50,6 +50,8 @@ import {
   type MessageTranslationResult,
 } from "@/lib/nucleo/translation";
 import { speakText } from "@/lib/nucleo/speech";
+import { useModalClose } from "@/hooks/useModalClose";
+import { ModalCloseButton } from "@/components/ModalCloseButton";
 
 /** Visual + accessibility settings copied from the user's Núcleo IA prefs. */
 export type MailAppearance = {
@@ -549,6 +551,13 @@ export function MailInbox({
     }
   }
 
+  // DON-93: Escape cierra primero el diálogo de hasta arriba (favorito/regla), luego el correo
+  // abierto y al final la bandeja (si es ventana flotante). Tocar el fondo de la bandeja la cierra.
+  const { backdropProps } = useModalClose(onClose, { enabled: !embedded && !detail && !favoriteTarget && !ruleTarget });
+  useModalClose(() => setDetail(null), { enabled: Boolean(detail) && !favoriteTarget && !ruleTarget });
+  useModalClose(() => setFavoriteTarget(null), { enabled: Boolean(favoriteTarget) && !saving });
+  useModalClose(() => setRuleTarget(null), { enabled: Boolean(ruleTarget) && !saving });
+
   const page = Math.floor(offset / PAGE_SIZE) + 1;
   const pageCount = Math.max(Math.ceil(total / PAGE_SIZE), 1);
 
@@ -559,19 +568,20 @@ export function MailInbox({
       aria-modal={embedded ? undefined : true}
       data-help-key="inbox"
       aria-label={detail?.subject || T("mails")}
+      {...(embedded ? {} : backdropProps)}
       data-appearance={appearance?.theme ?? "dark"}
       data-contrast={appearance?.highContrast ? "high" : undefined}
       data-motion={appearance?.reducedMotion ? "reduce" : undefined}
       style={{ ["--mx-fs" as string]: String(fontScale) } as CSSProperties}
     >
       <section className="hms-mailbox-shell" inert={detail ? true : undefined} aria-hidden={detail ? true : undefined}>
-        <header className="hms-mailbox-header">
+        <header className="hms-mailbox-header dx-modal-sticky-head">
           <div>
             <span>{T("kicker")}</span>
             <h2>{T("mails")}</h2>
             <p>{T("intro")}</p>
           </div>
-          <button type="button" onClick={onClose} aria-label={T("closeMails")}>
+          <button type="button" className="dx-modal-close" data-dx-close="" onClick={onClose} aria-label={T("closeMails")}>
             <X size={23} />
           </button>
         </header>
@@ -711,9 +721,10 @@ export function MailInbox({
       ) : null}
 
       {detail ? (
-        <section className="hms-mail-detail" aria-labelledby="hms-mail-detail-title">
-          <header>
+        <section className="hms-mail-detail" role="dialog" aria-modal="true" aria-labelledby="hms-mail-detail-title">
+          <header className="dx-modal-sticky-head">
             <button type="button" onClick={() => setDetail(null)}><ArrowLeft size={19} /> {T("back")}</button>
+            <ModalCloseButton onClose={() => setDetail(null)} label={T("back")} className="hms-mail-detail-close" />
             <div>
               <span>{T("messages", { n: detail.message_count })}</span>
               <strong id="hms-mail-detail-title">{cleanDisplayText(detail.subject, T("noSubject"))}</strong>
@@ -825,8 +836,9 @@ export function MailInbox({
       ) : null}
 
       {favoriteTarget ? (
-        <div className="hms-favorite-dialog-backdrop">
-          <section className="hms-favorite-dialog">
+        <div className="hms-favorite-dialog-backdrop" role="dialog" aria-modal="true" data-dx-backdrop="" onClick={(event) => { if (event.target === event.currentTarget && !saving) setFavoriteTarget(null); }}>
+          <section className="hms-favorite-dialog" style={{ position: "relative" }}>
+            <ModalCloseButton onClose={() => setFavoriteTarget(null)} label={T("cancel")} disabled={saving} />
             <Heart size={30} />
             <h3>{favoriteTarget.favorite ? T("editFav") : T("followMail")}</h3>
             <p>{T("favHelp")}</p>
@@ -840,8 +852,9 @@ export function MailInbox({
       ) : null}
 
       {ruleTarget ? (
-        <div className="hms-favorite-dialog-backdrop">
-          <section className="hms-rule-dialog">
+        <div className="hms-favorite-dialog-backdrop" role="dialog" aria-modal="true" data-dx-backdrop="" onClick={(event) => { if (event.target === event.currentTarget && !saving) setRuleTarget(null); }}>
+          <section className="hms-rule-dialog" style={{ position: "relative" }}>
+            <ModalCloseButton onClose={() => setRuleTarget(null)} label={T("cancel")} disabled={saving} />
             <Settings2 size={30} />
             <h3>{T("ruleTitle")}</h3>
             <p>{T("ruleHelp")}</p>

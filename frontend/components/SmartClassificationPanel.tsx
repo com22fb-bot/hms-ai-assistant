@@ -13,6 +13,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { hmsJson } from "@/lib/hmsApi";
+import { useModalClose } from "@/hooks/useModalClose";
 
 
 type ReclassificationRun = {
@@ -138,12 +139,15 @@ export function SmartClassificationPanel({
   const run = status?.run;
   const categories = run?.metadata?.categories ?? {};
 
+  const { backdropProps } = useModalClose(onClose);
+
   return (
-    <div className="hms-classification-overlay" role="dialog" aria-modal="true">
+    <div className="hms-classification-overlay" role="dialog" aria-modal="true" {...backdropProps}>
       <section className="hms-classification-panel">
         <button
           type="button"
-          className="hms-classification-close"
+          className="hms-classification-close dx-modal-close"
+          data-dx-close=""
           onClick={onClose}
           aria-label="Cerrar clasificación inteligente"
         >

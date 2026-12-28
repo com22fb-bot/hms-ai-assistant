@@ -5,6 +5,8 @@ import { useEffect, useRef } from "react";
 
 import { useInstallPrompt } from "@/hooks/useInstallPrompt";
 import { ANDROID_APK_URL, type InstallPlatform } from "@/lib/nucleo/pwaInstall";
+import { useModalClose } from "@/hooks/useModalClose";
+import { ModalCloseButton } from "@/components/ModalCloseButton";
 
 export type InstallTexts = {
   title: string;
@@ -85,15 +87,11 @@ export function InstallBody({ texts }: { texts: InstallTexts }) {
 export function InstallDialog({ texts, onClose }: { texts: InstallTexts; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
     ref.current?.focus();
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, []);
+  const { backdropProps } = useModalClose(onClose);
   return (
-    <div className="pwa-dialog-wrap" onClick={onClose}>
+    <div className="pwa-dialog-wrap" {...backdropProps}>
       <div
         ref={ref}
         tabIndex={-1}
@@ -104,6 +102,7 @@ export function InstallDialog({ texts, onClose }: { texts: InstallTexts; onClose
         data-testid="pwa-install-dialog"
         onClick={(e) => e.stopPropagation()}
       >
+        <ModalCloseButton onClose={onClose} label={texts.closeLabel} />
         <div className="set-row pwa-dialog-row">
           <InstallBody texts={texts} />
         </div>

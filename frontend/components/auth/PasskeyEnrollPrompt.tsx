@@ -1,7 +1,7 @@
 "use client";
 
 import { Fingerprint, LoaderCircle, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { buildApiUrl } from "@/lib/apiBase";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
@@ -16,6 +16,7 @@ import {
 } from "@/lib/passkey";
 import { PasskeyFlowError, enrollPasskey, passkeyStatus } from "@/lib/passkeyClient";
 import { LOGIN_FEATURES_PATH, isInstalledDisplay, refreshLoginFeatures } from "@/lib/sessionPersistence";
+import { useModalClose } from "@/hooks/useModalClose";
 
 /**
  * Aviso único «Activar huella o cara» (solo navegador). Si la persona toca
@@ -66,6 +67,10 @@ export function PasskeyEnrollPrompt({ userId }: { userId: string }) {
     };
   }, [userId]);
 
+  const passkeyRef = useRef<HTMLElement>(null);
+  // DON-93: Escape o tocar fuera equivale a «Más tarde».
+  useModalClose(later, { enabled: show, outsideRef: passkeyRef });
+
   if (!show) {
     return null;
   }
@@ -96,6 +101,8 @@ export function PasskeyEnrollPrompt({ userId }: { userId: string }) {
 
   return (
     <aside
+      ref={passkeyRef}
+      data-dx-outside=""
       className="dx-passkey-prompt"
       role="dialog"
       aria-live="polite"
@@ -119,7 +126,8 @@ export function PasskeyEnrollPrompt({ userId }: { userId: string }) {
         type="button"
         onClick={later}
         aria-label={T("enrollLater")}
-        style={{ position: "absolute", top: 8, right: 8, background: "none", border: 0, padding: 6, cursor: "pointer", color: "#5c6b70" }}
+        data-dx-close=""
+        style={{ position: "absolute", top: 8, right: 8, minWidth: 44, minHeight: 44, background: "none", border: 0, padding: 6, cursor: "pointer", color: "#5c6b70" }}
       >
         <X size={18} aria-hidden />
       </button>

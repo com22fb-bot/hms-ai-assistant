@@ -8,6 +8,7 @@ import { LanguageProvider } from "@/lib/i18n/LanguageProvider";
 import "./globals.css";
 import "./approved-ui.css";
 import "./donexto-skin.css";
+import "./modal-close.css";
 
 const hmsSans = Outfit({
   variable: "--font-hms-sans",

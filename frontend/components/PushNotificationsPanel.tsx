@@ -14,6 +14,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 
 import { hmsJson } from "@/lib/hmsApi";
+import { useModalClose } from "@/hooks/useModalClose";
 
 
 type PushSubscriptionRow = {
@@ -250,10 +251,12 @@ export function PushNotificationsPanel({ onClose }: { onClose: () => void }) {
     (row) => row.is_active,
   );
 
+  const { backdropProps } = useModalClose(onClose);
+
   return (
-    <div className="hms-push-backdrop" role="dialog" aria-modal="true">
+    <div className="hms-push-backdrop" role="dialog" aria-modal="true" {...backdropProps}>
       <section className="hms-push-panel">
-        <header>
+        <header className="dx-modal-sticky-head">
           <div>
             <span>AVISOS POR DISPOSITIVO</span>
             <h2>Notificaciones push</h2>
@@ -261,7 +264,7 @@ export function PushNotificationsPanel({ onClose }: { onClose: () => void }) {
               Activa en este celular o PC. La prueba se envía solo al dispositivo actual.
             </p>
           </div>
-          <button type="button" onClick={onClose} aria-label="Cerrar">
+          <button type="button" className="dx-modal-close" data-dx-close="" onClick={onClose} aria-label="Cerrar">
             <X size={22} />
           </button>
         </header>

@@ -6,6 +6,7 @@ import { LANGUAGE_OPTIONS, isAppLanguage } from "@/lib/i18n/languages";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 
 import "./user-settings.css";
+import { useModalClose } from "@/hooks/useModalClose";
 
 export function LanguageStrip({
   className,
@@ -87,17 +88,20 @@ export function UserSettingsPanel({
 }: UserSettingsPanelProps) {
   const { language, setLanguage, t } = useLanguage();
 
+  const { backdropProps } = useModalClose(onClose);
+
   return (
-    <div className="dx-settings-overlay" role="dialog" aria-modal="true">
+    <div className="dx-settings-overlay" role="dialog" aria-modal="true" {...backdropProps}>
       <section className="dx-settings-card">
-        <header className="dx-settings-header">
+        <header className="dx-settings-header dx-modal-sticky-head">
           <div>
             <span>{t("settingsKicker")}</span>
             <h2>{t("settingsTitle")}</h2>
           </div>
           <button
             type="button"
-            className="dx-settings-icon-btn"
+            className="dx-settings-icon-btn dx-modal-close"
+            data-dx-close=""
             onClick={onClose}
             aria-label={t("settingsClose")}
           >
