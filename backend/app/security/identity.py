@@ -45,7 +45,7 @@ _current_context: ContextVar[WorkspaceContext | None] = ContextVar(
 )
 
 # Gmail, Yahoo IMAP, iCloud IMAP y Outlook/Microsoft 365.
-MAILBOX_PROVIDERS = ["google", "yahoo", "imap", "microsoft", "icloud", "gmail_imap"]
+MAILBOX_PROVIDERS = ["google", "yahoo", "imap", "microsoft", "icloud", "gmail_imap", "aol"]
 
 
 def _first_row(response: Any) -> dict[str, Any] | None:

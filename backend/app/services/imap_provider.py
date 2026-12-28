@@ -49,8 +49,28 @@ GMAIL_IMAP = ImapProviderConfig(
     auth_mode="password",
 )
 
+AOL_IMAP = ImapProviderConfig(
+    provider_id="aol",
+    label="AOL Mail",
+    host="imap.aol.com",
+    port=993,
+    # Dominios de AOL Mail (AOL Help). Los de Yahoo siguen en YAHOO_IMAP.
+    domains=(
+        "aol.com",
+        "aim.com",
+        "verizon.net",
+        "netscape.net",
+        "netscape.com",
+        "cs.com",
+        "compuserve.com",
+        "aol.co.uk",
+        "aol.ca",
+    ),
+    auth_mode="password",
+)
+
 # Proveedores IMAP con contraseña de aplicación que comparten el pipeline de iCloud.
-APP_PASSWORD_IMAP_PROVIDERS = ("icloud", "gmail_imap")
+APP_PASSWORD_IMAP_PROVIDERS = ("icloud", "gmail_imap", "aol")
 
 
 # Lectura que no marca el mensaje como leído.

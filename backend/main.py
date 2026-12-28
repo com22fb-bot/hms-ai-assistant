@@ -30,6 +30,7 @@ from app.api.sync_jobs import router as sync_jobs_router
 from app.api.microsoft_mail import router as microsoft_mail_router
 from app.api.icloud_mail import router as icloud_mail_router
 from app.api.gmail_imap_mail import router as gmail_imap_mail_router
+from app.api.aol_mail import router as aol_mail_router
 from app.api.yahoo_mail import router as yahoo_mail_router
 from app.api.login_resolve import router as login_resolve_router
 from app.api.login_passkey import (
@@ -233,6 +234,7 @@ app.include_router(auth_router)
 app.include_router(yahoo_mail_router)
 app.include_router(icloud_mail_router)
 app.include_router(gmail_imap_mail_router)
+app.include_router(aol_mail_router)
 app.include_router(microsoft_mail_router)
 app.include_router(login_resolve_router)
 app.include_router(login_passkey_public_router)

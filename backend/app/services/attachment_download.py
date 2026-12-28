@@ -39,7 +39,7 @@ from app.services.attachment_meta import (
     sanitize_filename,
 )
 
-IMAP_PROVIDERS = {"yahoo", "imap", "icloud", "gmail_imap"}
+IMAP_PROVIDERS = {"yahoo", "imap", "icloud", "gmail_imap", "aol"}
 GRAPH_PROVIDERS = {"microsoft", "outlook", "hotmail"}
 
 
@@ -173,7 +173,7 @@ def _imap_fetch(account: dict, message: dict, row: dict, siblings: list[dict]) -
     if prefix not in IMAP_PROVIDERS or not folder or not uid.isdigit():
         raise _not_found()
     provider = str(account.get("provider") or "").lower()
-    if provider in {"icloud", "gmail_imap"}:
+    if provider in {"icloud", "gmail_imap", "aol"}:
         address, secret = guided._icloud_secret(account)
         oauth, mailbox_provider = False, guided._app_password_provider(account)
     else:

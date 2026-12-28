@@ -249,7 +249,7 @@ class LoginResolveTests(unittest.TestCase):
         self.assertTrue(result["read_available"])
         self.assertEqual(
             result["active_options"],
-            ["hotmail", "apple", "gmail", "yahoo"],
+            ["hotmail", "apple", "gmail", "yahoo", "aol"],
         )
 
     def test_outlook_live_msn_are_live_microsoft(self) -> None:

@@ -15,6 +15,8 @@ import { GmailAppPasswordGuide } from "@/components/auth/GmailAppPasswordGuide";
 import { GmailImapConnectForm } from "@/components/auth/GmailImapConnectForm";
 import { gmailImapFailureText, gmailImapText } from "@/lib/i18n/gmailImapConnect";
 import { IcloudConnectForm } from "@/components/auth/IcloudConnectForm";
+import { AolConnectForm } from "@/components/auth/AolConnectForm";
+import { aolFailureText, aolText } from "@/lib/i18n/aolConnect";
 import { YahooConnectForm } from "@/components/auth/YahooConnectForm";
 import { LanguageStrip } from "@/components/UserSettingsPanel";
 import { ACCOUNT_VS_MAILBOX } from "@/lib/accountVsMailbox";
@@ -99,7 +101,7 @@ type LoginScreenProps = {
   onYahooSession?: (accessToken: string, refreshToken: string) => Promise<void>;
 };
 
-type GateStep = "email" | "confirm" | "waitlist" | "icloud" | "yahoo" | "gmail" | "code";
+type GateStep = "email" | "confirm" | "waitlist" | "icloud" | "aol" | "yahoo" | "gmail" | "code";
 
 type ResolvePayload = {
   next?: string;
@@ -389,6 +391,12 @@ export function LoginScreen({
       setOauthBusy(null);
       return;
     }
+    if (provider === "aol") {
+      setStep("aol");
+      setBusy(false);
+      setOauthBusy(null);
+      return;
+    }
     openWaitlist("company", "Microsoft 365");
   }
 
@@ -442,8 +450,12 @@ export function LoginScreen({
       payload.next,
       payload.provider,
     );
-    if (gate === "icloud_connect" || gate === "yahoo_connect" || gate === "gmail_notice") {
-      setStep(gate === "icloud_connect" ? "icloud" : gate === "yahoo_connect" ? "yahoo" : "gmail");
+    if (gate === "aol_connect" || gate === "icloud_connect" || gate === "yahoo_connect" || gate === "gmail_notice") {
+      setStep(
+        gate === "aol_connect"
+          ? "aol"
+          : gate === "icloud_connect" ? "icloud" : gate === "yahoo_connect" ? "yahoo" : "gmail",
+      );
       setBusy(false);
       setOauthBusy(null);
       setError(null);
@@ -518,8 +530,12 @@ export function LoginScreen({
         payload.next,
         payload.provider,
       );
-      if (gate === "icloud_connect" || gate === "yahoo_connect" || gate === "gmail_notice") {
-        setStep(gate === "icloud_connect" ? "icloud" : gate === "yahoo_connect" ? "yahoo" : "gmail");
+      if (gate === "aol_connect" || gate === "icloud_connect" || gate === "yahoo_connect" || gate === "gmail_notice") {
+        setStep(
+          gate === "aol_connect"
+            ? "aol"
+            : gate === "icloud_connect" ? "icloud" : gate === "yahoo_connect" ? "yahoo" : "gmail",
+        );
         setBusy(false);
         setOauthBusy(null);
         setError(null);
@@ -619,6 +635,45 @@ export function LoginScreen({
       setError(friendlyError(requestError, L("networkFailed")));
       setBusy(false);
       throw requestError instanceof Error ? requestError : new Error(L("networkFailed"));
+    }
+  }
+
+  async function submitAol(address: string, appPassword: string) {
+    setBusy(true);
+    resetAlerts();
+    try {
+      const resolved = await postPublicHms("/auth/aol/connect", {
+        email: address,
+        app_password: appPassword,
+      });
+      const payload = resolved.payload as {
+        access_token?: string;
+        refresh_token?: string;
+        detail?: { message?: string; code?: string };
+      };
+      if (!resolved.ok) {
+        const code = icloudErrorCode(resolved.payload);
+        const fallback = icloudErrorMessage(resolved.payload) || aolText(language, "imap_failed");
+        const message = aolFailureText(language, code, fallback);
+        setError(message);
+        setBusy(false);
+        throw new Error(message);
+      }
+      const access = payload.access_token || "";
+      const refresh = payload.refresh_token || "";
+      if (!access || !refresh || !onIcloudSession) {
+        const message = aolText(language, "imap_failed");
+        setError(message);
+        setBusy(false);
+        throw new Error(message);
+      }
+      await onIcloudSession(access, refresh);
+    } catch (requestError) {
+      setError(friendlyError(requestError, L("networkFailed")));
+      setBusy(false);
+      throw requestError instanceof Error
+        ? requestError
+        : new Error(L("networkFailed"));
     }
   }
 
@@ -740,12 +795,13 @@ export function LoginScreen({
   const confirming = step === "confirm";
   const waiting = step === "waitlist";
   const connectingIcloud = step === "icloud";
+  const connectingAol = step === "aol";
   const connectingYahoo = step === "yahoo";
   const connectingGmail = step === "gmail";
   const showGmailImap = connectingGmail && !gmailUseOauth;
   const enteringWithCode = step === "code";
   const connectingMailbox =
-    connectingIcloud || connectingYahoo || connectingGmail || enteringWithCode;
+    connectingIcloud || connectingAol || connectingYahoo || connectingGmail || enteringWithCode;
   const displayEmail = email.trim().toLowerCase();
   const waitlistBody =
     waitlistKind === "company"
@@ -806,6 +862,8 @@ export function LoginScreen({
                 ? emailCodeText(language, "title")
                 : connectingIcloud
                 ? icloudText(language, "title")
+                : connectingAol
+                ? aolText(language, "title")
                 : connectingYahoo
                   ? mailboxNoticeText(language, "yahooTitle")
                   : showGmailImap
@@ -818,10 +876,12 @@ export function LoginScreen({
                     ? L("confirmTitle")
                     : L("title")}
             </h2>
-            {showGmailImap || enteringWithCode ? null : connectingIcloud || connectingYahoo || connectingGmail ? (
+            {showGmailImap || enteringWithCode ? null : connectingIcloud || connectingAol || connectingYahoo || connectingGmail ? (
               <p className="dx-login__slogan">
                 {connectingIcloud
                   ? icloudText(language, "intro")
+                  : connectingAol
+                  ? aolText(language, "intro")
                   : connectingYahoo
                     ? mailboxNoticeText(language, "yahooIntro")
                     : mailboxNoticeText(language, "gmailIntro")}
@@ -890,6 +950,22 @@ export function LoginScreen({
               error={error}
               variant="login"
               onSubmit={submitIcloud}
+              onBack={() => {
+                setStep("email");
+                resetAlerts();
+                focusEmail();
+              }}
+            />
+          ) : null}
+
+          {connectingAol ? (
+            <AolConnectForm
+              email={email}
+              emailLocked
+              busy={busy}
+              error={error}
+              variant="login"
+              onSubmit={submitAol}
               onBack={() => {
                 setStep("email");
                 resetAlerts();
@@ -1081,6 +1157,7 @@ export function LoginScreen({
               </p>
               <p className="dx-login__providers">{L("serviceMicrosoftTitle")}</p>
               <p className="dx-login__providers">{L("chipIcloud")}</p>
+              <p className="dx-login__providers">AOL Mail</p>
               <p className="dx-login__providers">{L("chipGmail")} / {L("chipWorkspace")}</p>
               <p className="dx-login__providers">{L("chipYahoo")}</p>
             </div>

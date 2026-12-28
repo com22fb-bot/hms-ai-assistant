@@ -9,6 +9,7 @@ import {
   icloudErrorMessage,
   icloudFailureText,
 } from "@/lib/i18n/icloudConnect";
+import { aolFailureText, aolText } from "@/lib/i18n/aolConnect";
 import {
   noticeErrorCode,
   noticeErrorMessage,
@@ -322,6 +323,42 @@ export function useGoogleStatus() {
     }
   }, [loadGoogleStatus]);
 
+  const [connectingAol, setConnectingAol] = useState(false);
+  const connectAol = useCallback(async (email: string, appPassword: string) => {
+    setConnectingAol(true);
+    setConnectionError(null);
+    try {
+      const response = await hmsFetch(`${API_BASE_URL}/auth/aol/connect`, {
+        method: "POST",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, app_password: appPassword }),
+      });
+      let payload: unknown = {};
+      try {
+        payload = await response.json();
+      } catch {
+        payload = {};
+      }
+      if (!response.ok) {
+        const code = icloudErrorCode(payload);
+        const fallback =
+          icloudErrorMessage(payload) || detailMessage(payload as { detail?: { message?: string } | string }) || aolText("es", "imap_failed");
+        const message = aolFailureText(
+          readRememberedLoginLanguage() || "es",
+          code,
+          fallback,
+        );
+        const error = new Error(message) as Error & { code?: string };
+        error.code = code;
+        throw error;
+      }
+      await loadGoogleStatus();
+    } finally {
+      setConnectingAol(false);
+    }
+  }, [loadGoogleStatus]);
+
   const [connectingYahooImap, setConnectingYahooImap] = useState(false);
   const connectYahooImap = useCallback(async (email: string, appPassword: string) => {
     setConnectingYahooImap(true);
@@ -369,6 +406,7 @@ export function useGoogleStatus() {
     connectingIcloud,
     connectingYahooImap,
     connectingGmailImap,
+    connectingAol,
     loadGoogleStatus,
     startGoogleConnection,
     startYahooConnection,
@@ -376,5 +414,6 @@ export function useGoogleStatus() {
     connectIcloud,
     connectYahooImap,
     connectGmailImap,
+    connectAol,
   };
 }

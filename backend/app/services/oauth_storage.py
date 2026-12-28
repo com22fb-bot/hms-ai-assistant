@@ -48,6 +48,7 @@ SUPPORTED_PROVIDERS = {
     "yahoo",
     "icloud",
     "gmail_imap",
+    "aol",
 }
 
 ACTIVE_ACCOUNT_STATUSES = {
@@ -164,6 +165,8 @@ def _normalize_provider(provider: str) -> str:
         "ymail": "yahoo",
         "apple": "icloud",
         "icloud_mail": "icloud",
+        "aol_mail": "aol",
+        "aol_imap": "aol",
     }
 
     normalized = aliases.get(normalized, normalized)

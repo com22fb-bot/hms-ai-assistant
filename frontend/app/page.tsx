@@ -287,6 +287,7 @@ function Dashboard({
     connectingYahoo,
     connectingMicrosoft,
     connectingIcloud,
+    connectingAol,
     connectingYahooImap,
     connectingGmailImap,
     loadGoogleStatus,
@@ -294,6 +295,7 @@ function Dashboard({
     startYahooConnection,
     startMicrosoftConnection,
     connectIcloud,
+    connectAol,
     connectYahooImap,
     connectGmailImap,
   } = useGoogleStatus();
@@ -327,8 +329,10 @@ function Dashboard({
     !isMicrosoftMailbox;
   const isIcloudMailbox =
     connection?.connected && connection.provider === "icloud";
+  const isAolMailbox =
+    connection?.connected && connection.provider === "aol";
   const usesGuidedImport = Boolean(
-    isGoogleMailbox || isYahooMailbox || isMicrosoftMailbox || isIcloudMailbox || isGmailImapMailbox,
+    isGoogleMailbox || isYahooMailbox || isMicrosoftMailbox || isIcloudMailbox || isGmailImapMailbox || isAolMailbox,
   );
 
   const { syncing, syncAllMessages, loadDashboard } = useCases(
@@ -715,6 +719,7 @@ function Dashboard({
             connectingYahoo={connectingYahoo}
             connectingMicrosoft={connectingMicrosoft}
             connectingIcloud={connectingIcloud}
+            connectingAol={connectingAol}
             connectingYahooImap={connectingYahooImap}
             connectingGmailImap={connectingGmailImap}
             required={!connection?.connected && !yahooIdentityReady && !microsoftIdentityReady}
@@ -745,6 +750,11 @@ function Dashboard({
             }}
             onConnectIcloud={async (email, appPassword) => {
               await connectIcloud(email, appPassword);
+              setMailboxPickerOpen(false);
+              setNotice(null);
+            }}
+            onConnectAol={async (email, appPassword) => {
+              await connectAol(email, appPassword);
               setMailboxPickerOpen(false);
               setNotice(null);
             }}

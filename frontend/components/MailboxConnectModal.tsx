@@ -9,6 +9,8 @@ import { GmailAppPasswordGuide } from "@/components/auth/GmailAppPasswordGuide";
 import { GmailImapConnectForm } from "@/components/auth/GmailImapConnectForm";
 import { gmailImapText } from "@/lib/i18n/gmailImapConnect";
 import { IcloudConnectForm } from "@/components/auth/IcloudConnectForm";
+import { AolConnectForm } from "@/components/auth/AolConnectForm";
+import { aolText } from "@/lib/i18n/aolConnect";
 import { YahooConnectForm } from "@/components/auth/YahooConnectForm";
 import { icloudText } from "@/lib/i18n/icloudConnect";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
@@ -35,6 +37,7 @@ type MailboxConnectModalProps = {
   connectingYahoo: boolean;
   connectingMicrosoft?: boolean;
   connectingIcloud?: boolean;
+  connectingAol?: boolean;
   connectingYahooImap?: boolean;
   connectingGmailImap?: boolean;
   required?: boolean;
@@ -44,6 +47,7 @@ type MailboxConnectModalProps = {
   onConnectGoogle: () => void | Promise<void>;
   onConnectMicrosoft?: () => Promise<void>;
   onConnectIcloud?: (email: string, appPassword: string) => Promise<void>;
+  onConnectAol?: (email: string, appPassword: string) => Promise<void>;
   onConnectYahooImap?: (email: string, appPassword: string) => Promise<void>;
   onConnectGmailImap?: (email: string, appPassword: string) => Promise<void>;
   onSignOut?: () => void;
@@ -54,6 +58,7 @@ export function MailboxConnectModal({
   connectingYahoo,
   connectingMicrosoft = false,
   connectingIcloud = false,
+  connectingAol = false,
   connectingYahooImap = false,
   connectingGmailImap = false,
   required = false,
@@ -63,6 +68,7 @@ export function MailboxConnectModal({
   onConnectGoogle,
   onConnectMicrosoft,
   onConnectIcloud,
+  onConnectAol,
   onConnectYahooImap,
   onConnectGmailImap,
   onSignOut,
@@ -90,6 +96,7 @@ export function MailboxConnectModal({
   const showGmailNotice = gmailFlow && !showGmailImapForm;
   const showMicrosoftForm = mode === "microsoft" || step === "microsoft";
   const showIcloudForm = mode === "icloud";
+  const showAolForm = mode === "aol";
   const canDismiss = !required;
 
   // DON-93: Escape y tocar fuera cierran solo si el modal se puede descartar.
@@ -134,6 +141,8 @@ export function MailboxConnectModal({
   const title =
     showIcloudForm
       ? icloudText(language, "title")
+      : showAolForm
+      ? aolText(language, "title")
       : showGmailImapForm
       ? gmailImapText(language, "title")
       : mode === "gmail"
@@ -147,6 +156,8 @@ export function MailboxConnectModal({
   const body =
     showIcloudForm
       ? icloudText(language, "intro")
+      : showAolForm
+      ? aolText(language, "intro")
       : showGmailImapForm
       ? ""
       : mode === "gmail"
@@ -159,7 +170,7 @@ export function MailboxConnectModal({
 
   return (
     <div className="dx-connect-overlay" role="dialog" aria-modal="true" {...backdropProps}>
-      <section className={showGmailImapForm && !showIcloudForm ? "dx-connect-card dx-connect-card--guide" : "dx-connect-card"}>
+      <section className={showGmailImapForm && !showIcloudForm && !showAolForm ? "dx-connect-card dx-connect-card--guide" : "dx-connect-card"}>
         <header className="dx-connect-header dx-modal-sticky-head">
           <div>
             <strong>{title}</strong>
@@ -220,11 +231,41 @@ export function MailboxConnectModal({
             />
           ) : null}
 
+          {showAolForm ? (
+            <AolConnectForm
+              email={accountEmail}
+              emailLocked
+              busy={connectingAol}
+              error={localError}
+              variant="modal"
+              onSubmit={async (email, appPassword) => {
+                setLocalError(null);
+                if (!onConnectAol) {
+                  setLocalError(aolText(language, "imap_failed"));
+                  return;
+                }
+                try {
+                  await onConnectAol(email, appPassword);
+                } catch (error) {
+                  const coded = error as Error & { code?: string };
+                  setLocalError(
+                    coded.code
+                      ? coded.message
+                      : error instanceof Error
+                        ? error.message
+                        : aolText(language, "imap_failed"),
+                  );
+                  throw error;
+                }
+              }}
+            />
+          ) : null}
+
           {(mode === "gmail" && !showGmailImapForm) || showChooser ? (
             <AccountVsMailboxHint variant="connect" email={accountEmail} />
           ) : null}
 
-          {showGmailImapForm && !showIcloudForm ? (
+          {showGmailImapForm && !showIcloudForm && !showAolForm ? (
             <div className="dx-connect-guide-grid">
             <GmailImapConnectForm
               email={accountEmail}
@@ -257,7 +298,7 @@ export function MailboxConnectModal({
             </div>
           ) : null}
 
-          {showGmailNotice && !showIcloudForm ? (
+          {showGmailNotice && !showIcloudForm && !showAolForm ? (
             <GmailConnectNotice
               email={accountEmail}
               busy={connectingGoogle}
@@ -276,7 +317,7 @@ export function MailboxConnectModal({
             />
           ) : null}
 
-          {showYahooForm && !showIcloudForm ? (
+          {showYahooForm && !showIcloudForm && !showAolForm ? (
             <YahooConnectForm
               email={accountEmail}
               emailLocked
@@ -305,7 +346,7 @@ export function MailboxConnectModal({
             />
           ) : null}
 
-          {showIcloudForm || showGmailNotice || showGmailImapForm || showYahooForm ? null : showChooser ? (
+          {showIcloudForm || showAolForm || showGmailNotice || showGmailImapForm || showYahooForm ? null : showChooser ? (
             <>
               {localError ? (
                 <div className="dx-connect-error" role="alert">
