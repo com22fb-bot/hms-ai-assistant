@@ -17,6 +17,7 @@ from app.services.case_engine import process_pending_messages
 from app.services.gmail_full_sync import sync_gmail_page
 from app.services.oauth_storage import OAuthStorage
 from app.services.system_incident_service import record_incident
+from app.services.supabase_retry import retry_supabase
 
 
 ACTIVE_STATUSES = (
@@ -116,14 +117,18 @@ def list_sync_jobs(limit: int = 20) -> list[dict[str, Any]]:
 def get_active_sync_job() -> dict[str, Any] | None:
     storage, account = _active_account()
 
+    # Solo lectura: reintenta microcortes transitorios de Supabase (RemoteProtocolError).
     return _first_row(
-        storage.client.table("gmail_sync_jobs")
-        .select("*")
-        .eq("account_id", str(account["id"]))
-        .in_("status", list(ACTIVE_STATUSES))
-        .order("created_at", desc=True)
-        .limit(1)
-        .execute()
+        retry_supabase(
+            lambda: storage.client.table("gmail_sync_jobs")
+            .select("*")
+            .eq("account_id", str(account["id"]))
+            .in_("status", list(ACTIVE_STATUSES))
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute(),
+            label="sync_jobs_active",
+        )
     )
 
 
