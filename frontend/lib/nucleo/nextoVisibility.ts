@@ -34,3 +34,22 @@ export function writeNextoHidden(storage: StorageLike | null | undefined, userId
 export function nextoVisible(guidePref: boolean, hiddenLocally: boolean): boolean {
   return guidePref && !hiddenLocally;
 }
+
+/** Elementos que tapan la pantalla: mientras alguno exista, Nexto y su globo se ocultan. */
+export const NEXTO_BLOCKING_SELECTOR = [
+  '[aria-modal="true"]',
+  "dialog[open]",
+  ".nx .hp-panel",
+  '.nx [role="menu"]',
+  ".nx .results",
+  ".dx-passkey-prompt",
+  ".hms-mail-detail-loading",
+].join(", ");
+
+export function nextoBlocked(state: {
+  drawer: boolean;
+  externalOverlay?: boolean;
+  modal: boolean;
+}): boolean {
+  return state.drawer || Boolean(state.externalOverlay) || state.modal;
+}

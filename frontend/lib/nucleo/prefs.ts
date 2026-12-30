@@ -34,6 +34,8 @@ export type NucleoPrefs = {
   captions: boolean;
   transcript: boolean;
   guide: boolean;
+  /** El usuario activó Nexto después de pasar a apagado por defecto (DON-100). */
+  guideOptIn?: boolean;
   soundEnabled: boolean;
   volume: number;
   snooze: Record<string, string>;
@@ -61,7 +63,8 @@ export const DEFAULT_PREFS: NucleoPrefs = {
   vibrate: true,
   captions: true,
   transcript: true,
-  guide: true,
+  guide: false,
+  guideOptIn: false,
   soundEnabled: true,
   volume: 0.8,
   snooze: {},
@@ -126,7 +129,9 @@ export function mergePrefs(raw: unknown): NucleoPrefs {
     vibrate: source.vibrate !== false,
     captions: source.captions !== false,
     transcript: source.transcript !== false,
-    guide: source.guide !== false,
+    // Las preferencias anteriores guardaban guide:true por defecto: no cuentan como activación.
+    guide: source.guide === true && source.guideOptIn === true,
+    guideOptIn: source.guide === true && source.guideOptIn === true,
     soundEnabled: source.soundEnabled !== false,
     snooze: Object.fromEntries(
       Object.entries(snooze).filter(

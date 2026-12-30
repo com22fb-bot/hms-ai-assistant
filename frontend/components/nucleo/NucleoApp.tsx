@@ -109,7 +109,8 @@ import { Nexto } from "@/components/nucleo/Nexto";
 import { InstallBanner } from "@/components/pwa/InstallBanner";
 import { installTextsFrom } from "@/components/pwa/installTexts";
 import { NextoDock } from "@/components/nucleo/NextoDock";
-import { nextoVisible, readNextoHidden, writeNextoHidden } from "@/lib/nucleo/nextoVisibility";
+import { NEXTO_BLOCKING_SELECTOR, nextoVisible, readNextoHidden, writeNextoHidden } from "@/lib/nucleo/nextoVisibility";
+import { DismissibleNotice, NoticeCloseButton } from "@/components/FloatingNotice";
 import { TopTen } from "@/components/nucleo/TopTen";
 import { localizeItems } from "@/lib/nucleo/explain";
 import { groupLifeItems } from "@/lib/nucleo/grouping";
@@ -238,6 +239,8 @@ export function NucleoApp(props: NucleoAppProps) {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
   // Robot guía oculto solo en este dispositivo (localStorage por usuario; no va al servidor).
   const [nextoHiddenLocally, setNextoHiddenLocally] = useState(false);
+  // Las preferencias locales solo existen en el navegador: Nexto aparece después de hidratar.
+  const [nextoReady, setNextoReady] = useState(false);
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
       let storage: Storage | null = null;
@@ -247,6 +250,7 @@ export function NucleoApp(props: NucleoAppProps) {
         storage = null;
       }
       setNextoHiddenLocally(readNextoHidden(storage, props.userId));
+      setNextoReady(true);
     });
     return () => window.cancelAnimationFrame(frame);
   }, [props.userId]);
@@ -360,7 +364,10 @@ export function NucleoApp(props: NucleoAppProps) {
     onAutoRefreshMinutes?.(prefs.autoRefreshMinutes);
   }, [onAutoRefreshMinutes, prefs.autoRefreshMinutes]);
 
-  const updatePrefs = useCallback((next: NucleoPrefs) => {
+  const updatePrefs = useCallback((changed: NucleoPrefs) => {
+    // Solo una elección guardada por el usuario activa Nexto (DON-100).
+    const guide = changed.guide === true;
+    const next = { ...changed, guide, guideOptIn: guide };
     setPrefs(next);
     writeLocalPrefs(props.userId, next);
     if (prefsAfterEdit({ hydrated: hydratedRef.current }) === "upload") {
@@ -751,8 +758,9 @@ export function NucleoApp(props: NucleoAppProps) {
   }, []);
 
   function onHelp(event: SyntheticEvent) {
-    if (!prefs.guide) return;
+    if (!prefs.guide || drawer || props.overlayOpen) return;
     const target = event.target as HTMLElement;
+    if (isNextoBlockedByDom()) return;
     // The robot and its bubble never replace what it is saying (it explains on drop/click).
     if (target.closest(".bot-dock")) return;
     if (Date.now() - lastTouchAt.current < 1200) return;
@@ -765,6 +773,7 @@ export function NucleoApp(props: NucleoAppProps) {
     const immediate = event.type === "focus";
     const run = () => {
       hoverTimer.current = null;
+      if (isNextoBlockedByDom()) return;
       if (!canAutoHelp(gateRef.current, Date.now()) || isTypingTarget(document.activeElement as HTMLElement | null)) return;
       const help = describe(node);
       if (!help) return;
@@ -1371,10 +1380,10 @@ export function NucleoApp(props: NucleoAppProps) {
       props.connected && !props.preview ? (
         <>
           {props.importPending ? (
-            <div className="card dx-notice" role="status">
+            <DismissibleNotice label={t("close")}><div className="card dx-notice" role="status">
               <p>{tr(language, "La primera descarga aún no termina. Aquí ves los correos que ya se guardaron.", "The first download is not finished. Here you can see the emails already saved.")}</p>
               <div className="dx-notice-acts"><button type="button" className="btn sm" onClick={props.onOpenImport}>{tr(language, "Ver descarga", "View download")}</button></div>
-            </div>
+            </div></DismissibleNotice>
           ) : null}
           <MailInbox
             key={mailRequest.seq}
@@ -1439,7 +1448,13 @@ export function NucleoApp(props: NucleoAppProps) {
       data-theme={themeAttribute(prefs.theme)}
       data-contrast={prefs.highContrast ? "high" : undefined}
       data-motion={prefs.reducedMotion ? "reduce" : undefined}
-      data-bot={prefs.guide ? "on" : "off"}
+      data-bot={nextoReady && prefs.guide ? "on" : "off"}
+      data-drawer={drawer ? "open" : undefined}
+      data-nexto-blocked={
+        props.overlayOpen || helpOpen || agendaSheet || onboard || topOpen || shortcuts || profileOpen || snoozeFor
+          ? "on"
+          : undefined
+      }
       data-typing={typing ? "on" : undefined}
       data-sync-toast={syncPhase !== "idle" ? "on" : undefined}
       data-case-toast={caseNote ? "on" : undefined}
@@ -1470,9 +1485,9 @@ export function NucleoApp(props: NucleoAppProps) {
       </svg>
       <div className="ambient" aria-hidden><i className="g1" /><i className="g2" /><i className="g3" /><div className="grid" /></div>
       <div className="sr-only" aria-live="polite">{prefs.screenReader ? toast || caption || "" : ""}</div>
-      {props.preview ? <div className="preview-pill">{t("previewBadge")}</div> : null}
-      {flash && prefs.visualAlerts ? <div className="flash" role="status">{flash}</div> : null}
-      {caption && prefs.captions ? <div className="caption-bar" role="status">{caption}</div> : null}
+      {props.preview ? <DismissibleNotice label={t("close")}><div className="preview-pill"><span>{t("previewBadge")}</span></div></DismissibleNotice> : null}
+      {flash && prefs.visualAlerts ? <div className="flash dx-dismissible" role="status"><span>{flash}</span><NoticeCloseButton label={t("close")} onClose={() => setFlash(null)} testId="flash-close" /></div> : null}
+      {caption && prefs.captions ? <div className="caption-bar dx-dismissible" role="status"><span>{caption}</span><NoticeCloseButton label={t("close")} onClose={() => { stopSpeaking(); setCaption(null); }} testId="caption-close" /></div> : null}
       <div className={showAgenda ? "app has-agenda" : "app"}>
         {drawer ? <button type="button" className="overlay" aria-label={t("close")} onClick={() => setDrawer(false)} /> : null}
         <aside className={drawer ? "sidebar is-open" : "sidebar"} aria-label={t("menu")}>
@@ -1612,8 +1627,8 @@ export function NucleoApp(props: NucleoAppProps) {
           {shouldShowImportBanner(props.importPending, downloadIssue) ? (
             <Banner title={t("bannerImportTitle")} body={t("bannerImportBody")} action={<button type="button" className="btn primary sm" onClick={props.onOpenImport}>{t("bannerImportCta")}</button>} />
           ) : null}
-          {toast ? <p className="error-line" role="status">{toast}</p> : null}
-          {error ? <p className="error-line" role="alert">{error}</p> : null}
+          {toast ? <p className="error-line dx-dismissible" role="status"><span>{toast}</span><NoticeCloseButton label={t("close")} onClose={() => setToast(null)} /></p> : null}
+          {error ? <p className="error-line dx-dismissible" role="alert"><span>{error}</span><NoticeCloseButton label={t("close")} onClose={() => setError(null)} /></p> : null}
 
           {caseId ? (
             <CaseDetail
@@ -1795,7 +1810,7 @@ export function NucleoApp(props: NucleoAppProps) {
           <AgendaPanel t={d} lang={language} locale={locale} items={agenda} now={clock} extraction={agendaExtraction} loading={agendaLoading} error={agendaError} onRetry={() => void loadAgenda()} onOpenSource={openAgendaSource} onClose={() => setAgendaSheet(false)} />
         </div>
       ) : null}
-      {nextoVisible(prefs.guide, nextoHiddenLocally) ? (
+      {nextoReady && nextoVisible(prefs.guide, nextoHiddenLocally) ? (
         <NextoDock
           onHide={() => setNextoHidden(true)}
           hideLabel={t("guideHide")}
@@ -2020,6 +2035,13 @@ export function NucleoApp(props: NucleoAppProps) {
   }
 }
 
+function isNextoBlockedByDom(): boolean {
+  if (typeof document === "undefined") return false;
+  const mobile = window.matchMedia?.("(max-width: 960px)").matches ?? false;
+  if (mobile && document.querySelector(".nx .sidebar.is-open")) return true;
+  return Boolean(document.querySelector('.nx[data-nexto-blocked="on"], ' + NEXTO_BLOCKING_SELECTOR));
+}
+
 function Spark() {
   return (
     <svg className="i spark" viewBox="0 0 24 24" aria-hidden>
@@ -2030,13 +2052,15 @@ function Spark() {
 
 function Banner({ title, body, action }: { title: string; body: string; action?: ReactNode }) {
   return (
-    <section className="banner" role="status">
-      <div>
-        <strong>{title}</strong>
-        <p>{body}</p>
-      </div>
-      {action}
-    </section>
+    <DismissibleNotice resetKey={title}>
+      <section className="banner" role="status">
+        <div>
+          <strong>{title}</strong>
+          <p>{body}</p>
+        </div>
+        {action}
+      </section>
+    </DismissibleNotice>
   );
 }
 
@@ -2379,7 +2403,15 @@ function MailSyncToast(props: {
   onReconnect: () => void;
 }) {
   const note = syncNote(props.t, props.state);
+  // Cerrar el aviso durante la sincronización no la detiene; el resultado vuelve a mostrarse.
+  const [hiddenRunning, setHiddenRunning] = useState(false);
+  const [lastPhase, setLastPhase] = useState(props.state.phase);
+  if (lastPhase !== props.state.phase) {
+    setLastPhase(props.state.phase);
+    setHiddenRunning(false);
+  }
   if (!note) return null;
+  if (hiddenRunning && props.state.phase === "running") return null;
   const running = props.state.phase === "running";
   const auth = props.state.phase === "error" && props.state.reason === "auth";
   return (
@@ -2387,6 +2419,7 @@ function MailSyncToast(props: {
       {running ? <LoaderCircle className="i sync-spin" aria-hidden /> : props.state.phase === "done" ? <Check className="i" aria-hidden /> : <Mail className="i" aria-hidden />}
       <span>{note.text}</span>
       {auth ? <button type="button" className="btn primary sm" onClick={props.onReconnect}>{props.t("mailSyncReconnect")}</button> : null}
+      {running ? <NoticeCloseButton label={props.t("close")} onClose={() => setHiddenRunning(true)} testId="mail-sync-running-close" /> : null}
       {!running && props.onClose ? <button type="button" className="x" aria-label={props.t("close")} onClick={props.onClose}><X className="i sm" /></button> : null}
     </div>
   );

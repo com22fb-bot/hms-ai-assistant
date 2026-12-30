@@ -5,6 +5,7 @@
  * Categorías completas y Alertas unificadas. La agenda sigue a la derecha.
  */
 import { useState } from "react";
+import { DismissibleNotice } from "@/components/FloatingNotice";
 import { Ban, CalendarDays, Check, ChevronLeft, ChevronRight, Clock, MoreHorizontal, RefreshCw, RotateCcw, Sparkles, Volume2, X } from "lucide-react";
 
 import type { DashKey } from "@/lib/nucleo/dashboardCopy";
@@ -208,6 +209,7 @@ export function LoadNotice(props: {
   const moreThreads = state.threadsLoaded < state.threadsTotal;
   if (!moreCases && !moreThreads && !state.threadsError && !state.error) return null;
   return (
+    <DismissibleNotice resetKey={String(Boolean(state.error || state.threadsError))}>
     <section className="card dx-notice" data-testid="dx-load-notice" data-help-key="loadMore" aria-live="polite">
       {moreCases ? (
         <>
@@ -233,6 +235,7 @@ export function LoadNotice(props: {
       {state.busy ? <p className="dx-muted">{tr(lang, "Cargando…", "Loading…")}</p> : null}
       {state.error ? <p role="alert">{state.error}</p> : null}
     </section>
+    </DismissibleNotice>
   );
 }
 
@@ -315,24 +318,30 @@ export function TodayAC(props: RowActions & {
       </section>
 
       {d ? (
+        <DismissibleNotice resetKey={String(d?.kind ?? "")}>
         <section className="card dx-notice" role="status" data-testid="dx-download-warning" data-help-key="importIssues">
           <p>{downloadText}</p>
           {d.kind !== "running" ? (
             <div className="dx-notice-acts"><button type="button" className="btn sm" onClick={props.onOpenImport}>{tr(lang, "Ver descarga", "View download")}</button></div>
           ) : null}
         </section>
+        </DismissibleNotice>
       ) : null}
       {props.loadError ? (
+        <DismissibleNotice resetKey={""}>
         <section className="card dx-notice" role="alert">
           <p>{tr(lang, "No se pudo actualizar la lista. Algunos pendientes pueden no aparecer.", "The list could not be updated. Some to-dos may be missing.")}</p>
           <div className="dx-notice-acts"><button type="button" className="btn sm" onClick={props.onRetry}>{tr(lang, "Reintentar", "Retry")}</button></div>
         </section>
+        </DismissibleNotice>
       ) : null}
       {props.partial ? (
+        <DismissibleNotice resetKey={""}>
         <section className="card dx-notice" role="status">
           <p>{tr(lang, "Hay más casos o correos sin cargar; podrían incluir otros pendientes.", "More cases or emails are not loaded yet; they may include other to-dos.")}</p>
           <div className="dx-notice-acts"><button type="button" className="btn sm" onClick={() => props.onPending("open")}>{tr(lang, "Ir a Pendientes para cargarlos", "Go to To-dos to load them")}</button></div>
         </section>
+        </DismissibleNotice>
       ) : null}
 
       <header className="dx-h"><h2>{t("inboxTitle")}</h2><span className="cc-note">{t("inboxHint")}</span></header>
@@ -624,10 +633,12 @@ export function AgendaPanel(props: {
       </header>
       <small className="dx-muted">{t("agendaHint")}</small>
       {props.error ? (
+        <DismissibleNotice resetKey={""}>
         <div className="dx-notice" role="alert" data-testid="dx-agenda-error">
           <p>{tr(lang, "No se pudo cargar la agenda. Esto no significa que no tengas fechas.", "The agenda could not be loaded. This does not mean you have no dates.")}</p>
           {props.onRetry ? <button type="button" className="btn sm" onClick={props.onRetry}>{tr(lang, "Reintentar", "Retry")}</button> : null}
         </div>
+        </DismissibleNotice>
       ) : null}
       {days.length ? days.map((day) => (
         <section key={day.bucket} className="dx-agenda-day">
