@@ -307,9 +307,34 @@ def _uid_of(response: dict[str, Any]) -> str:
     return _text(response.get("UID"))
 
 
+class ImapFetchRefused(ImapStructureError):
+    """El servidor respondió distinto de OK al UID FETCH (p. ej. NO [LIMIT])."""
+
+    def __init__(self, status: str, detail: str) -> None:
+        super().__init__(f"fetch {status} {detail}".strip())
+        self.status = status
+        self.detail = detail
+
+
+def _fetch_status_detail(fetched: Any) -> str:
+    parts: list[str] = []
+    for item in fetched or []:
+        if isinstance(item, tuple):
+            item = item[0]
+        if isinstance(item, (bytes, bytearray)):
+            parts.append(bytes(item).decode("utf-8", errors="replace"))
+        elif item is not None:
+            parts.append(str(item))
+    return " ".join(parts)[:160]
+
+
 def fetch_structures(client: Any, uids: list[str], spec: str = STRUCTURE_SPEC) -> dict[str, dict[str, Any]]:
     status, fetched = client.uid("FETCH", ",".join(uids), spec)
-    if status != "OK" or not fetched:
+    if status != "OK":
+        # Antes se devolvía {} y el mensaje parecía "no devuelto": se perdía el
+        # motivo real (freno [LIMIT], carpeta no seleccionada, etc.).
+        raise ImapFetchRefused(str(status), _fetch_status_detail(fetched))
+    if not fetched:
         return {}
     wanted, out, seen = set(uids), {}, set()
     for response in parse_fetch_responses(fetched):

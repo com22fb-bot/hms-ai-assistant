@@ -78,7 +78,7 @@ def test_login_limit_raises_provider_throttled(monkeypatch):
             refs=["Inbox\x1f1"],
             offset=0,
         )
-    assert calls["n"] == len(y.PROVIDER_RECONNECT_DELAYS) + 1
+    assert calls["n"] == 1  # un solo LOGIN por ventana de enfriamiento
 
 
 def test_login_auth_failure_is_not_retried_as_throttle(monkeypatch):

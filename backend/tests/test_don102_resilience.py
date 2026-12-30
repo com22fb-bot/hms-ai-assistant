@@ -277,7 +277,8 @@ def test_message_failing_retries_is_recovered_in_later_pass(monkeypatch):
     result = _sync()
     assert result["errors"] == 0
     assert result["inserted"] == 3
-    assert result["fetch_retries_recovered"] >= 1
+    # DON-101: máximo 3 intentos por mensaje; la 3.ª falla pasa a la pasada posterior.
+    assert result["later_pass_refs"] >= 1
     assert result["pending_retry_refs"] == []
 
 
