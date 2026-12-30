@@ -71,7 +71,8 @@ test("componente accesible, movimiento reducido y sin colores propios", () => {
   const css = read("../components/import-installer.css");
   assert.match(css, /prefers-reduced-motion: reduce/);
   assert.deepEqual(css.match(/#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/g), null);
-  assert.match(read("../components/ImportStatusPanel.tsx"), /<ImportInstallerSteps status=\{status\} \/>/);
+  // DON-105: el panel ya no lista pasos; es una sola barra con una línea de estado.
+  assert.doesNotMatch(read("../components/ImportStatusPanel.tsx"), /<ImportInstallerSteps/);
   assert.match(read("../components/GuidedImportWizard.tsx"), /<ImportInstallerSteps status=\{status\} \/>/);
 });
 

@@ -95,8 +95,8 @@ test("«Detener descarga» queda en una sola línea con el icono junto al texto"
 
 test("contadores sin contradicción: correos revisados vs casos creados", () => {
   const panel = read("../../components/ImportStatusPanel.tsx");
-  assert.match(panel, /identifying: "Correos revisados"/);
-  assert.match(panel, /cases: "Casos creados"/);
+  // DON-105: el panel ya no muestra contadores separados ni lista de casos.
+  assert.doesNotMatch(panel, /Correos revisados|Casos creados/);
   assert.doesNotMatch(panel, /Identificando casos/);
   assert.doesNotMatch(panel, /Casos encontrados/);
 });

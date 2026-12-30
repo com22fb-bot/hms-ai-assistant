@@ -68,3 +68,85 @@
     left: auto;
   }
 }
+
+/* DON-105: panel de avance estilo Apple. Solo disposición y tipografía;
+   la barra usa los colores existentes de .hms-progress-track y el texto
+   secundario es el color del tema con menos intensidad. */
+.hms-import-status-panel.is-apple {
+  padding: 20px 22px 18px;
+  border-radius: 20px;
+}
+.hms-import-status-panel.is-apple .hms-import-status-head {
+  position: static;
+  align-items: center;
+}
+.hms-import-status-panel.is-apple .hms-import-status-head > strong {
+  font-size: 0.95rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.dx-apple-progress {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+  min-width: 0;
+  text-align: center;
+}
+.dx-apple-count {
+  margin: 6px 0 2px;
+  font-size: 1.9rem;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.dx-apple-count .dx-apple-of {
+  font-size: 1.15rem;
+  font-weight: 500;
+  opacity: 0.62;
+}
+.hms-import-status-panel.is-apple .dx-apple-track {
+  height: 6px;
+  margin: 4px 0 0;
+}
+.dx-apple-track.is-indeterminate span {
+  width: 35%;
+  animation: dx-apple-slide 1.6s ease-in-out infinite;
+}
+@keyframes dx-apple-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(290%); }
+}
+.dx-apple-status {
+  margin: 2px 0 0;
+  font-size: 0.95rem;
+  line-height: 1.4;
+  opacity: 0.72;
+}
+.dx-apple-secondary {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  opacity: 0.55;
+}
+.dx-apple-actions {
+  display: flex;
+  justify-content: center;
+  margin-top: 12px;
+}
+.hms-import-status-panel.is-apple .dx-apple-pause {
+  border-color: transparent;
+  font-size: 0.95rem;
+  padding: 6px 18px;
+  opacity: 0.85;
+}
+@media (max-width: 420px) {
+  .dx-apple-count { font-size: 1.65rem; }
+}
+@media (max-height: 500px) {
+  .hms-import-status-panel.is-apple { padding: 12px 16px; }
+  .dx-apple-progress { margin-top: 6px; gap: 6px; }
+  .dx-apple-count { font-size: 1.4rem; margin: 0; }
+  .dx-apple-actions { margin-top: 4px; }
+}
