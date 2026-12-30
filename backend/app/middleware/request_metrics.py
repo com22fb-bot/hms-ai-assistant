@@ -25,3 +25,11 @@ class RequestMetricsMiddleware(BaseHTTPMiddleware):
                 (time.perf_counter() - started) * 1000,
                 status,
             )
+            if status in (401, 403):
+                try:
+                    from app.security.proxy_gate import client_ip
+                    from app.services.self_check import record_auth_failure
+
+                    record_auth_failure(client_ip(request), status)
+                except Exception:
+                    pass
