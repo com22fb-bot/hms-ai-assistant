@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import deque
 from contextlib import contextmanager
 import logging
+from app.services.resilience import log_ignored_error
 import os
 import queue
 import threading
@@ -277,6 +278,33 @@ def _progress_signature(job: dict[str, Any]) -> tuple[int, ...]:
     )
 
 
+_FRIENDLY_PAUSE_MESSAGES = {
+    "error_rate_exceeded": (
+        "Pausamos la descarga para revisar unas fallas de conexión con tu correo. "
+        "Lo ya descargado está a salvo."
+    ),
+    "stalled": (
+        "Pausamos la descarga porque dejó de avanzar durante unos minutos. "
+        "Lo ya descargado está a salvo."
+    ),
+    "provider_throttled": (
+        "Yahoo nos pidió ir más despacio; seguimos solos en unos minutos. "
+        "Lo ya descargado está a salvo."
+    ),
+}
+
+
+def friendly_pause_message(reason: Any) -> str:
+    """Texto para el usuario, sin códigos técnicos."""
+    key = str(reason or "").strip().lower()
+    if key.startswith("watchdog_"):
+        key = key[len("watchdog_"):]
+    return _FRIENDLY_PAUSE_MESSAGES.get(
+        key,
+        "La descarga está en pausa. Lo ya descargado está a salvo; puedes reanudarla cuando quieras.",
+    )
+
+
 def _is_paused(job: dict[str, Any] | None) -> bool:
     return bool(job) and str(job.get("status")) == "paused"
 
@@ -319,6 +347,123 @@ def _write_watchdog_admin_event(job: dict[str, Any], reason: str, counts: dict[s
     except Exception:
         _import_logger.warning("guided_import watchdog admin event failed job=%s", str(job.get("id") or "")[:8], exc_info=True)
     return None
+
+
+PROVIDER_COOLDOWN_SECONDS = (120.0, 300.0, 600.0, 1200.0)
+_provider_resume_timers: dict[str, Any] = {}
+
+
+def _provider_cooldown_seconds(attempt: int) -> float:
+    raw = os.getenv("IMPORT_PROVIDER_COOLDOWN_SECONDS", "").strip()
+    schedule = PROVIDER_COOLDOWN_SECONDS
+    if raw:
+        try:
+            schedule = tuple(float(x) for x in raw.split(",") if x.strip()) or schedule
+        except ValueError:
+            pass
+    return schedule[min(max(attempt, 0), len(schedule) - 1)]
+
+
+def _recover_provider_pause_if_due(account: dict[str, Any], jobs: list[dict[str, Any]]) -> None:
+    """Tras un reinicio, la pausa por proveedor se reanuda sola al vencer el enfriamiento."""
+    try:
+        for job in jobs or []:
+            meta = job.get("metadata") or {}
+            if str(job.get("status")) != "paused" or meta.get("pause_reason") != "provider_throttled":
+                continue
+            due = meta.get("auto_resume_at")
+            if not due or job.get("cancel_requested"):
+                return
+            when = datetime.fromisoformat(str(due).replace("Z", "+00:00"))
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+            job_id = str(job["id"])
+            if _now() >= when and job_id not in _provider_resume_timers:
+                _schedule_provider_resume(job_id, account, 0.0)
+            return
+    except Exception as error:
+        _import_logger.warning("guided_import provider pause recovery check failed err=%s", type(error).__name__)
+
+
+def pause_job_provider_throttled(job_id: str, deferred: int, cooldown: float) -> bool:
+    """Pausa reanudable con motivo propio: el proveedor corta o frena de forma sostenida."""
+    with _job_lock(job_id):
+        current = _job(job_id)
+        if _is_cancelled(current) or str(current.get("status")) not in {"running", "queued"}:
+            return False
+        meta = dict(current.get("metadata") or {})
+        meta.update({
+            "partial": True,
+            "resumable": True,
+            "completion_state": "paused",
+            "pause_reason": "provider_throttled",
+            "provider_deferred": int(deferred),
+            "auto_resume_at": _iso(_now() + timedelta(seconds=cooldown)),
+        })
+        _update_job(job_id, {
+            "status": "paused",
+            "last_error": "provider_throttled: el proveedor de correo pidió ir más despacio o cortó la conexión.",
+            "heartbeat_at": _iso(),
+            "metadata": meta,
+        })
+    _import_logger.warning("guided_import paused provider_throttled job=%s deferred=%d", job_id[:8], deferred)
+    try:
+        _write_watchdog_admin_event({**current, "metadata": meta}, "provider_throttled", _watchdog_counts(current))
+    except Exception as _silent_error:
+        log_ignored_error(_silent_error, location="guided_import_job_service:411")
+        pass
+    return True
+
+
+def _schedule_provider_resume(job_id: str, account: dict[str, Any], cooldown: float) -> None:
+    """Reanuda sola la pausa por proveedor tras el enfriamiento, si nadie la cambió."""
+    def _go() -> None:
+        _provider_resume_timers.pop(job_id, None)
+        try:
+            current = _job(job_id)
+            meta = current.get("metadata") or {}
+            if str(current.get("status")) != "paused" or meta.get("pause_reason") != "provider_throttled":
+                return
+            if current.get("cancel_requested"):
+                return
+            _resume_incomplete_job(account, current, None)
+            _import_logger.warning("guided_import auto-resumed after provider cooldown job=%s", job_id[:8])
+        except Exception as error:
+            _import_logger.warning("guided_import provider auto-resume failed job=%s err=%s", job_id[:8], type(error).__name__)
+
+    old = _provider_resume_timers.pop(job_id, None)
+    if old is not None:
+        old.cancel()
+    timer = threading.Timer(cooldown, _go)
+    timer.daemon = True
+    _provider_resume_timers[job_id] = timer
+    timer.start()
+
+
+def _handle_provider_deferral(job_id: str, account: dict[str, Any], sync_page: dict[str, Any], offset: int) -> bool:
+    """Devuelve True si el trabajo quedó pausado (provider_throttled)."""
+    deferred = int(sync_page.get("deferred_count") or 0)
+    with _job_lock(job_id):
+        current = _job(job_id)
+        meta = dict(current.get("metadata") or {})
+        rounds = int(meta.get("provider_deferral_rounds") or 0) + 1
+        meta["provider_deferral_rounds"] = rounds
+        meta["provider_deferred"] = deferred
+        # Repetir la misma página: lo ya guardado se omite como duplicado.
+        _update_job(job_id, {"next_page_token": str(offset), "heartbeat_at": _iso(), "metadata": meta})
+    sustained = bool(sync_page.get("provider_blocked")) and rounds >= 2
+    if not sustained and rounds < 4:
+        time.sleep(min(60.0, 5.0 * rounds))
+        return False
+    cooldown = _provider_cooldown_seconds(int(meta.get("provider_pause_count") or 0))
+    if pause_job_provider_throttled(job_id, deferred, cooldown):
+        with _job_lock(job_id):
+            latest = _job(job_id)
+            m = dict(latest.get("metadata") or {})
+            m["provider_pause_count"] = int(m.get("provider_pause_count") or 0) + 1
+            _update_job(job_id, {"metadata": m})
+        _schedule_provider_resume(job_id, account, cooldown)
+    return True
 
 
 def pause_job_by_watchdog(job_id: str, reason: str) -> bool:
@@ -587,7 +732,8 @@ def _light_status_snapshot(account_id: str) -> dict[str, Any] | None:
             ).execute(),
             label="import_status_light",
         )
-    except Exception:
+    except Exception as _silent_error:
+        log_ignored_error(_silent_error, location="guided_import_job_service:733")
         return None
     data = getattr(response, "data", None)
     if isinstance(data, list) and data and isinstance(data[0], dict):
@@ -811,7 +957,8 @@ def _bump(job_id: str, increments: dict[str, int], extra: Any = None) -> None:
                 time.sleep((0.5, 1.5)[attempt])
                 try:
                     latest = _job(job_id)
-                except Exception:
+                except Exception as _silent_error:
+                    log_ignored_error(_silent_error, location="guided_import_job_service:957")
                     continue
                 if latest.get("heartbeat_at") == values["heartbeat_at"]:
                     return  # el intento anterior sí se guardó
@@ -924,7 +1071,8 @@ def _classifier_worker(job_id: str, work: "queue.Queue[list[str] | None]", accou
                         "metadata": _merge_classification(current, {"errors": failed_n})
                     },
                 )
-            except Exception:
+            except Exception as _silent_error:
+                log_ignored_error(_silent_error, location="guided_import_job_service:1070")
                 pass
         finally:
             work.task_done()
@@ -935,7 +1083,8 @@ def _close_imap_session(session: dict[str, Any]) -> None:
     if client is not None:
         try:
             client.logout()
-        except Exception:
+        except Exception as _silent_error:
+            log_ignored_error(_silent_error, location="guided_import_job_service:1081")
             pass
 
 
@@ -1196,6 +1345,14 @@ def _run_job(job_id: str) -> None:
                 else:
                     work.put(inserted_message_ids)
 
+            deferred_n = int(sync_page.get("deferred_count") or 0)
+            if deferred_n and not _is_cancelled(_job(job_id)) and not _is_paused(_job(job_id)):
+                # Corte o frenado del proveedor: la página se repite (lo ya guardado se
+                # omite) y nada de esto cuenta como error. Pausa propia si es sostenido.
+                if _handle_provider_deferral(job_id, account, sync_page, int(job.get("next_page_token") or 0)):
+                    _finish_classifier(timeout=120)
+                    return
+                continue
             connection_lost = bool(sync_page.get("connection_lost"))
             if connection_lost or not bool(sync_page.get("has_more")):
                 # F1 (Gmail API): pasada de spam/papelera sin disparar el motor.
@@ -1421,7 +1578,8 @@ def _run_job(job_id: str) -> None:
                     _job(job_id), alert_type="import_failed",
                     reason="auth" if permanent else "retries_exhausted",
                 )
-        except Exception:
+        except Exception as _silent_error:
+            log_ignored_error(_silent_error, location="guided_import_job_service:1575")
             pass
     finally:
         watchdog.stop()
@@ -1481,6 +1639,8 @@ def get_guided_import_status(
         completed_initial = None
 
     _resume_if_needed(active)
+    if not active:
+        _recover_provider_pause_if_due(account, jobs)
 
     initial_complete = completed_initial is not None
     needs_initial = not initial_complete
@@ -1505,13 +1665,13 @@ def get_guided_import_status(
 
     failure: dict[str, Any] | None = None
     if phase == "failed" and latest and _is_paused(latest):
+        # El motivo técnico (watchdog_*, last_error) queda solo en /admin y en la BD.
+        pause_reason = str((latest.get("metadata") or {}).get("pause_reason") or "paused")
         failure = {
-            "reason": str((latest.get("metadata") or {}).get("pause_reason") or "paused"),
+            "reason": pause_reason,
             "reconnect_required": False,
-            "message": str(latest.get("last_error") or (
-                "La descarga se pausó automáticamente. Lo ya descargado se conserva; "
-                "puedes reanudarla para continuar."
-            )),
+            "resumable": True,
+            "message": friendly_pause_message(pause_reason),
         }
     elif phase == "failed" and latest and _is_resumable_incomplete(latest):
         failure = {
@@ -1577,8 +1737,9 @@ def get_guided_import_status(
                 eta_seconds = int((expected - found) * elapsed / found)
             elif expected and found >= expected:
                 eta_seconds = 0
-        except Exception:
-            pass
+        except Exception as error:
+            from app.services.resilience import error_location
+            _import_logger.warning("guided_import eta failed err=%s at=%s", type(error).__name__, error_location(error))
 
     recent_cases: list[dict[str, Any]] = []
     if job and (active or str(job.get("status")) in {"completed", "cancelled", "failed", "interrupted"}):
@@ -1592,7 +1753,9 @@ def get_guided_import_status(
                 .limit(8)
                 .execute()
             )
-        except Exception:
+        except Exception as error:
+            from app.services.resilience import error_location
+            _import_logger.warning("guided_import recent cases failed err=%s at=%s", type(error).__name__, error_location(error))
             recent_cases = []
 
     cap_source = completed_initial or job
@@ -1612,7 +1775,11 @@ def get_guided_import_status(
         "cap_reached": cap_reached,
         "max_emails_cap": max_emails_cap,
         "job_status": (job or {}).get("status"),
-        "last_error": (job or {}).get("last_error"),
+        "last_error": (
+            friendly_pause_message((job.get("metadata") or {}).get("pause_reason"))
+            if job and _is_paused(job)
+            else (job or {}).get("last_error")
+        ),
         "heartbeat_at": (job or {}).get("heartbeat_at"),
         "server_time": _iso(),
         "recent_cases": recent_cases,
@@ -1778,10 +1945,13 @@ def _resume_incomplete_job(
 
     with _job_lock(job_id):
         current = _job(job_id)
-        if not _is_resumable_incomplete(current):
+        if not _is_resumable_incomplete(current) and not _is_paused(current):
             if _is_active(current):
                 return {**current, "reused": True}
             raise ValueError("La descarga ya no se puede reanudar.")
+        if _is_active(current):
+            # Doble toque: otra petición ya reanudó este trabajo.
+            return {**current, "reused": True}
         meta = dict(current.get("metadata") or {})
         values: dict[str, Any] = {}
 
@@ -1831,13 +2001,26 @@ def _resume_incomplete_job(
                         if extra_query not in base_query:
                             values["query"] = f"{base_query} {extra_query}".strip()
 
-        meta["previous_attempt"] = {
+        attempt_snapshot = {
             "messages_found": int(current.get("messages_found") or 0),
             "messages_inserted": int(current.get("messages_inserted") or 0),
             "errors": int(current.get("errors") or 0),
             "download_errors": int(meta.get("download_errors") or 0),
             "classification_errors": int(meta.get("classification_errors") or 0),
+            "pause_reason": meta.get("pause_reason"),
+            "resumed_at": _iso(),
         }
+        # Historial: se conservan los conteos de cada intento anterior.
+        history = meta.get("resume_history")
+        history = list(history) if isinstance(history, list) else []
+        history.append(attempt_snapshot)
+        meta["resume_history"] = history[-20:]
+        meta["previous_attempt"] = {
+            key: value for key, value in attempt_snapshot.items() if key not in {"pause_reason", "resumed_at"}
+        }
+        # Nueva línea base del vigilante: solo cuentan incidencias posteriores a esta reanudación
+        # y vuelve a aplicar la muestra mínima.
+        meta["watchdog_baseline_at"] = attempt_snapshot["resumed_at"]
         meta.update({
             "download_errors": 0,
             "classification_errors": 0,
@@ -2212,6 +2395,21 @@ def start_guided_import(
         # se devuelve esa misma, sin error y sin arrancar un segundo hilo.
         if _is_active(created):
             _resume_if_needed(created)
+            return {**created, "reused": True}
+        if _is_paused(created):
+            # El usuario pidió iniciar/reanudar: un trabajo pausado se reanuda,
+            # no se devuelve tal cual. Si otra petición ya lo reanudó, se reutiliza.
+            meta = dict(created.get("metadata") or {})
+            if not (meta.get("partial") and meta.get("resumable")):
+                meta.update({"partial": True, "resumable": True})
+                created = {**created, "metadata": meta}
+            try:
+                return _resume_incomplete_job(account, created, exclude)
+            except ValueError:
+                latest = _job(str(created["id"]))
+                if _is_active(latest):
+                    return {**latest, "reused": True}
+                raise
         return {**created, "reused": True}
 
     if not created:

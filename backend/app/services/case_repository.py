@@ -455,7 +455,12 @@ def dashboard() -> dict[str, Any]:
             )
         ),
     }
-    results = _run_parallel(jobs)
+    from app.services.supabase_retry import retry_supabase
+
+    def _retrying(name, query):
+        return lambda: retry_supabase(query, label="cases_dashboard_" + name.lstrip("_"))
+
+    results = _run_parallel({name: _retrying(name, query) for name, query in jobs.items()})
     attention = results.pop("_attention")
     events = results.pop("_events")
     metrics = {

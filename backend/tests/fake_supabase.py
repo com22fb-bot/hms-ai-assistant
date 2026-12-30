@@ -24,6 +24,12 @@ class _Query:
     def insert(self, payload):
         self.op, self.payload = "insert", payload; return self
 
+    def upsert(self, payload, on_conflict=None, ignore_duplicates=False, **_k):
+        self.op, self.payload = "upsert", payload
+        self.conflict = [c.strip() for c in (on_conflict or "id").split(",")]
+        self.ignore_duplicates = ignore_duplicates
+        return self
+
     def delete(self):
         self.op = "delete"; return self
 
@@ -85,6 +91,22 @@ class _Query:
     def execute(self):
         rows = self.db.tables.setdefault(self.table, [])
         self.db.calls.append((self.table, self.op, copy.deepcopy(self.payload)))
+        if self.op == "upsert":
+            items = self.payload if isinstance(self.payload, list) else [self.payload]
+            out = []
+            for item in items:
+                found = next((r for r in rows if all(str(r.get(c)) == str(item.get(c)) for c in self.conflict)), None)
+                if found is not None:
+                    if self.ignore_duplicates:
+                        continue
+                    found.update(copy.deepcopy(item))
+                    out.append(copy.deepcopy(found))
+                    continue
+                row = self.db._derive(self.table, {"id": str(uuid.uuid4()), **item})
+                self.db._check_unique(self.table, row, rows)
+                rows.append(row)
+                out.append(copy.deepcopy(row))
+            return SimpleNamespace(data=out)
         if self.op == "insert":
             row = self.db._derive(self.table, {"id": str(uuid.uuid4()), **self.payload})
             self.db._check_unique(self.table, row, rows)

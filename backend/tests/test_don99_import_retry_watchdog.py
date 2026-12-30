@@ -295,7 +295,7 @@ class _ThreadClient:
         original = query.execute
 
         def execute():
-            if query.op == "insert":
+            if query.op in ("insert", "upsert"):
                 self.insert_attempts += 1
                 if self.fail_inserts > 0:
                     self.fail_inserts -= 1
@@ -489,7 +489,9 @@ def test_paused_job_is_shown_as_resumable_with_reason(monkeypatch):
     status = g.get_guided_import_status({"id": "acc-1", "workspace_id": "ws-1", "provider": "yahoo", "email": "usuario@correo.example"})
     assert status["phase"] == "failed"
     assert status["failure"]["reason"] == "stalled"
-    assert "watchdog_stalled" in status["failure"]["message"]
+    assert "watchdog" not in status["failure"]["message"]
+    assert "a salvo" in status["failure"]["message"]
+    assert "watchdog" not in str(status["last_error"])
     assert status["resumable"] is True
 
 

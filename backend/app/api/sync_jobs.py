@@ -63,7 +63,9 @@ def active_job() -> dict[str, Any]:
 
 @router.get("/{job_id}")
 def job_detail(job_id: str) -> dict[str, Any]:
-    return {"status": "ok", "job": get_sync_job(job_id)}
+    from app.services.supabase_retry import retry_supabase
+
+    return {"status": "ok", "job": retry_supabase(lambda: get_sync_job(job_id), label="sync_job_detail")}
 
 
 @router.post("/{job_id}/pause")

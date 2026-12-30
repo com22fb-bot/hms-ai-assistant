@@ -11,6 +11,11 @@ from typing import Any
 from app.security.identity import require_request_context
 from app.services.nucleo_prefs import sanitize_preferences, schema_gap
 from app.services.oauth_storage import OAuthStorage
+from app.services.supabase_retry import retry_supabase
+import logging
+from datetime import datetime, timezone
+
+logger = logging.getLogger(__name__)
 
 
 def _rows(response: Any) -> list[dict[str, Any]]:
@@ -64,31 +69,47 @@ def _mirror_rules(
     workspace_id: str,
     rules: list[dict[str, Any]],
 ) -> None:
+    """Sincroniza las reglas sin borrar primero: guarda por clave y luego quita las obsoletas."""
     try:
-        client.table("donexto_alert_rules").delete().eq("profile_id", profile_id).execute()
-        if not rules:
-            return
-        client.table("donexto_alert_rules").insert(
-            [
-                {
-                    "profile_id": profile_id,
-                    "workspace_id": workspace_id,
-                    "rule_id": rule["id"],
-                    "kind": rule["kind"],
-                    "value": rule["value"],
-                    "enabled": rule["enabled"],
-                    "area": rule.get("area"),
-                    "updated_at": "now()",
-                }
-                for rule in rules
-            ]
-        ).execute()
+        now = datetime.now(timezone.utc).isoformat()
+        unique: dict[str, dict[str, Any]] = {}
+        for rule in rules:
+            unique[str(rule["id"])] = {
+                "profile_id": profile_id,
+                "workspace_id": workspace_id,
+                "rule_id": str(rule["id"]),
+                "kind": rule["kind"],
+                "value": rule["value"],
+                "enabled": rule["enabled"],
+                "area": rule.get("area"),
+                "updated_at": now,
+            }
+        if unique:
+            rows = list(unique.values())
+            retry_supabase(
+                lambda: client.table("donexto_alert_rules").upsert(rows, on_conflict="profile_id,rule_id").execute(),
+                label="preferences_rules_upsert",
+            )
+        existing = _rows(retry_supabase(
+            lambda: client.table("donexto_alert_rules").select("rule_id").eq("profile_id", profile_id).execute(),
+            label="preferences_rules_read",
+        ))
+        obsolete = [str(row["rule_id"]) for row in existing if str(row.get("rule_id")) not in unique]
+        if obsolete:
+            retry_supabase(
+                lambda: client.table("donexto_alert_rules").delete().eq("profile_id", profile_id).in_("rule_id", obsolete).execute(),
+                label="preferences_rules_delete",
+            )
     except Exception as error:
         if not schema_gap(error):
             raise
 
 
 def load_preferences() -> dict[str, Any]:
+    return retry_supabase(_load_preferences_once, label="preferences_read")
+
+
+def _load_preferences_once() -> dict[str, Any]:
     context = require_request_context()
     client = OAuthStorage().client
     try:
@@ -114,31 +135,25 @@ def store_preferences(raw: Any) -> dict[str, Any]:
     client = OAuthStorage().client
     saved_table = False
     try:
-        existing = _first(
-            client.table("donexto_preferences")
-            .select("profile_id")
-            .eq("profile_id", context.user.id)
-            .limit(1)
-            .execute()
-        )
         payload = {
+            "profile_id": context.user.id,
             "workspace_id": context.workspace_id,
             "preferences": clean,
-            "updated_at": "now()",
+            "updated_at": datetime.now(timezone.utc).isoformat(),
         }
-        if existing:
-            client.table("donexto_preferences").update(payload).eq(
-                "profile_id", context.user.id
-            ).execute()
-        else:
-            client.table("donexto_preferences").insert(
-                {"profile_id": context.user.id, **payload}
-            ).execute()
+        # Una sola escritura atómica: dos dispositivos guardando a la vez no chocan.
+        retry_supabase(
+            lambda: client.table("donexto_preferences").upsert(payload, on_conflict="profile_id").execute(),
+            label="preferences_upsert",
+        )
         saved_table = True
     except Exception as error:
         if not schema_gap(error):
             raise
-    _write_metadata(client, context.user.id, clean)
+    retry_supabase(
+        lambda: _write_metadata(client, context.user.id, clean),
+        label="preferences_metadata_write",
+    )
     if saved_table:
         _mirror_rules(
             client,

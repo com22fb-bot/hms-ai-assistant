@@ -112,6 +112,11 @@ def test_a3_bulk_thread_creation_and_attachment_batch():
         def insert(self, payload):
             return _Query(self.name, "insert", payload)
 
+        def upsert(self, payload, on_conflict=None, ignore_duplicates=False, **_kw):
+            assert on_conflict == "account_id,external_thread_id"
+            assert ignore_duplicates is True
+            return _Query(self.name, "upsert", payload)
+
     class _Client:
         def table(self, name: str):
             return _Table(name)
@@ -124,7 +129,7 @@ def test_a3_bulk_thread_creation_and_attachment_batch():
     cache: dict[str, dict] = {}
     yahoo_import._batch_create_missing_threads(db, "acc-1", "gmail_imap", staged, cache)
     assert len(cache) == 10
-    assert calls == [("communication_threads", "insert", 10)]
+    assert calls == [("communication_threads", "upsert", 10)]
 
     metas = [
         (f"msg-{i}", [attachment_meta.AttachmentMeta(filename=f"doc{i}.pdf", mime_type="application/pdf", size=1024)])

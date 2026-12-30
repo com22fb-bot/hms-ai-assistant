@@ -111,7 +111,18 @@ def propose(sender: str, subject: str, body: str) -> dict | None:
     t0 = time.time()
     out: dict | None
     try:
-        out, tin, tout = _call(system, user)
+        for llm_attempt in range(3):
+            try:
+                out, tin, tout = _call(system, user)
+                break
+            except Exception as llm_error:
+                status = getattr(llm_error, "code", None)
+                transient = isinstance(llm_error, (TimeoutError, ConnectionError, OSError)) or (
+                    isinstance(status, int) and (status == 429 or status >= 500)
+                )
+                if not transient or llm_attempt == 2:
+                    raise
+                time.sleep(1.5 * (llm_attempt + 1))
         if not isinstance(out, dict):
             out = None
         with _LOCK:

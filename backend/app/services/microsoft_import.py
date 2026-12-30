@@ -811,10 +811,10 @@ def sync_microsoft_page(
         apply_standardized_rfc_fields(_pd_item[3])
     if pending_rows:
         try:
-            insert_response = (
-                client_db.table("communication_messages")
-                .insert([item[3] for item in pending_rows])
-                .execute()
+            from app.services.import_upsert import MESSAGE_CONFLICT, insert_ignore_conflicts
+
+            insert_response = insert_ignore_conflicts(
+                client_db, "communication_messages", [item[3] for item in pending_rows], MESSAGE_CONFLICT
             )
             created = getattr(insert_response, "data", None) or []
             if not isinstance(created, list) or len(created) != len(pending_rows):
@@ -831,8 +831,13 @@ def sync_microsoft_page(
         except Exception:
             for ref, _ext_id, no_engine, row, metas in pending_rows:
                 try:
-                    insert_response = client_db.table("communication_messages").insert(row).execute()
+                    from app.services.import_upsert import MESSAGE_CONFLICT, insert_ignore_conflicts
+
+                    insert_response = insert_ignore_conflicts(client_db, "communication_messages", row, MESSAGE_CONFLICT)
                     created = getattr(insert_response, "data", None)
+                    if created == []:
+                        duplicates += 1
+                        continue
                     created_row = (
                         created[0]
                         if isinstance(created, list) and created

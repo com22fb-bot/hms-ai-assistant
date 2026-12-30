@@ -222,7 +222,9 @@ def test_exhausted_reconnects_stop_without_per_message_fallback(imap_env, monkey
     result = _sync(session=session)
 
     assert result["connection_lost"] is True
-    assert result["errors"] == 3
+    # Corte de conexión: los mensajes se difieren, no se cuentan como errores.
+    assert result["errors"] == 0
+    assert result["deferred_count"] == 3
     assert result["inserted"] == 0
     assert calls["single"] == 0
     assert imap_env.sleeps == [2.0, 5.0, 10.0, 30.0]

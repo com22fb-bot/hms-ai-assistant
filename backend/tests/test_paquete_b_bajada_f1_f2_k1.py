@@ -100,8 +100,32 @@ class _FakeTable:
         self._payload = payload
         return self
 
+    def upsert(self, payload, on_conflict=None, ignore_duplicates=False, **_kw):
+        self._op = "upsert"
+        self._payload = payload
+        self._conflict = [c.strip() for c in on_conflict.split(",")]
+        self._ignore = ignore_duplicates
+        return self
+
     def execute(self):
         self.db.calls.append((self.name, self._op, self._payload))
+        if self._op == "upsert":
+            rows = self._payload if isinstance(self._payload, list) else [self._payload]
+            table = self.db.tables.setdefault(self.name, [])
+            created = []
+            for row in rows:
+                found = next((r for r in table if all(r.get(c) == row.get(c) for c in self._conflict)), None)
+                if found is not None:
+                    if not self._ignore:
+                        found.update(row)
+                        created.append(found)
+                    continue
+                self.db.seq += 1
+                item = dict(row)
+                item["id"] = f"{self.name}-{self.db.seq}"
+                table.append(item)
+                created.append(item)
+            return type("R", (), {"data": created})()
         if self._op == "insert":
             rows = self._payload if isinstance(self._payload, list) else [self._payload]
             created = []
@@ -349,7 +373,7 @@ class TestF1AllFoldersAndSpamTrashNoEngine:
         assert saved["microsoft:trash:m-trash"]["case_processed"] is True
 
         # F2: escritura en lote (1 solo INSERT para los 5 mensajes)
-        msg_inserts = [c for c in db.calls if c[0] == "communication_messages" and c[1] == "insert"]
+        msg_inserts = [c for c in db.calls if c[0] == "communication_messages" and c[1] == "upsert"]
         assert len(msg_inserts) == 1
         assert isinstance(msg_inserts[0][2], list) and len(msg_inserts[0][2]) == 5
 
@@ -421,7 +445,7 @@ class TestF1AllFoldersAndSpamTrashNoEngine:
         assert saved["g-trash"]["case_processed"] is True
 
         # F2: escritura en lote (1 solo INSERT para los 3 mensajes)
-        msg_inserts = [c for c in db.calls if c[0] == "communication_messages" and c[1] == "insert"]
+        msg_inserts = [c for c in db.calls if c[0] == "communication_messages" and c[1] == "upsert"]
         assert len(msg_inserts) == 1
         assert isinstance(msg_inserts[0][2], list) and len(msg_inserts[0][2]) == 3
 

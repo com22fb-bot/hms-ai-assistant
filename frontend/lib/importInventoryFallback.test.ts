@@ -57,7 +57,7 @@ test("el asistente usa el respaldo diferido en loadInventory y muestra la pantal
   assert.ok(wizard.includes("API}/inventory"));
   assert.ok(wizard.includes("data = deferredInventoryFromStatus(current) as Inventory;"));
   // La pantalla de revisión (con el botón de iniciar) depende de inventory, que ya nunca queda vacío por el conteo.
-  assert.match(wizard, /status\?\.needs_initial_import\s*&&\s*!status\.active\s*&&\s*inventory \?/);
+  assert.match(wizard, /screen === "review" && inventory \?/);
   assert.ok(wizard.includes('onClick={() => void start("initial")}'));
   assert.ok(wizard.includes("guided-import-inventory-deferred"));
 });
