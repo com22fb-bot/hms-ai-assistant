@@ -514,7 +514,7 @@ def _recover_guided_jobs_once() -> dict[str, int]:
       provider_throttled con reanudación automática;
     - otros trabajos guiados interrumpidos sin hilo activo -> se reinician.
     """
-    result = {"throttled_resumed": 0, "throttle_paused": 0, "interrupted_restarted": 0, "stale_restarted": 0}
+    result = {"throttled_resumed": 0, "throttle_paused": 0, "interrupted_restarted": 0, "stale_restarted": 0, "stalled_resumed": 0}
     if not _enabled():
         return result
     rows = _rows(
@@ -553,6 +553,26 @@ def _recover_guided_jobs_once() -> dict[str, int]:
                     _update_job(job_id, {"metadata": m})
                 result["throttled_resumed"] += 1
                 _import_logger.warning("guided_import server auto-resumed provider pause job=%s", job_id[:8])
+            elif status == "paused" and meta.get("pause_reason") == "stalled":
+                # Pausa del vigilante por falta de avance: se reanuda sola tras una
+                # espera corta, con espera creciente si se repite. No es un fallo.
+                paused_at = _parse_iso((meta.get("watchdog") or {}).get("paused_at")) or _parse_iso(job.get("heartbeat_at"))
+                stalls = int(meta.get("stall_auto_resumes") or 0)
+                wait = min(1800.0, 120.0 * (2 ** min(stalls, 4)))
+                if paused_at is None or (now - paused_at).total_seconds() < wait:
+                    continue
+                account = _job_account_or_none(job)
+                if not account:
+                    continue
+                _resume_incomplete_job(account, job, None)
+                with _job_lock(job_id):
+                    latest = _job(job_id)
+                    m = dict(latest.get("metadata") or {})
+                    m["stall_auto_resumes"] = stalls + 1
+                    m["last_auto_resume_at"] = _iso()
+                    _update_job(job_id, {"metadata": m})
+                result["stalled_resumed"] = result.get("stalled_resumed", 0) + 1
+                _import_logger.warning("guided_import server auto-resumed stalled pause job=%s", job_id[:8])
             elif status in {"running", "queued"}:
                 # Reinicio del backend (p. ej. un despliegue) mientras descargaba:
                 # el hilo ya no existe y nadie actualiza el latido. Se reinicia solo.
@@ -819,7 +839,7 @@ class _JobWatchdog:
         job = _job(self.job_id)
         if str(job.get("status")) != "running" or _is_cancelled(job):
             return None
-        signature = _progress_signature(job)
+        signature = _progress_signature(job) + (str(job.get("heartbeat_at") or ""),)
         if signature != self.signature:
             self.signature = signature
             self.last_progress = now
@@ -1340,6 +1360,16 @@ def _close_imap_session(session: dict[str, Any]) -> None:
             pass
 
 
+def _touch_heartbeat(job_id: str) -> None:
+    """Latido durante una página larga (reintentos/esperas IMAP) sin cambiar contadores."""
+    try:
+        current = _job(job_id)
+        if str(current.get("status")) == "running":
+            _update_job(job_id, {"heartbeat_at": _iso()})
+    except Exception as _silent_error:
+        log_ignored_error(_silent_error, location="guided_import_job_service:touch_heartbeat")
+
+
 def _run_job(job_id: str) -> None:
     decoupled = decouple_classification_enabled()
     # Desacoplado: cola acotada; si la clasificación va atrasada, la descarga NO espera
@@ -1419,6 +1449,7 @@ def _run_job(job_id: str) -> None:
                             mailbox_provider=_app_password_provider(account),
                             exclude=exclusions_from_job(job),
                             imap_session=imap_session,
+                            heartbeat=lambda: _touch_heartbeat(job_id),
                         )
                     elif is_yahoo_provider(account):
                         metadata = dict(job.get("metadata") or {})
@@ -1438,6 +1469,7 @@ def _run_job(job_id: str) -> None:
                             oauth=oauth,
                             exclude=exclusions_from_job(job),
                             imap_session=imap_session,
+                            heartbeat=lambda: _touch_heartbeat(job_id),
                         )
                     elif is_microsoft_provider(account):
                         metadata = dict(job.get("metadata") or {})
