@@ -127,19 +127,30 @@ def _registered_domain(domain: str) -> str:
 
 
 def brand_for(sender: str | None) -> str:
-    name, address, domain = _sender_parts(sender)
+    identity = parse_sender(sender)
+    address, domain = identity.email_lower, identity.domain
     known = _registered_domain(domain)
     if known in _BRAND_BY_DOMAIN:
         return _BRAND_BY_DOMAIN[known]
-    clean_name = re.sub(r"\s+", " ", clean_subject(name)).strip()
-    if clean_name and "@" not in clean_name and len(clean_name) <= 48:
+    name = identity.display_name.strip().strip('"')
+    clean_name = ''.join(
+        ch for ch in clean_subject(name)
+        if unicodedata.category(ch) not in ('Cc', 'Cf', 'Cs', 'Zl', 'Zp')
+    )
+    clean_name = ' '.join(clean_name.split())
+    check = unicodedata.normalize('NFKC', clean_name)
+    if '@' in check or '<' in check or '>' in check:
+        # El nombre visible incluye una dirección: solo se muestra la dirección real.
+        return address
+    if clean_name and len(clean_name) <= 48:
         return clean_name
     if domain:
-        parts = [p for p in domain.split(".") if p not in {"com", "mx", "net", "org", "gob", "edu", "co", "www", "mail", "email", "e", "info"}]
+        parts = [p for p in domain.split('.') if p not in {'com', 'mx', 'net', 'org', 'gob', 'edu', 'co', 'www', 'mail', 'email', 'e', 'info'}]
         if parts:
             label = parts[-1]
             return label.upper() if len(label) <= 4 else label.capitalize()
-    return ""
+        return address
+    return ''
 
 
 def _clean_amount(raw: str) -> str:
