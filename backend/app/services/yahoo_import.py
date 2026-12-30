@@ -125,6 +125,20 @@ def _open_mailbox_client(
 
 YAHOO_IMPORT_TIMEOUT = 120
 logger = logging.getLogger(__name__)
+
+
+def _note_download_error(
+    summary: dict[str, int],
+    stage: str,
+    error: BaseException | None = None,
+    *,
+    code: str | None = None,
+) -> None:
+    """Registra etapa y tipo de excepción de un error de descarga, sin datos del correo."""
+    kind = code or (type(error).__name__ if error is not None else "unknown")
+    key = f"{stage}:{kind}"
+    summary[key] = int(summary.get(key) or 0) + 1
+    logger.warning("yahoo_import download error stage=%s err=%s", stage, kind)
 YAHOO_PAGE_SIZE = 80
 YAHOO_FETCH_CHUNK = 40
 IMAP_MAX_PAGE_SIZE = 100
@@ -889,6 +903,7 @@ def sync_yahoo_page(
     inserted_message_ids: list[str] = []
     no_engine_message_ids: list[str] = []
     error_details: list[dict[str, str]] = []
+    error_summary: dict[str, int] = {}
 
     if not page_refs:
         completed_at = _utc_now()
@@ -1143,6 +1158,9 @@ def sync_yahoo_page(
                 if not decision.allowed:
                     errors += 1
                     gate_errors += 1
+                    _note_download_error(
+                        error_summary, "gate", code=str(getattr(decision, "reason", None) or "metadata_unavailable"),
+                    )
                     if len(error_details) < 20:
                         error_details.append(gate.error_detail(external_message_id, decision))
                     continue
@@ -1303,11 +1321,14 @@ def sync_yahoo_page(
                     duplicates += 1
                     continue
                 errors += 1
+                _note_download_error(error_summary, "fetch_or_parse", error)
                 if len(error_details) < 20:
                     error_details.append(
                         {
                             "message_id": external_message_id,
                             "error": str(error),
+                            "stage": "fetch_or_parse",
+                            "error_type": type(error).__name__,
                         }
                     )
     finally:
@@ -1386,8 +1407,14 @@ def sync_yahoo_page(
                 pending_rows.append((external_message_id, folder_role in NO_ENGINE_FOLDER_ROLES, row))
             except Exception as error:
                 errors += 1
+                _note_download_error(error_summary, "thread", error)
                 if len(error_details) < 20:
-                    error_details.append({"message_id": external_message_id, "error": str(error)})
+                    error_details.append({
+                        "message_id": external_message_id,
+                        "error": str(error),
+                        "stage": "thread",
+                        "error_type": type(error).__name__,
+                    })
         timing["db_s"] += time.monotonic() - t_db
 
     # Escritura por lote: un INSERT para la página; si falla, fila por fila.
@@ -1415,9 +1442,19 @@ def sync_yahoo_page(
                 metas = pending_attachments.get(created_external) or []
                 if metas:
                     batch_att_pairs.append((msg_id, metas))
+            batch_inserted = True
+        except Exception as batch_error:
+            batch_inserted = False
+            _note_download_error(error_summary, "insert_batch_fallback", batch_error)
+        if batch_inserted:
+            # Los mensajes ya están guardados: un fallo de metadatos de adjuntos no
+            # debe repetir la inserción (antes caía al respaldo fila por fila).
             if batch_att_pairs:
-                persist_attachment_metadata_batch(client_db, batch_att_pairs)
-        except Exception:
+                try:
+                    persist_attachment_metadata_batch(client_db, batch_att_pairs)
+                except Exception as attachment_error:
+                    _note_download_error(error_summary, "attachment_metadata", attachment_error)
+        else:
             for external_message_id, no_engine, row in pending_rows:
                 try:
                     response = client_db.table("communication_messages").insert(row).execute()
@@ -1434,17 +1471,27 @@ def sync_yahoo_page(
                         no_engine_message_ids.append(msg_id)
                     else:
                         inserted_message_ids.append(msg_id)
-                    persist_attachment_metadata(
-                        client_db, msg_id, pending_attachments.get(external_message_id) or []
-                    )
                 except Exception as error:
                     error_text = str(error).lower()
                     if "duplicate key" in error_text or "unique constraint" in error_text or "23505" in error_text:
                         duplicates += 1
                         continue
                     errors += 1
+                    _note_download_error(error_summary, "insert_row", error)
                     if len(error_details) < 20:
-                        error_details.append({"message_id": external_message_id, "error": str(error)})
+                        error_details.append({
+                            "message_id": external_message_id,
+                            "error": str(error),
+                            "stage": "insert_row",
+                            "error_type": type(error).__name__,
+                        })
+                    continue
+                try:
+                    persist_attachment_metadata(
+                        client_db, msg_id, pending_attachments.get(external_message_id) or []
+                    )
+                except Exception as attachment_error:
+                    _note_download_error(error_summary, "attachment_metadata", attachment_error)
         timing["db_s"] += time.monotonic() - t_db
 
 
@@ -1482,6 +1529,7 @@ def sync_yahoo_page(
         "skipped_excluded": skipped_excluded,
         "errors": errors,
         "error_details": error_details,
+        "error_summary": error_summary,
         **({"connection_lost": True} if connection_lost else {}),
         **({"imap_reconnects": reconnects} if reconnects else {}),
         "next_page_token": str(next_offset) if has_more else None,

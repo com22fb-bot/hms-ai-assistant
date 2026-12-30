@@ -182,6 +182,207 @@ def _is_cancelled(job: dict[str, Any] | None) -> bool:
     )
 
 
+class _Paused(Exception):
+    """El vigilante de la descarga la pausó (reanudable, no cancelada)."""
+
+
+# Vigilante de la descarga guiada. Umbrales configurables por entorno.
+WATCHDOG_DEFAULT_ERROR_RATE = 0.02
+WATCHDOG_DEFAULT_MIN_SAMPLE = 50
+WATCHDOG_DEFAULT_STALL_SECONDS = 300.0
+WATCHDOG_DEFAULT_INTERVAL_SECONDS = 15.0
+
+
+def _env_float(name: str, default: float, *, minimum: float, maximum: float) -> float:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    return min(max(value, minimum), maximum)
+
+
+def watchdog_enabled() -> bool:
+    return os.getenv("IMPORT_WATCHDOG_ENABLED", "true").strip().lower() not in {"0", "false", "no", "off"}
+
+
+def watchdog_error_rate_threshold() -> float:
+    return _env_float("IMPORT_WATCHDOG_ERROR_RATE", WATCHDOG_DEFAULT_ERROR_RATE, minimum=0.001, maximum=1.0)
+
+
+def watchdog_min_sample() -> int:
+    return int(_env_float("IMPORT_WATCHDOG_MIN_SAMPLE", WATCHDOG_DEFAULT_MIN_SAMPLE, minimum=1, maximum=100000))
+
+
+def watchdog_stall_seconds() -> float:
+    return _env_float("IMPORT_WATCHDOG_STALL_SECONDS", WATCHDOG_DEFAULT_STALL_SECONDS, minimum=30.0, maximum=86400.0)
+
+
+def _watchdog_counts(job: dict[str, Any]) -> dict[str, Any]:
+    meta = job.get("metadata") or {}
+    if not isinstance(meta, dict):
+        meta = {}
+    classification_errors = int(meta.get("classification_errors") or 0)
+    download_errors = int(meta.get("download_errors") or 0)
+    processed = int(job.get("cases_processed") or 0)
+    inserted = int(job.get("messages_inserted") or 0)
+    errors = classification_errors + download_errors
+    # Denominador: mensajes revisados; si aún no hay revisados, los insertados.
+    sample = max(processed, inserted)
+    return {
+        "found": int(job.get("messages_found") or 0),
+        "inserted": inserted,
+        "processed": processed,
+        "classification_errors": classification_errors,
+        "download_errors": download_errors,
+        "errors": errors,
+        "sample": sample,
+        "error_rate": round(errors / sample, 4) if sample > 0 else 0.0,
+    }
+
+
+def watchdog_error_rate_exceeded(job: dict[str, Any]) -> bool:
+    counts = _watchdog_counts(job)
+    if counts["sample"] < watchdog_min_sample():
+        return False
+    return counts["errors"] / counts["sample"] > watchdog_error_rate_threshold()
+
+
+def _progress_signature(job: dict[str, Any]) -> tuple[int, ...]:
+    return (
+        int(job.get("messages_found") or 0),
+        int(job.get("messages_inserted") or 0),
+        int(job.get("cases_processed") or 0),
+        int(job.get("pages_completed") or 0),
+    )
+
+
+def _is_paused(job: dict[str, Any] | None) -> bool:
+    return bool(job) and str(job.get("status")) == "paused"
+
+
+def _write_watchdog_admin_event(job: dict[str, Any], reason: str, counts: dict[str, Any]) -> None:
+    """Bitácora de /admin (public.admin_events). Sin correo ni datos del buzón: solo ids."""
+    reason_text = {
+        "error_rate_exceeded": "la tasa de incidencias superó el umbral",
+        "stalled": "sin avance durante la ventana de vigilancia",
+    }.get(reason, reason)
+    detail = (
+        f"job={job.get('id')} cuenta={job.get('account_id')} motivo={reason} ({reason_text}); "
+        f"encontrados={counts['found']} insertados={counts['inserted']} revisados={counts['processed']} "
+        f"errores_clasificacion={counts['classification_errors']} errores_descarga={counts['download_errors']} "
+        f"tasa={counts['error_rate'] * 100:.2f}% umbral={watchdog_error_rate_threshold() * 100:.2f}%. "
+        "La descarga quedó en pausa reanudable; lo descargado se conserva y lo pendiente sigue sin revisar."
+    )
+    try:
+        retry_supabase(
+            lambda: _storage().client.table("admin_events").insert({
+                "source": "monitor",
+                "severity": "aviso",
+                "title": f"Descarga pausada automáticamente ({reason})"[:200],
+                "detail": detail,
+                "status": "abierto",
+                "created_by": "guided_import_watchdog",
+                "meta": {
+                    "kind": "import_watchdog",
+                    "reason": reason,
+                    "job_id": str(job.get("id") or ""),
+                    "account_id": str(job.get("account_id") or ""),
+                    **counts,
+                    "threshold": watchdog_error_rate_threshold(),
+                },
+            }).execute(),
+            label="import_watchdog_admin_event",
+        )
+    except Exception:
+        _import_logger.warning("guided_import watchdog admin event failed job=%s", str(job.get("id") or "")[:8], exc_info=True)
+
+
+def pause_job_by_watchdog(job_id: str, reason: str) -> bool:
+    """Pausa reanudable: status=paused, partial+resumable, motivo en metadata y last_error."""
+    with _job_lock(job_id):
+        current = _job(job_id)
+        if str(current.get("status")) != "running" or _is_cancelled(current):
+            return False
+        counts = _watchdog_counts(current)
+        meta = dict(current.get("metadata") or {})
+        message = (
+            f"watchdog_{reason}: la descarga se pausó automáticamente "
+            + (
+                f"(incidencias {counts['errors']} de {counts['sample']} mensajes, {counts['error_rate'] * 100:.1f}%). "
+                if reason == "error_rate_exceeded"
+                else f"(sin avance durante {int(watchdog_stall_seconds() // 60)} min). "
+            )
+            + "Lo ya descargado se conserva; puedes reanudarla para continuar."
+        )
+        meta.update({
+            "partial": True,
+            "resumable": True,
+            "completion_state": "paused",
+            "pause_reason": reason,
+            "watchdog": {**counts, "reason": reason, "paused_at": _iso()},
+        })
+        _update_job(job_id, {
+            "status": "paused",
+            "last_error": message,
+            "heartbeat_at": _iso(),
+            "metadata": meta,
+        })
+    _import_logger.warning("guided_import watchdog paused job=%s reason=%s", job_id[:8], reason)
+    _write_watchdog_admin_event({**current, "metadata": meta}, reason, counts)
+    return True
+
+
+class _JobWatchdog:
+    """Revisa cada pocos segundos la tasa de incidencias y el avance del trabajo."""
+
+    def __init__(self, job_id: str) -> None:
+        self.job_id = job_id
+        self.stopped = threading.Event()
+        self.thread: threading.Thread | None = None
+        self.signature: tuple[int, ...] | None = None
+        self.last_progress = time.monotonic()
+
+    def check_once(self, now: float | None = None) -> str | None:
+        now = time.monotonic() if now is None else now
+        job = _job(self.job_id)
+        if str(job.get("status")) != "running" or _is_cancelled(job):
+            return None
+        signature = _progress_signature(job)
+        if signature != self.signature:
+            self.signature = signature
+            self.last_progress = now
+        if watchdog_error_rate_exceeded(job):
+            return "error_rate_exceeded" if pause_job_by_watchdog(self.job_id, "error_rate_exceeded") else None
+        if now - self.last_progress >= watchdog_stall_seconds():
+            return "stalled" if pause_job_by_watchdog(self.job_id, "stalled") else None
+        return None
+
+    def _run(self) -> None:
+        interval = _env_float(
+            "IMPORT_WATCHDOG_INTERVAL_SECONDS", WATCHDOG_DEFAULT_INTERVAL_SECONDS, minimum=1.0, maximum=300.0,
+        )
+        while not self.stopped.wait(interval):
+            try:
+                if self.check_once():
+                    return
+            except Exception:
+                _import_logger.warning("guided_import watchdog check failed job=%s", self.job_id[:8], exc_info=True)
+
+    def start(self) -> None:
+        if not watchdog_enabled():
+            return
+        self.thread = threading.Thread(
+            target=self._run, name=f"hms-guided-watchdog-{self.job_id[:8]}", daemon=True,
+        )
+        self.thread.start()
+
+    def stop(self) -> None:
+        self.stopped.set()
+
+
 def _is_active(job: dict[str, Any] | None) -> bool:
     return bool(job) and str(job.get("status")) in ACTIVE_STATUSES and not _is_cancelled(job)
 _running_jobs: set[str] = set()
@@ -532,6 +733,51 @@ def _classify_queue_pages() -> int:
         return 8
 
 
+def _classify_with_transient_retry(
+    job_id: str,
+    *,
+    account_id: str,
+    workspace_id: str,
+    limit: int,
+    message_ids: list[str] | None = None,
+    historical_kwargs: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Clasifica un lote y reintenta ante microcortes de Supabase (hasta 3 intentos, 1 s y 3 s).
+
+    Solo se repite classify_pending_messages: vuelve a leer únicamente los
+    mensajes con case_processed=false, así que lo ya clasificado no se
+    duplica. Antes de cada reintento se revisa si el dueño pidió detener la
+    descarga. Los contadores se suman una sola vez, con el resultado final.
+    """
+    from app.services.supabase_retry import IMPORT_RETRY_DELAYS
+
+    delays = tuple(IMPORT_RETRY_DELAYS)
+    kwargs = dict(historical_kwargs or {})
+    for attempt in range(len(delays) + 1):
+        try:
+            if message_ids is None:
+                return classify_pending_messages(
+                    account_id=account_id, workspace_id=workspace_id, limit=limit, **kwargs,
+                )
+            return classify_pending_messages(
+                account_id=account_id, workspace_id=workspace_id, limit=limit,
+                message_ids=message_ids, **kwargs,
+            )
+        except Exception as error:
+            if attempt >= len(delays) or not is_transient_supabase_error(error):
+                raise
+            if _is_cancelled(_job(job_id)) or _is_paused(_job(job_id)):
+                raise
+            _import_logger.warning(
+                "guided_import classify retry job=%s attempt=%d err=%s",
+                job_id[:8], attempt + 1, type(error).__name__,
+            )
+            time.sleep(delays[attempt])
+            if _is_cancelled(_job(job_id)) or _is_paused(_job(job_id)):
+                raise
+    raise AssertionError("unreachable")
+
+
 def _classifier_worker(job_id: str, work: "queue.Queue[list[str] | None]", account_id: str, workspace_id: str) -> None:
     """Identificación de casos en paralelo a la descarga (pipeline)."""
     while True:
@@ -540,15 +786,16 @@ def _classifier_worker(job_id: str, work: "queue.Queue[list[str] | None]", accou
             if ids is None:
                 return
             current_job = _job(job_id)
-            if _is_cancelled(current_job):
+            if _is_cancelled(current_job) or _is_paused(current_job):
                 continue
             t0 = time.monotonic()
             apply_active_rules_to_unprocessed_messages(
                 account_id=account_id, workspace_id=workspace_id, limit=len(ids), message_ids=ids,
             )
-            result = classify_pending_messages(
+            result = _classify_with_transient_retry(
+                job_id,
                 account_id=account_id, workspace_id=workspace_id, limit=len(ids), message_ids=ids,
-                **_historical_classifier_kwargs(current_job),
+                historical_kwargs=_historical_classifier_kwargs(current_job),
             )
             match_watch_rules_for_account(account_id=account_id, workspace_id=workspace_id)
             _notify_or_suppress(account_id=account_id, workspace_id=workspace_id, candidates=len(ids))
@@ -600,6 +847,7 @@ def _run_job(job_id: str) -> None:
     deferred_to_sweep = 0
     classifier: threading.Thread | None = None
     imap_session: dict[str, Any] = {}
+    watchdog = _JobWatchdog(job_id)
 
     def _finish_classifier(timeout: float | None = None) -> None:
         if classifier is not None and classifier.is_alive():
@@ -609,6 +857,7 @@ def _run_job(job_id: str) -> None:
     try:
         if _is_cancelled(_job(job_id)):
             raise _Cancelled()
+        watchdog.start()
         _update_job(
             job_id,
             {
@@ -623,6 +872,8 @@ def _run_job(job_id: str) -> None:
             job = _job(job_id)
             if _is_cancelled(job):
                 raise _Cancelled()
+            if _is_paused(job):
+                raise _Paused()
 
             from app.api.auth import (
                 get_google_credentials_for_account,
@@ -745,9 +996,11 @@ def _run_job(job_id: str) -> None:
             def _page_values(current: dict[str, Any]) -> dict[str, Any]:
                 values: dict[str, Any] = {
                     "next_page_token": sync_page.get("next_page_token"),
-                    "last_error": None,
                 }
-                if not _is_cancelled(current):
+                # Una pausa del vigilante conserva su motivo visible (last_error).
+                if not _is_paused(current):
+                    values["last_error"] = None
+                if not _is_cancelled(current) and not _is_paused(current):
                     values["status"] = "running"
                 # P5: registro de lo excluido (solo el conteo, sin datos personales),
                 # acumulado en metadata sin pisar los totales de clasificación.
@@ -758,6 +1011,14 @@ def _run_job(job_id: str) -> None:
                     sync_page.get("errors") or 0
                 )
                 page_meta.setdefault("classification_errors", 0)
+                # Resumen técnico de errores de descarga por etapa y tipo de
+                # excepción (sin datos del correo), acumulado entre páginas.
+                page_summary = sync_page.get("error_summary") or {}
+                if isinstance(page_summary, dict) and page_summary:
+                    merged = dict(page_meta.get("download_error_summary") or {})
+                    for key, value in page_summary.items():
+                        merged[str(key)] = int(merged.get(str(key)) or 0) + int(value or 0)
+                    page_meta["download_error_summary"] = merged
                 if sync_page.get("imap_reconnects"):
                     page_meta["imap_reconnects"] = int(page_meta.get("imap_reconnects") or 0) + int(
                         sync_page.get("imap_reconnects") or 0
@@ -847,6 +1108,8 @@ def _run_job(job_id: str) -> None:
                 _finish_classifier()
                 if _is_cancelled(_job(job_id)):
                     raise _Cancelled()
+                if _is_paused(_job(job_id)):
+                    raise _Paused()
                 # Barrido final: vacía lo descargado que quedó sin identificar
                 # (p. ej. tras un reinicio), con un tope contra bucles infinitos.
                 sweep_job = _job(job_id)
@@ -855,9 +1118,12 @@ def _run_job(job_id: str) -> None:
                     for _sweep_round in range(_final_sweep_max_rounds()):
                         if _is_cancelled(_job(job_id)):
                             raise _Cancelled()
-                        sweep = classify_pending_messages(
+                        if _is_paused(_job(job_id)):
+                            raise _Paused()
+                        sweep = _classify_with_transient_retry(
+                            job_id,
                             account_id=account_id, workspace_id=workspace_id, limit=500,
-                            **historical_kwargs,
+                            historical_kwargs=historical_kwargs,
                         )
                         processed_n = int(sweep.get("processed") or 0)
                         sweep_errors = int(sweep.get("errors") or 0)
@@ -878,13 +1144,17 @@ def _run_job(job_id: str) -> None:
                             break
                         if "found" in sweep and int(sweep.get("found") or 0) < 500:
                             break
-                except _Cancelled:
+                except (_Cancelled, _Paused):
                     raise
                 except Exception:
                     _import_logger.warning("guided_import final sweep failed job=%s", job_id[:8], exc_info=True)
                 completed_at = _now()
                 with _job_lock(job_id):
                     final_job = _job(job_id)
+                    if _is_paused(final_job):
+                        # El vigilante la pausó durante el barrido: no se marca
+                        # completada ni fallida; queda pausada y reanudable.
+                        return
                     if _is_cancelled(final_job):
                         cancelled_at_end = True
                     else:
@@ -950,6 +1220,11 @@ def _run_job(job_id: str) -> None:
 
             time.sleep(0.08)
 
+    except _Paused:
+        # Ya quedó status=paused (reanudable). No se marca cancelada ni se pierde nada.
+        _finish_classifier(timeout=120)
+        _close_imap_session(imap_session)
+        _import_logger.warning("guided_import paused by watchdog job=%s", job_id[:8])
     except _Cancelled:
         _finish_classifier(timeout=120)
         _update_job(
@@ -961,6 +1236,11 @@ def _run_job(job_id: str) -> None:
         _finish_classifier(timeout=120)
         try:
             current = _job(job_id)
+            if _is_paused(current):
+                # Ya pausada por el vigilante: el error posterior no la cambia.
+                _finish_classifier(timeout=120)
+                _import_logger.warning("guided_import paused by watchdog job=%s", job_id[:8])
+                return
             from app.services.yahoo_imap import ImapConnectionLost
 
             if isinstance(error, ImapConnectionLost) and not _is_cancelled(current):
@@ -1015,6 +1295,7 @@ def _run_job(job_id: str) -> None:
         except Exception:
             pass
     finally:
+        watchdog.stop()
         _close_imap_session(imap_session)
         if getattr(_scheduled_context, "job_id", None) != job_id:
             with _registry_lock:
@@ -1088,9 +1369,22 @@ def get_guided_import_status(
         and not failure_superseded(latest, account)
     ):
         phase = "failed"
+    elif latest and _is_paused(latest) and _is_resumable_incomplete(latest):
+        # Pausa del vigilante: se muestra como descarga incompleta reanudable,
+        # con el motivo, sin cambiar el frontend.
+        phase = "failed"
 
     failure: dict[str, Any] | None = None
-    if phase == "failed" and latest and _is_resumable_incomplete(latest):
+    if phase == "failed" and latest and _is_paused(latest):
+        failure = {
+            "reason": str((latest.get("metadata") or {}).get("pause_reason") or "paused"),
+            "reconnect_required": False,
+            "message": str(latest.get("last_error") or (
+                "La descarga se pausó automáticamente. Lo ya descargado se conserva; "
+                "puedes reanudarla para continuar."
+            )),
+        }
+    elif phase == "failed" and latest and _is_resumable_incomplete(latest):
         failure = {
             "reason": "download_incomplete",
             "reconnect_required": False,
@@ -1426,6 +1720,8 @@ def _resume_incomplete_job(
             "no_engine_inserted": 0,
         })
         meta.pop("completion_state", None)
+        meta.pop("pause_reason", None)
+        meta.pop("watchdog", None)
         values.update({
             "status": "queued",
             "next_page_token": None,
