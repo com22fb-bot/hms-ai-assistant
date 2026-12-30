@@ -11,6 +11,7 @@ import { cleanDisplayText } from "./cleanText.ts";
 import { insightArea, insightLine } from "./insights.ts";
 import { applySenderDomainPrecedence } from "./senderDomains.ts";
 import type { LifeItem } from "./lifeAreas.ts";
+import { withKnownSender } from "./senderHeadline.ts";
 
 export type ExplainLang = "es" | "en" | "fr" | "it" | "pt";
 
@@ -495,7 +496,7 @@ export function localizeItems(items: LifeItem[], lang: ExplainLang): LifeItem[] 
       return {
         ...item,
         subject,
-        line: fromBackend,
+        line: withKnownSender(fromBackend, item.sender, item.senderEmail),
         kind: item.insight.kind,
         area: applySenderDomainPrecedence(insightArea(item.insight, item.area), {
           sender: item.senderEmail ?? item.sender,

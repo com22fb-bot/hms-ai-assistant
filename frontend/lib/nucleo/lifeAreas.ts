@@ -6,6 +6,7 @@
 import { cleanDisplayText, stripCssNoise } from "./cleanText.ts";
 import { normalizeCaseStatus } from "./caseStatus.ts";
 import { insightArea, insightLine, type MailInsight } from "./insights.ts";
+import { withKnownSender } from "./senderHeadline.ts";
 import { applySenderDomainPrecedence, isSocialDomain, senderDomainOf } from "./senderDomains.ts";
 
 export const LIFE_AREA_IDS = [
@@ -512,7 +513,7 @@ export function buildLifeItems(
       caseId: item.id,
       messageId: null,
       title: item.title,
-      line: insightLine(insight) || oneLineStatement(item.title, item.summary),
+      line: withKnownSender(insightLine(insight) || oneLineStatement(item.title, item.summary), senderLabel(item.requester_name, item.requester_email), item.requester_email),
       // The backend event type decides the area (an ISSSTE notice is not
       // Health, a bank card notice is not Orders); keywords are a fallback.
       area: applySenderDomainPrecedence(insightArea(insight, classified.area), {
@@ -574,7 +575,7 @@ export function buildLifeItems(
       caseId: null,
       messageId: thread.latest_message_id,
       title: subject,
-      line: insightLine(insight) || oneLineStatement(subject, thread.summary),
+      line: withKnownSender(insightLine(insight) || oneLineStatement(subject, thread.summary), thread.sender, null),
       area,
       sender: senderLabel(thread.sender, null),
       when: thread.latest_received_at || new Date(0).toISOString(),

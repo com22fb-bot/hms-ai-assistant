@@ -292,7 +292,16 @@ export function NucleoApp(props: NucleoAppProps) {
   const [snoozeFor, setSnoozeFor] = useState<string | null>(null);
   const [bubble, setBubble] = useState<{ title: string; body: string } | null>(null);
   const [caption, setCaption] = useState<string | null>(null);
-  const [flash, setFlash] = useState<string | null>(null);
+  const [flashQueue, setFlashQueue] = useState<{ id: number; text: string }[]>([]);
+  const flashId = useRef(0);
+  const enqueueFlash = useCallback((text: string) => {
+    flashId.current += 1;
+    const id = flashId.current;
+    setFlashQueue((queue) => {
+      if (queue.some((item) => item.text === text)) return queue;
+      return [...queue, { id, text }].slice(-5);
+    });
+  }, []);
   const [onboard, setOnboard] = useState(props.previewScreen === "onboarding");
   const [pushBusy, setPushBusy] = useState(false);
   const [pushMessage, setPushMessage] = useState<string | null>(null);
@@ -702,15 +711,11 @@ export function NucleoApp(props: NucleoAppProps) {
     if (newcomers.length === 0) return;
     void playAlertTone(language, prefs.volume);
     if (prefs.vibrate) vibrateDevice([80, 40, 80, 40, 160]);
-    if (prefs.flash) setFlash(newcomers[0]?.line || t("flashLive"));
+    if (prefs.flash) enqueueFlash(newcomers[0]?.line || t("flashLive"));
     if (prefs.captions) setCaption(newcomers[0]?.line || ALERT_PHRASE[language]);
-  }, [items, language, prefs.alertRules, prefs.captions, prefs.flash, prefs.soundEnabled, prefs.vibrate, prefs.volume, t]);
+  }, [items, language, prefs.alertRules, prefs.captions, prefs.flash, prefs.soundEnabled, prefs.vibrate, prefs.volume, t, enqueueFlash]);
 
-  useEffect(() => {
-    if (!flash) return;
-    const timer = window.setTimeout(() => setFlash(null), 4000);
-    return () => window.clearTimeout(timer);
-  }, [flash]);
+  // FloatingStack muestra un aviso a la vez y lo cierra después de haberlo mostrado.
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -735,7 +740,7 @@ export function NucleoApp(props: NucleoAppProps) {
       if (event.data?.type !== "donexto-alert") return;
       if (prefs.soundEnabled) void playAlertTone(language, prefs.volume);
       if (prefs.captions) setCaption(String(event.data.body || event.data.title || ""));
-      if (prefs.flash) setFlash(String(event.data.title || t("flashLive")));
+      if (prefs.flash) enqueueFlash(String(event.data.title || t("flashLive")));
     }
     window.addEventListener("keydown", onKey);
     navigator.serviceWorker?.addEventListener("message", onMessage);
@@ -743,7 +748,7 @@ export function NucleoApp(props: NucleoAppProps) {
       window.removeEventListener("keydown", onKey);
       navigator.serviceWorker?.removeEventListener("message", onMessage);
     };
-  }, [language, prefs.captions, prefs.flash, prefs.soundEnabled, prefs.volume, t]);
+  }, [language, prefs.captions, prefs.flash, prefs.soundEnabled, prefs.volume, t, enqueueFlash]);
 
   /** Title/body for an element with `data-help-key` (5-language KB) or inline `data-help`. */
   const describe = useCallback((node: HTMLElement | null): { title: string; body: string } | null => {
@@ -1227,7 +1232,7 @@ export function NucleoApp(props: NucleoAppProps) {
     try {
       if (prefs.soundEnabled) await playAlertTone(language, prefs.volume);
       if (prefs.vibrate) vibrateDevice([80, 40, 80, 40, 160]);
-      if (prefs.flash) setFlash(ALERT_PHRASE[language]);
+      if (prefs.flash) enqueueFlash(ALERT_PHRASE[language]);
       if (prefs.captions) setCaption(ALERT_PHRASE[language]);
       if (!props.preview && localEndpoint) {
         await sendTestPush({
@@ -1314,21 +1319,8 @@ export function NucleoApp(props: NucleoAppProps) {
     if (!prefs.top10SeenAt) updatePrefs({ ...prefs, top10SeenAt: new Date().toISOString() });
   }, [prefs, updatePrefs]);
 
-  // Case action confirmations clear themselves; errors stay until dismissed.
-  useEffect(() => {
-    if (!caseNote || caseNote.tone !== "ok") return;
-    const timer = window.setTimeout(() => setCaseNote(null), 7000);
-    return () => window.clearTimeout(timer);
-  }, [caseNote]);
-
-  // "Traer correo nuevo" result toast: success clears itself after a while.
+  // FloatingStack cierra automáticamente los avisos de casos y de sincronización.
   const syncPhase = props.mailSync?.phase ?? "idle";
-  const onSyncDismiss = props.onMailSyncDismiss;
-  useEffect(() => {
-    if (syncPhase !== "done" || !onSyncDismiss) return;
-    const timer = window.setTimeout(onSyncDismiss, 9000);
-    return () => window.clearTimeout(timer);
-  }, [syncPhase, onSyncDismiss]);
 
   const navItems = newDash
     ? NAV_AC.map((item) => ({ id: item.id, icon: item.icon, text: d(item.label) }))
@@ -1488,7 +1480,7 @@ export function NucleoApp(props: NucleoAppProps) {
       <div className="ambient" aria-hidden><i className="g1" /><i className="g2" /><i className="g3" /><div className="grid" /></div>
       <div className="sr-only" aria-live="polite">{prefs.screenReader ? toast || caption || "" : ""}</div>
       {props.preview ? <DismissibleNotice label={t("close")}><div className="preview-pill"><span>{t("previewBadge")}</span></div></DismissibleNotice> : null}
-      {flash && prefs.visualAlerts ? <div className="flash dx-dismissible" role="status"><span>{flash}</span><NoticeCloseButton label={t("close")} onClose={() => setFlash(null)} testId="flash-close" /></div> : null}
+      {prefs.visualAlerts ? flashQueue.map((flash) => <div key={flash.id} className="flash dx-dismissible" role="status"><span>{flash.text}</span><NoticeCloseButton label={t("close")} onClose={() => setFlashQueue((queue) => queue.filter((item) => item.id !== flash.id))} testId="flash-close" /></div>) : null}
       {caption && prefs.captions ? <div className="caption-bar dx-dismissible" role="status"><span>{caption}</span><NoticeCloseButton label={t("close")} onClose={() => { stopSpeaking(); setCaption(null); }} testId="caption-close" /></div> : null}
       <div className={showAgenda ? "app has-agenda" : "app"}>
         {drawer ? <button type="button" className="overlay" aria-label={t("close")} onClick={() => setDrawer(false)} /> : null}

@@ -127,3 +127,222 @@ body:has(
 .nx[data-nexto-blocked="on"] :is(.bot-dock, .nexto-restore) {
   display: none !important;
 }
+
+
+/* DON-105: superficies flotantes coordinadas. Solo disposición. */
+.dx-safe-probe {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+  width: 0;
+  height: 0;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+
+[data-dx-floating="queued"],
+[data-dx-floating="dismissed"],
+[data-dx-floating-hidden="true"] {
+  display: none !important;
+}
+
+/* Una sola cápsula para el avance minimizado. */
+.hms-import-pill-group {
+  gap: 0;
+  align-items: stretch;
+  border-radius: 999px;
+  filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.22));
+}
+body .hms-import-pill-group > .hms-import-status-panel.is-minimized,
+body .hms-import-pill-group > .hms-import-minimized-chip {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0 4px 0 14px;
+  gap: 6px;
+  border-radius: 999px 0 0 999px;
+  border-right: 0;
+  box-shadow: none;
+  font-size: 13px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.hms-import-pill-group > button:first-child > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hms-import-pill-group > button:first-child > svg {
+  flex: none;
+}
+body .hms-import-pill-group > .dx-modal-close.dx-notice-close.dx-notice-close {
+  flex: 0 0 44px;
+  align-self: stretch;
+  margin: 0;
+  height: auto;
+  min-height: 44px;
+  border-radius: 0 999px 999px 0;
+  border-left: 0;
+  background: var(--nx-surface, #10141c);
+  border-color: rgba(127, 127, 127, 0.35);
+  color: var(--nx-text, #f3f5f8);
+}
+body .hms-import-pill-group.is-wizard > .dx-modal-close.dx-notice-close.dx-notice-close {
+  background: rgba(7, 29, 38, 0.95);
+  border-color: rgba(146, 226, 235, 0.26);
+  color: #e9fbff;
+}
+.hms-import-pill-group > button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -4px;
+}
+
+/* Avisos compactos: mismo ancho y como máximo dos líneas de texto. */
+body [data-dx-floating="active"]:not(.dx-passkey-prompt) {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 6px 6px 14px;
+  border-radius: 16px;
+  font-size: 14px;
+  line-height: 1.3;
+  text-align: left;
+  overflow: hidden;
+  opacity: 1;
+  transition: opacity 250ms ease;
+}
+body [data-dx-floating][data-dx-leaving="true"] {
+  opacity: 0;
+  pointer-events: none;
+}
+body:has(.hms-import-pill-group.is-wizard) [data-dx-floating="active"] {
+  z-index: 122;
+}
+
+body [data-dx-floating]:is(.flash, .caption-bar, .preview-pill, .sync-toast) > span,
+body [data-dx-floating].nx-external-notice:not(.nx-reauth) > span,
+body [data-dx-floating] .dx-apple-sync-body > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: normal;
+  word-break: normal;
+  white-space: normal;
+  text-overflow: ellipsis;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+body [data-dx-floating] .dx-apple-sync-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+body [data-dx-floating] > svg,
+body [data-dx-floating] > button {
+  flex: none;
+}
+body [data-dx-floating] button.dx-notice-close,
+body [data-dx-floating] > button.x,
+body [data-dx-floating].pwa-banner > button.x {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  margin: 0 0 0 auto;
+  align-self: center;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+}
+body [data-dx-floating="active"].nx-reauth {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 44px;
+  grid-template-rows: auto auto;
+  column-gap: 8px;
+  row-gap: 2px;
+}
+body [data-dx-floating].nx-reauth > strong,
+body [data-dx-floating].nx-reauth > span {
+  grid-column: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+body [data-dx-floating].nx-reauth > strong { grid-row: 1; }
+body [data-dx-floating].nx-reauth > span { grid-row: 2; }
+body [data-dx-floating].nx-reauth > .nx-reauth-btn {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  min-height: 44px;
+}
+body [data-dx-floating].nx-reauth > .dx-notice-close {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+}
+body [data-dx-floating].pwa-banner .pwa-banner-tx {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+body [data-dx-floating].pwa-banner .pwa-banner-tx > * {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+body [data-dx-floating].pwa-banner > a {
+  flex: none;
+}
+body [data-dx-floating="active"].dx-passkey-prompt {
+  box-sizing: border-box;
+  overflow: auto;
+  transition: opacity 250ms ease;
+}
+@media (max-width: 400px) {
+  body [data-dx-floating].pwa-banner .pwa-banner-ic { display: none; }
+}
+@media (max-width: 600px) {
+  body [data-dx-floating="active"].nx-reauth {
+    grid-template-columns: minmax(0, 1fr) auto 44px;
+  }
+  body [data-dx-floating].nx-reauth > strong {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    grid-row: 1 / span 2;
+  }
+  body [data-dx-floating].nx-reauth > span { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  body [data-dx-floating] { transition: none; }
+}
+
+/* Nexto: separar el desplazamiento global del ajuste propio del asistente. */
+.nx :is(.bot-dock, .nexto-restore)[data-dx-nexto-shift="true"] {
+  transform: translate(var(--dx-nexto-x, 0px), var(--dx-nexto-y, 0px)) !important;
+}
+
+/* Evitar que el espacio reservado agrande la cuadrícula fuera de la pantalla. */
+.nx .app[data-dx-floating-layout="true"] {
+  grid-template-rows: minmax(0, 1fr);
+}
+.nx .app[data-dx-floating-layout="true"] > .main {
+  max-height: 100%;
+  box-sizing: border-box;
+}

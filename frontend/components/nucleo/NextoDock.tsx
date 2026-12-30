@@ -183,6 +183,7 @@ export function NextoDock({ label, hint, bubble, robot, onActivate, onExplain, o
       const next = dockCorrection(union, safeBounds());
       correction.current = next;
       if (next.x || next.y) dock.style.translate = next.x + "px " + next.y + "px";
+      window.dispatchEvent(new Event("donexto:floating-layout"));
     };
     const schedule = () => {
       window.cancelAnimationFrame(frame);
