@@ -89,6 +89,12 @@ def submit_public_contact(
         return {"status": "ok"}
 
     if not turnstile_passed(payload.turnstile_token, ip):
+        try:
+            from app.services.self_check import bump_security
+
+            bump_security("turnstile_rejected")
+        except Exception:
+            pass
         raise HTTPException(
             status_code=400,
             detail={

@@ -13,6 +13,7 @@ from typing import Any
 from google.oauth2.credentials import Credentials
 
 from app.services.supabase_retry import is_transient_supabase_error, retry_supabase
+from app.services.resilience import is_unique_violation
 from app.services.import_categories import clean_exclude, gmail_query_exclusions
 from app.services.import_exclusion_policy import completed_initial_job, exclusions_from_job
 from app.services.import_failure import (
@@ -221,6 +222,23 @@ def watchdog_stall_seconds() -> float:
 
 
 def _watchdog_counts(job: dict[str, Any]) -> dict[str, Any]:
+    """Fórmula del vigilante (DON-99 + DON-102).
+
+    tasa = (errores_clasificacion + errores_descarga_definitivos) / muestra
+
+    - errores_descarga_definitivos = metadata.download_errors. Un correo que
+      falló por causa transitoria se reintenta hasta 3 veces reconectando y,
+      si sigue fallando, otra vez en una pasada posterior de la misma página.
+      Si cualquiera de esos reintentos funciona, no suma. Solo suma cuando
+      falla también en la pasada posterior (o el error no es transitorio).
+      Esos correos quedan en metadata.download_retry_refs para reintentarse
+      al reanudar; no se consideran perdidos.
+    - errores_clasificacion = metadata.classification_errors (los mensajes que
+      brain_v1 deja pendientes por microcorte no se cuentan).
+    - muestra = max(mensajes revisados, mensajes insertados).
+    - Pausa si muestra >= IMPORT_WATCHDOG_MIN_SAMPLE (50) y tasa > 2 %, o si
+      no hay avance durante 5 minutos.
+    """
     meta = job.get("metadata") or {}
     if not isinstance(meta, dict):
         meta = {}
@@ -277,7 +295,7 @@ def _write_watchdog_admin_event(job: dict[str, Any], reason: str, counts: dict[s
         "La descarga quedó en pausa reanudable; lo descargado se conserva y lo pendiente sigue sin revisar."
     )
     try:
-        retry_supabase(
+        response = retry_supabase(
             lambda: _storage().client.table("admin_events").insert({
                 "source": "monitor",
                 "severity": "aviso",
@@ -296,8 +314,11 @@ def _write_watchdog_admin_event(job: dict[str, Any], reason: str, counts: dict[s
             }).execute(),
             label="import_watchdog_admin_event",
         )
+        row = _first(response)
+        return str(row.get("id")) if row and row.get("id") else None
     except Exception:
         _import_logger.warning("guided_import watchdog admin event failed job=%s", str(job.get("id") or "")[:8], exc_info=True)
+    return None
 
 
 def pause_job_by_watchdog(job_id: str, reason: str) -> bool:
@@ -331,8 +352,59 @@ def pause_job_by_watchdog(job_id: str, reason: str) -> bool:
             "metadata": meta,
         })
     _import_logger.warning("guided_import watchdog paused job=%s reason=%s", job_id[:8], reason)
-    _write_watchdog_admin_event({**current, "metadata": meta}, reason, counts)
+    admin_event_id = _write_watchdog_admin_event({**current, "metadata": meta}, reason, counts)
+    _notify_job_alert(
+        {**current, "metadata": meta},
+        alert_type="import_watchdog_paused",
+        reason=f"watchdog_{reason}",
+        admin_event_id=admin_event_id,
+    )
     return True
+
+
+def _notify_job_alert(
+    job: dict[str, Any],
+    *,
+    alert_type: str,
+    reason: str,
+    admin_event_id: str | None = None,
+) -> None:
+    """DON-102 E/F: alerta en segundo plano (webhook firmado + diagnóstico IA). Nunca lanza."""
+    try:
+        from app.services.alert_notifications import notify_alert
+
+        meta = job.get("metadata") or {}
+        if not isinstance(meta, dict):
+            meta = {}
+        counts = _watchdog_counts(job)
+        last_error = str(job.get("last_error") or "")
+        code = last_error.split(":", 1)[0] if ":" in last_error[:60] else ""
+        notify_alert({
+            "type": alert_type,
+            "job_id": str(job.get("id") or ""),
+            "mailbox_id": str(job.get("account_id") or ""),
+            "workspace_id": str(job.get("workspace_id") or ""),
+            "reason": reason,
+            "counts": counts,
+            "error_rate": counts.get("error_rate"),
+            "admin_event_id": admin_event_id,
+            "technical": {
+                "stage": "guided_import",
+                "code": code[:60],
+                "summary": f"status={job.get('status')} motivo={reason}",
+                "download_failures": meta.get("download_failures") or [],
+                "download_error_summary": meta.get("download_error_summary") or {},
+            },
+            "technical_summary": (
+                f"Descarga {str(job.get('id') or '')[:8]} estado={job.get('status')} motivo={reason}; "
+                f"insertados={counts['inserted']} revisados={counts['processed']} "
+                f"errores_descarga={counts['download_errors']} errores_clasificacion={counts['classification_errors']} "
+                f"tasa={counts['error_rate'] * 100:.2f}%."
+            ),
+            "title": f"Descarga: {alert_type} ({reason})",
+        })
+    except Exception:
+        _import_logger.warning("guided_import alert enqueue failed", exc_info=False)
 
 
 class _JobWatchdog:
@@ -709,16 +781,44 @@ def _start_thread(job_id: str) -> bool:
 
 
 def _bump(job_id: str, increments: dict[str, int], extra: Any = None) -> None:
-    """Suma contadores del job sin pisar los del otro hilo (descarga / identificación)."""
+    """Suma contadores del job sin pisar los del otro hilo (descarga / identificación).
+
+    DON-102: ante un microcorte de Supabase se reintenta. Los valores se
+    calculan como absolutos a partir de una lectura base; si el intento
+    anterior alcanzó a escribir, se detecta por heartbeat_at y no se suma dos
+    veces. Si otro hilo (clasificación) escribió en medio, se recalcula.
+    """
     with _job_lock(job_id):
-        current = _job(job_id)
-        values: dict[str, Any] = {
-            key: int(current.get(key) or 0) + int(value or 0) for key, value in increments.items()
-        }
-        if callable(extra):
-            values.update(extra(current))
-        values["heartbeat_at"] = _iso()
-        _update_job(job_id, values)
+        base = _job(job_id)
+        for attempt in range(3):
+            current = base
+            values: dict[str, Any] = {
+                key: int(current.get(key) or 0) + int(value or 0) for key, value in increments.items()
+            }
+            if callable(extra):
+                values.update(extra(current))
+            values["heartbeat_at"] = _iso()
+            try:
+                _update_job(job_id, values)
+                return
+            except Exception as error:
+                if attempt >= 2 or not is_transient_supabase_error(error):
+                    raise
+                _import_logger.warning(
+                    "guided_import bump transient err=%s attempt=%d job=%s",
+                    type(error).__name__, attempt + 1, job_id[:8],
+                )
+                time.sleep((0.5, 1.5)[attempt])
+                try:
+                    latest = _job(job_id)
+                except Exception:
+                    continue
+                if latest.get("heartbeat_at") == values["heartbeat_at"]:
+                    return  # el intento anterior sí se guardó
+                if latest.get("heartbeat_at") == base.get("heartbeat_at"):
+                    continue  # no se guardó y nadie más escribió
+                base = latest
+        raise RuntimeError("No fue posible actualizar el avance de la descarga.")
 
 
 def decouple_classification_enabled() -> bool:
@@ -1019,6 +1119,29 @@ def _run_job(job_id: str) -> None:
                     for key, value in page_summary.items():
                         merged[str(key)] = int(merged.get(str(key)) or 0) + int(value or 0)
                     page_meta["download_error_summary"] = merged
+                # DON-102: motivo saneado de cada falla definitiva de descarga
+                # (clase, código IMAP, etapa, UID; sin contenido ni direcciones)
+                # y referencias que siguen pendientes de reintento.
+                page_failures = sync_page.get("download_failures") or []
+                if isinstance(page_failures, list) and page_failures:
+                    stored = list(page_meta.get("download_failures") or [])
+                    stored.extend(item for item in page_failures if isinstance(item, dict))
+                    page_meta["download_failures"] = stored[-200:]
+                pending_refs = sync_page.get("pending_retry_refs") or []
+                if isinstance(pending_refs, list) and pending_refs:
+                    known = list(page_meta.get("download_retry_refs") or [])
+                    for ref in pending_refs:
+                        if ref not in known:
+                            known.append(ref)
+                    page_meta["download_retry_refs"] = known[-5000:]
+                if sync_page.get("fetch_retries_recovered"):
+                    page_meta["fetch_retries_recovered"] = int(page_meta.get("fetch_retries_recovered") or 0) + int(
+                        sync_page.get("fetch_retries_recovered") or 0
+                    )
+                if sync_page.get("later_pass_refs"):
+                    page_meta["later_pass_refs"] = int(page_meta.get("later_pass_refs") or 0) + int(
+                        sync_page.get("later_pass_refs") or 0
+                    )
                 if sync_page.get("imap_reconnects"):
                     page_meta["imap_reconnects"] = int(page_meta.get("imap_reconnects") or 0) + int(
                         sync_page.get("imap_reconnects") or 0
@@ -1185,6 +1308,7 @@ def _run_job(job_id: str) -> None:
                                     "metadata": final_meta,
                                 },
                             )
+                            _notify_job_alert(_job(job_id), alert_type="import_failed", reason=code)
                             return
                         final_values: dict[str, Any] = {
                             "status": "completed",
@@ -1265,6 +1389,7 @@ def _run_job(job_id: str) -> None:
                         "heartbeat_at": _iso(),
                         "metadata": lost_meta,
                     })
+                _notify_job_alert(_job(job_id), alert_type="import_failed", reason="imap_connection_lost")
                 return
             retries = int(current.get("retry_count") or 0) + 1
             max_retries = int(current.get("max_retries") or 3)
@@ -1291,6 +1416,10 @@ def _run_job(job_id: str) -> None:
                         "completed_at": _iso(),
                         "heartbeat_at": _iso(),
                     },
+                )
+                _notify_job_alert(
+                    _job(job_id), alert_type="import_failed",
+                    reason="auth" if permanent else "retries_exhausted",
                 )
         except Exception:
             pass
@@ -2076,11 +2205,14 @@ def start_guided_import(
         "metadata": metadata,
     }
 
-    created = _first(
-        _storage().client.table("gmail_sync_jobs")
-        .insert(payload)
-        .execute()
-    )
+    created = _insert_guided_job_idempotent(payload, account_id)
+
+    if isinstance(created, dict) and created.pop("_reused_existing", False):
+        # Otra petición simultánea ya creó (o reanudó) la descarga de este buzón:
+        # se devuelve esa misma, sin error y sin arrancar un segundo hilo.
+        if _is_active(created):
+            _resume_if_needed(created)
+        return {**created, "reused": True}
 
     if not created:
         raise RuntimeError(
@@ -2089,3 +2221,80 @@ def start_guided_import(
 
     _start_thread(str(created["id"]))
     return {**created, "reused": False}
+
+
+# Estados que ocupan el índice único uq_gmail_sync_jobs_active_account.
+_BLOCKING_STATUSES = ("queued", "running", "paused", "interrupted")
+
+
+def _blocking_job_for_account(account_id: str) -> dict[str, Any] | None:
+    """Trabajo que impide crear otro para el mismo buzón (incluye pausados)."""
+    rows = _rows(
+        retry_supabase(
+            lambda: _storage().client.table("gmail_sync_jobs")
+            .select("*")
+            .eq("account_id", account_id)
+            .in_("status", list(_BLOCKING_STATUSES))
+            .order("created_at", desc=True)
+            .limit(5)
+            .execute(),
+            label="import_blocking_job_read",
+        )
+    )
+    for row in rows:
+        if str(row.get("status")) in _BLOCKING_STATUSES and not row.get("cancel_requested"):
+            return row
+    return rows[0] if rows else None
+
+
+def _same_start(existing: dict[str, Any], payload: dict[str, Any]) -> bool:
+    return (
+        str(existing.get("import_cutoff_at") or "") == str(payload.get("import_cutoff_at") or "")
+        and str(existing.get("mode") or "") == str(payload.get("mode") or "")
+    )
+
+
+def _insert_guided_job_idempotent(payload: dict[str, Any], account_id: str) -> dict[str, Any] | None:
+    """Inserta el trabajo; si otro inicio simultáneo ganó la carrera (23505/409),
+    devuelve el trabajo existente marcado con _reused_existing.
+
+    Si un microcorte ocurrió después de que la inserción se confirmara, el
+    reintento choca con la misma fila: también se devuelve esa fila.
+    """
+    for attempt in range(3):
+        try:
+            return _first(
+                _storage().client.table("gmail_sync_jobs")
+                .insert(payload)
+                .execute()
+            )
+        except Exception as error:
+            if is_unique_violation(error):
+                existing = _blocking_job_for_account(account_id)
+                if existing is not None:
+                    _import_logger.info(
+                        "guided_import start dedupe account=%s job=%s status=%s",
+                        account_id[:8], str(existing.get("id") or "")[:8], existing.get("status"),
+                    )
+                    return {**existing, "_reused_existing": True}
+                # El trabajo que chocó terminó entre el choque y la lectura: reintentar.
+                if attempt < 2:
+                    continue
+                raise
+            if attempt < 2 and is_transient_supabase_error(error):
+                _import_logger.warning(
+                    "guided_import start insert transient err=%s attempt=%d",
+                    type(error).__name__, attempt + 1,
+                )
+                time.sleep((0.5, 1.5)[attempt])
+                # ¿La inserción alcanzó a confirmarse antes del corte?
+                existing = _blocking_job_for_account(account_id)
+                if (
+                    existing is not None
+                    and _same_start(existing, payload)
+                    and str(existing.get("status")) in {"queued", "running"}
+                ):
+                    return {**existing, "_reused_existing": True}
+                continue
+            raise
+    return None

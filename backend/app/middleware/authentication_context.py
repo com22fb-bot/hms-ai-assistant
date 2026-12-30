@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import logging
+import traceback
+
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
@@ -88,6 +91,18 @@ _PUBLIC_PATHS = {
 }
 
 
+logger = logging.getLogger(__name__)
+
+
+def _error_location(error: BaseException) -> str:
+    frames = traceback.extract_tb(error.__traceback__)
+    if not frames:
+        return ""
+    last = frames[-1]
+    short = "/".join(last.filename.replace("\\", "/").split("/")[-3:])
+    return f"{short}:{last.lineno}:{last.name}"
+
+
 class AuthenticationContextMiddleware(BaseHTTPMiddleware):
     """Validate Supabase Auth and establish the current HMS workspace."""
 
@@ -115,6 +130,10 @@ class AuthenticationContextMiddleware(BaseHTTPMiddleware):
 
         context_token = None
 
+        # DON-102: solo la autenticación y la resolución de identidad viven en
+        # este try. Las excepciones del endpoint (call_next) se propagan al
+        # manejo normal de errores y a IncidentLoggingMiddleware, que las
+        # registra; antes se disfrazaban de "contexto seguro" sin dejar rastro.
         try:
             user = await run_in_threadpool(authenticate_request, request)
             path = request.url.path.rstrip("/") or "/"
@@ -148,14 +167,20 @@ class AuthenticationContextMiddleware(BaseHTTPMiddleware):
                 )
             request.state.hms_context = context
             context_token = set_request_context(context)
-            return await call_next(request)
         except HTTPException as error:
             return JSONResponse(
                 status_code=error.status_code,
                 content={"detail": error.detail},
                 headers=error.headers,
             )
-        except Exception:
+        except Exception as error:
+            logger.error(
+                "identity resolution failed method=%s path=%s err=%s at=%s",
+                request.method,
+                request.url.path,
+                type(error).__name__,
+                _error_location(error),
+            )
             return JSONResponse(
                 status_code=500,
                 content={
@@ -168,6 +193,22 @@ class AuthenticationContextMiddleware(BaseHTTPMiddleware):
                     }
                 },
             )
+
+        try:
+            try:
+                return await call_next(request)
+            except Exception as error:
+                # No se responde aquí: se registra tipo y ubicación (sin datos del
+                # usuario) y se deja pasar para que el manejo normal devuelva un
+                # 500 genérico y la bitácora de incidentes lo guarde.
+                logger.error(
+                    "endpoint exception method=%s path=%s err=%s at=%s",
+                    request.method,
+                    request.url.path,
+                    type(error).__name__,
+                    _error_location(error),
+                )
+                raise
         finally:
             if context_token is not None:
                 reset_request_context(context_token)

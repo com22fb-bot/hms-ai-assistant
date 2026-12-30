@@ -35,6 +35,11 @@ from app.services.gmail_sync import (
 )
 from app.services.oauth_storage import OAuthStorage
 from app.services.supabase_retry import IMPORT_RETRY_DELAYS, is_transient_supabase_error, retry_supabase
+from app.services.resilience import (
+    describe_error,
+    is_transient_imap_error,
+    is_unique_violation,
+)
 from app.utils.mail_clean import import_body
 from app.services.attachment_meta import has_attachments as _has_attachments
 from app.services.attachment_meta import (
@@ -143,6 +148,9 @@ YAHOO_PAGE_SIZE = 80
 YAHOO_FETCH_CHUNK = 40
 IMAP_MAX_PAGE_SIZE = 100
 IMAP_MAX_FETCH_CHUNK = 50
+# DON-102: intentos por mensaje y espera entre ellos (segundos).
+MESSAGE_FETCH_ATTEMPTS = 3
+MESSAGE_FETCH_RETRY_DELAYS = (1.0, 3.0)
 NO_ENGINE_FOLDER_ROLES = frozenset({"spam", "trash"})
 
 
@@ -1052,6 +1060,31 @@ def sync_yahoo_page(
                         attempt += 1
                         _imap_sleep(delay)
 
+    def _reconnect_for_message_retry(error: BaseException, folder: str, uid: str, attempt: int) -> None:
+        """Descarta la conexión, espera un poco y abre otra antes de repetir el mensaje."""
+        nonlocal imap_client, reconnects
+        delay = MESSAGE_FETCH_RETRY_DELAYS[min(attempt - 1, len(MESSAGE_FETCH_RETRY_DELAYS) - 1)]
+        logger.warning(
+            "yahoo_import message retry folder_role=%s uid=%s attempt=%d err=%s",
+            _role_for_safe(folder), uid, attempt, type(error).__name__,
+        )
+        _discard()
+        _imap_sleep(delay)
+        try:
+            imap_client = _open()
+            reconnects += 1
+        except Exception as open_error:
+            imap_client = None
+            if not is_imap_connection_error(open_error):
+                raise
+        _remember_client()
+
+    def _role_for_safe(folder: str) -> str:
+        try:
+            return classify_yahoo_folder(folder)
+        except Exception:
+            return "other"
+
     def _ensure_folder(folder: str) -> None:
         if connection_lost:
             raise ImapConnectionLost()
@@ -1085,6 +1118,10 @@ def sync_yahoo_page(
     use_gate = gate.gate_active(exclude)
     gate_errors = 0
     individual_fetch_retries = 0
+    fetch_retries_recovered = 0
+    later_pass_refs: list[str] = []
+    pending_retry_refs: list[str] = []
+    download_failures: list[dict[str, Any]] = []
     decisions: dict[tuple[str, str], gate.GateDecision] = {}
     try:
         by_folder: dict[str, list[str]] = {}
@@ -1145,7 +1182,15 @@ def sync_yahoo_page(
                 folder: [uid for uid in uids if decisions[(folder, uid)].allowed]
                 for folder, uids in by_folder.items()
             }
-        for ref in page_refs:
+        # DON-102: un mensaje que falla por causa transitoria tras sus
+        # reintentos se vuelve a intentar en una pasada posterior (al final de
+        # la página). Mientras espera no cuenta como error; solo cuenta si
+        # también falla en esa pasada (falla definitiva).
+        work_refs: list[tuple[str, bool]] = [(ref, False) for ref in page_refs]
+        work_index = 0
+        while work_index < len(work_refs):
+            ref, later_pass = work_refs[work_index]
+            work_index += 1
             folder, uid = decode_yahoo_ref(ref)
             external_message_id = f"{mailbox_provider}:{folder}:{uid}"
             if external_message_id in existing_ids:
@@ -1201,23 +1246,34 @@ def sync_yahoo_page(
                 if cached is None:
                     t0 = time.monotonic()
                     try:
-                        try:
-                            cached = _imap_call(
-                                folder,
-                                lambda c, uid=uid, sb=skip_body: _fetch_uid_message(c, uid, mailbox_provider, **({"skip_body": sb} if sb else {})),
-                            )
-                        except Exception as single_error:
-                            if (
-                                not isinstance(single_error.__cause__, ImapStructureError)
-                                or connection_lost
-                                or individual_fetch_retries >= 10
-                            ):
-                                raise
-                            individual_fetch_retries += 1
-                            cached = _imap_call(
-                                folder,
-                                lambda c, uid=uid, sb=skip_body: _fetch_uid_message(c, uid, mailbox_provider, **({"skip_body": sb} if sb else {})),
-                            )
+                        # DON-102: hasta 3 intentos por mensaje ante fallas
+                        # transitorias (corte, tiempo agotado, BYE, frenado de
+                        # Yahoo, respuesta vacía), reconectando entre intentos.
+                        fetch_attempt = 0
+                        while True:
+                            try:
+                                cached = _imap_call(
+                                    folder,
+                                    lambda c, uid=uid, sb=skip_body: _fetch_uid_message(c, uid, mailbox_provider, **({"skip_body": sb} if sb else {})),
+                                )
+                                if fetch_attempt:
+                                    fetch_retries_recovered += 1
+                                break
+                            except Exception as single_error:
+                                fetch_attempt += 1
+                                if (
+                                    connection_lost
+                                    or isinstance(single_error, ImapConnectionLost)
+                                    or fetch_attempt >= MESSAGE_FETCH_ATTEMPTS
+                                    or individual_fetch_retries >= 60
+                                    or not (
+                                        isinstance(single_error.__cause__, ImapStructureError)
+                                        or is_transient_imap_error(single_error)
+                                    )
+                                ):
+                                    raise
+                                individual_fetch_retries += 1
+                                _reconnect_for_message_retry(single_error, folder, uid, fetch_attempt)
                     finally:
                         timing["imap_s"] += time.monotonic() - t0
                 parsed, flags_text = cached.headers, cached.flags
@@ -1320,15 +1376,40 @@ def sync_yahoo_page(
                 ):
                     duplicates += 1
                     continue
+                if is_unique_violation(error):
+                    duplicates += 1
+                    continue
+                transient_failure = (
+                    not connection_lost
+                    and not isinstance(error, ImapConnectionLost)
+                    and is_transient_imap_error(error)
+                )
+                if transient_failure and not later_pass:
+                    later_pass_refs.append(ref)
+                    work_refs.append((ref, True))
+                    logger.warning(
+                        "yahoo_import message deferred to later pass uid=%s err=%s",
+                        uid, type(error).__name__,
+                    )
+                    continue
                 errors += 1
                 _note_download_error(error_summary, "fetch_or_parse", error)
+                reason = describe_error(error, stage="fetch_or_parse", uid=uid, attempts=MESSAGE_FETCH_ATTEMPTS)
+                reason["later_pass"] = bool(later_pass)
+                reason["definitive"] = True
+                if len(download_failures) < 200:
+                    download_failures.append(reason)
+                if transient_failure:
+                    # Sigue siendo reintentable: queda pendiente para una
+                    # reanudación o la siguiente sincronización (no se pierde).
+                    pending_retry_refs.append(ref)
                 if len(error_details) < 20:
                     error_details.append(
                         {
                             "message_id": external_message_id,
-                            "error": str(error),
+                            "error": reason["detail"] or reason["error_type"],
                             "stage": "fetch_or_parse",
-                            "error_type": type(error).__name__,
+                            "error_type": reason["error_type"],
                         }
                     )
     finally:
@@ -1530,6 +1611,10 @@ def sync_yahoo_page(
         "errors": errors,
         "error_details": error_details,
         "error_summary": error_summary,
+        "download_failures": download_failures,
+        "pending_retry_refs": list(dict.fromkeys(pending_retry_refs)),
+        "later_pass_refs": len(later_pass_refs),
+        "fetch_retries_recovered": fetch_retries_recovered,
         **({"connection_lost": True} if connection_lost else {}),
         **({"imap_reconnects": reconnects} if reconnects else {}),
         "next_page_token": str(next_offset) if has_more else None,

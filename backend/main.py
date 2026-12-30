@@ -111,6 +111,17 @@ def start_hms_automatic_mail_sync() -> None:
 
 
 @app.on_event("startup")
+def start_donexto_self_check() -> None:
+    """DON-102: autovigilancia de sitios, base, TLS y seguridad (hilo de fondo)."""
+    try:
+        from app.services.self_check import start_self_check
+
+        start_self_check()
+    except Exception:
+        pass
+
+
+@app.on_event("startup")
 def start_donexto_account_cleanup() -> None:
     """Limpieza diaria 3:00 a. m. CDMX. Dry-run salvo ACCOUNT_CLEANUP_DELETE_ENABLED."""
     start_account_cleanup_scheduler()

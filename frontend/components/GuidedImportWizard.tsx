@@ -19,6 +19,11 @@ import { useEffect, useRef, useState } from "react";
 
 import { hmsJson } from "@/lib/hmsApi";
 import { shouldSurfacePollError } from "@/lib/networkRetry";
+import {
+  createStartLock,
+  isUserActionError,
+  startImportWithRecovery,
+} from "@/lib/importStartRecovery";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import { importCategoryLabel, importText, type ImportKey } from "@/lib/i18n/importWizard";
 import { downloadPlan } from "@/lib/importPlan";
@@ -239,6 +244,7 @@ export function GuidedImportWizard({
   const [focusArea, setFocusArea] = useState<string | null>(null);
   const [retryingLoad, setRetryingLoad] = useState(false);
   const processingSeen = useRef(false);
+  const startLock = useRef(createStartLock());
   const completionSent = useRef(false);
 
   async function loadStatus(): Promise<ImportStatus> {
@@ -424,35 +430,42 @@ export function GuidedImportWizard({
   }, [status, onComplete]);
 
   async function start(mode: "initial" | "incremental") {
+    // DON-102: un doble toque no manda dos inicios.
+    if (!startLock.current.acquire()) return;
     setStarting(true);
     setError(null);
     completionSent.current = false;
     processingSeen.current = true;
 
     try {
-      await hmsJson(`${API}/start`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          mode,
-          exclude: mode === "initial" && choice === "custom" ? exclude : [],
+      // Reintenta solo y consulta el estado antes de mostrar cualquier error.
+      const outcome = await startImportWithRecovery<ImportStatus>({
+        postStart: () => hmsJson(`${API}/start`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            mode,
+            exclude: mode === "initial" && choice === "custom" ? exclude : [],
+          }),
         }),
+        fetchStatus: () => hmsJson<ImportStatus>(`${API}/status`, { cache: "no-store" }),
       });
-      // Directo al panel: el avance real se ve en ImportStatusPanel.
-      window.dispatchEvent(new Event("hms:import-started"));
-      onClose();
-      return;
-    } catch (reason) {
+      if (outcome.kind === "started") {
+        // Directo al panel: el avance real se ve en ImportStatusPanel.
+        window.dispatchEvent(new Event("hms:import-started"));
+        onClose();
+        return;
+      }
       setError(
-        readableError(
-          reason,
-          T("errStart"),
-        ),
+        isUserActionError(outcome.reason)
+          ? readableError(outcome.reason, T("errStart"))
+          : outcome.message,
       );
     } finally {
       setStarting(false);
+      startLock.current.release();
     }
   }
 
