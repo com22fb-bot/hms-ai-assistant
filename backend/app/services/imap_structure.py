@@ -4,6 +4,7 @@ Sustituye a ``BODY.PEEK[]`` (mensaje completo, con adjuntos) en la importación.
 Todo es de solo lectura: ``BODY.PEEK`` no marca leído y no hay STORE/EXPUNGE.
 """
 from __future__ import annotations
+import logging
 
 import base64
 import binascii
@@ -17,6 +18,8 @@ from typing import Any
 from urllib.parse import unquote, unquote_to_bytes
 
 from app.services.attachment_meta import DEFAULT_FILENAME, AttachmentMeta, is_attachment
+
+logger = logging.getLogger(__name__)
 
 STRUCTURE_SPEC = "(UID FLAGS BODYSTRUCTURE BODY.PEEK[HEADER])"
 ATTACHMENT_STRUCTURE_SPEC = "(UID BODYSTRUCTURE)"
@@ -365,7 +368,76 @@ def fetch_sections(client: Any, uid: str, sections: list[str]) -> dict[str, byte
             if isinstance(value, bytes):
                 out[section] = bytes(value)
     if set(out) != set(sections):
+        missing = [section for section in sections if section not in out]
+        keys = sorted({key for response in parse_fetch_responses(fetched) for key in response})
+        logger.warning(
+            "imap sections missing uid=%s requested=%s got_keys=%s status=%s",
+            uid, ",".join(sections), ",".join(keys)[:120], status,
+        )
+        recovered = _sections_from_full_body(client, uid, missing)
+        out.update(recovered)
+    if set(out) != set(sections):
         raise ImapStructureError("faltan partes de texto")
+    return out
+
+
+FULL_BODY_FALLBACK_BYTES = 2 * 1024 * 1024
+
+
+def _sections_from_full_body(client: Any, uid: str, sections: list[str]) -> dict[str, bytes]:
+    """Respaldo de solo lectura cuando BODY.PEEK[parte] no trae la parte pedida.
+
+    Pide BODY.PEEK[]<0.N> (parcial, acotado, sin marcar leído) y separa las
+    partes MIME con el parser de correo. Los adjuntos no se guardan.
+    """
+    try:
+        status, fetched = client.uid("FETCH", uid, f"(UID BODY.PEEK[]<0.{FULL_BODY_FALLBACK_BYTES}>)")
+    except Exception as error:
+        from app.services.yahoo_imap import is_imap_connection_error
+
+        if is_imap_connection_error(error):
+            raise
+        return {}
+    if status != "OK" or not fetched:
+        logger.warning("imap full body fallback refused uid=%s status=%s", uid, status)
+        return {}
+    raw: bytes | None = None
+    for part in fetched:
+        if isinstance(part, tuple) and len(part) >= 2 and isinstance(part[1], (bytes, bytearray)):
+            raw = bytes(part[1])
+            break
+    if raw is None:
+        logger.warning("imap full body fallback empty uid=%s", uid)
+        return {}
+    message = email.message_from_bytes(raw)
+    leaves_raw: list[tuple[str, Any]] = []
+
+    def walk(node: Any, section: str) -> None:
+        if node.is_multipart():
+            for index, child in enumerate(node.get_payload(), start=1):
+                if hasattr(child, "get_content_type"):
+                    walk(child, f"{section}.{index}" if section else str(index))
+            return
+        leaves_raw.append((section or "1", node))
+
+    walk(message, "")
+    out: dict[str, bytes] = {}
+    for section, node in leaves_raw:
+        if section not in sections:
+            continue
+        payload = node.get_payload(decode=False)
+        if isinstance(payload, str):
+            out[section] = payload.encode("utf-8", errors="replace")
+        elif isinstance(payload, bytes):
+            out[section] = payload
+    if not out and len(sections) == 1 and not message.is_multipart():
+        payload = message.get_payload(decode=False)
+        if isinstance(payload, str):
+            out[sections[0]] = payload.encode("utf-8", errors="replace")
+    logger.warning(
+        "imap full body fallback uid=%s bytes=%d requested=%s recovered=%s",
+        uid, len(raw), ",".join(sections), ",".join(sorted(out)),
+    )
     return out
 
 
