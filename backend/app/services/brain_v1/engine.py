@@ -8,12 +8,16 @@ Confianza del caso = máx(confianza de sus mensajes); < 0.5 → needs_review.
 """
 from __future__ import annotations
 
+import logging
+import time
 from collections import Counter
 from datetime import datetime, timezone
 from typing import Any
 
 from app.services.brain_v1.analyzer import BRAIN_VERSION, Analysis, analyze
 import re
+
+logger = logging.getLogger(__name__)
 
 from app.services.brain_v1.documents import amounts_compatible, brand_mentioned, extract_doc_token, line_id
 from app.services.brain_v1.protected import fold
@@ -495,16 +499,29 @@ def workspace_user_verified(client: Any, workspace_id: str) -> bool | None:
     from app.services.case_engine import _rows
 
     try:
-        members = _rows(client.table("workspace_members").select("user_id,role").eq("workspace_id", workspace_id).limit(5).execute())
+        # workspace_members no tiene user_id: el usuario es profile_id (= profiles.id = auth.users.id).
+        members = _rows(client.table("workspace_members").select("profile_id,role").eq("workspace_id", workspace_id).limit(5).execute())
         owner = next((m for m in members if m.get("role") == "owner"), members[0] if members else None)
-        if not owner:
+        if not owner or not (owner.get("profile_id") or owner.get("user_id")):
             return None
-        user = client.auth.admin.get_user_by_id(str(owner["user_id"]))
+        # user_id solo existe en dobles de prueba antiguos; la BD real usa profile_id.
+        user = client.auth.admin.get_user_by_id(str(owner.get("profile_id") or owner.get("user_id")))
         user = getattr(user, "user", user)
         app_metadata = getattr(user, "app_metadata", None) or (user.get("app_metadata") if isinstance(user, dict) else None)
         return read_donexto_verified(app_metadata)
     except Exception:
         return None
+
+
+def _error_location(error: BaseException) -> str:
+    """Archivo:línea del último marco del traceback (sin mensaje ni contenido)."""
+    tb = error.__traceback__
+    location = "desconocido"
+    while tb is not None:
+        code = tb.tb_frame.f_code
+        location = f"{code.co_filename.rsplit('/', 1)[-1]}:{tb.tb_lineno}"
+        tb = tb.tb_next
+    return location
 
 
 def classify_pending_messages_v1(*, client: Any, account_id: str, workspace_id: str, messages: list[dict[str, Any]],
@@ -517,59 +534,135 @@ def classify_pending_messages_v1(*, client: Any, account_id: str, workspace_id: 
     counters: Counter[str] = Counter()
     categories: Counter[str] = Counter()
     error_details: list[dict[str, str]] = []
+    from app.services.supabase_retry import COMMIT_RETRY_DELAYS, is_transient_supabase_error
+
+    deferred_ids: set[str] = set()
     for message in ordered:
         now = _now()
-        try:
-            analysis = analyze(message, user_verified=user_verified)
-            analysis.duplicate_of, analysis.duplicate_case_id = _duplicate_of(client, account_id, analysis, str(message["id"]))
-            if not analysis.duplicate_of:
-                analysis.related_to = _related_to(client, account_id, analysis, str(message["id"]))
-            case_id, outcome = (None, "no_case")
-            if analysis.actionable:
-                case_id, outcome = process_message_v1(client=client, workspace_id=workspace_id, account_id=account_id,
-                                                      message=message, analysis=analysis)
-            elif analysis.duplicate_case_id and analysis.rule != "phishing_suspect":
-                # Duplicado exacto de un correo que ya tiene caso: se une como evidencia (no abre otro).
-                case_id, outcome = process_message_v1(client=client, workspace_id=workspace_id, account_id=account_id,
-                                                      message=message, analysis=analysis)
-            elif message.get("thread_id") and analysis.rule in {"outbound", "legacy_info", "ambiguous"}:
-                # Respuesta dentro de un hilo con caso abierto: se une como evidencia (comportamiento vigente).
-                existing = find_case_v1(client, workspace_id=workspace_id, account_id=account_id, message=message,
-                                        analysis=analysis, normalized_subject="")
-                if existing:
-                    case_id, outcome = process_message_v1(client=client, workspace_id=workspace_id,
-                                                          account_id=account_id, message=message, analysis=analysis)
-            triage = analysis.triage
-            if outcome == "payment_uncertain":
-                # Post lote 4 (3): pago sin obligación identificable → revisión, nunca aviso suelto ni cierre.
-                outcome, triage = "no_case", "review"
-            elif outcome == "no_case" and analysis.rule in {"payment_confirmation", "partial_payment", "appointment_cancel",
-                                                              "booking_cancel"}:
-                triage = "notice"
-            client.table("communication_messages").update({
-                "normalized_subject": normalize_subject(str(message.get("subject") or "")),
-                "case_processed": True, "processed_at": now, "triage_category": triage,
-                "actionability_score": int(round(analysis.confidence * 100)),
-                "triage_reason": analysis.reason, "triaged_at": now,
-                "brain_confidence": analysis.confidence, "brain_signals": analysis.signals(),
-            }).eq("id", str(message["id"])).execute()
-            counters[outcome] += 1
-            categories[triage] += 1
-        except Exception as error:  # un error aislado no detiene el lote
+        message_key = str(message.get("id") or "")
+        if message_key in deferred_ids:
+            # Devuelto a pendiente en este lote (p. ej. agregado como padre o hermano).
+            continue
+        attempt = 0
+        while True:
+          try:
+              analysis = analyze(message, user_verified=user_verified)
+              analysis.duplicate_of, analysis.duplicate_case_id = _duplicate_of(client, account_id, analysis, str(message["id"]))
+              if not analysis.duplicate_of:
+                  analysis.related_to = _related_to(client, account_id, analysis, str(message["id"]))
+              case_id, outcome = (None, "no_case")
+              if analysis.actionable:
+                  case_id, outcome = process_message_v1(client=client, workspace_id=workspace_id, account_id=account_id,
+                                                        message=message, analysis=analysis)
+              elif analysis.duplicate_case_id and analysis.rule != "phishing_suspect":
+                  # Duplicado exacto de un correo que ya tiene caso: se une como evidencia (no abre otro).
+                  case_id, outcome = process_message_v1(client=client, workspace_id=workspace_id, account_id=account_id,
+                                                        message=message, analysis=analysis)
+              elif message.get("thread_id") and analysis.rule in {"outbound", "legacy_info", "ambiguous"}:
+                  # Respuesta dentro de un hilo con caso abierto: se une como evidencia (comportamiento vigente).
+                  existing = find_case_v1(client, workspace_id=workspace_id, account_id=account_id, message=message,
+                                          analysis=analysis, normalized_subject="")
+                  if existing:
+                      case_id, outcome = process_message_v1(client=client, workspace_id=workspace_id,
+                                                            account_id=account_id, message=message, analysis=analysis)
+              triage = analysis.triage
+              if outcome == "payment_uncertain":
+                  # Post lote 4 (3): pago sin obligación identificable → revisión, nunca aviso suelto ni cierre.
+                  outcome, triage = "no_case", "review"
+              elif outcome == "no_case" and analysis.rule in {"payment_confirmation", "partial_payment", "appointment_cancel",
+                                                                "booking_cancel"}:
+                  triage = "notice"
+              client.table("communication_messages").update({
+                  "normalized_subject": normalize_subject(str(message.get("subject") or "")),
+                  "case_processed": True, "processed_at": now, "triage_category": triage,
+                  "actionability_score": int(round(analysis.confidence * 100)),
+                  "triage_reason": analysis.reason, "triaged_at": now,
+                  "brain_confidence": analysis.confidence, "brain_signals": analysis.signals(),
+              }).eq("id", str(message["id"])).execute()
+              counters[outcome] += 1
+              categories[triage] += 1
+              break
+          except Exception as error:  # un error aislado no detiene el lote
+            if is_transient_supabase_error(error):
+                if attempt < len(COMMIT_RETRY_DELAYS):
+                    attempt += 1
+                    logger.warning(
+                        "brain_v1 transient error message retry attempt=%d err=%s at=%s",
+                        attempt, type(error).__name__, _error_location(error),
+                    )
+                    time.sleep(COMMIT_RETRY_DELAYS[attempt - 1])
+                    # Comprobar el vínculo a un caso existente antes de repetir: si el
+                    # intento anterior alcanzó a vincularlo, process_message_v1 lo
+                    # detecta (already_linked) y no crea ni une otro caso. Si esta
+                    # comprobación también falla por un microcorte, se repite igual:
+                    # process_message_v1 vuelve a comprobarlo al inicio.
+                    try:
+                        from app.services.case_engine import _rows
+
+                        linked = _rows(
+                            client.table("case_messages").select("case_id")
+                            .eq("message_id", message_key).limit(1).execute()
+                        )
+                        if linked:
+                            logger.info("brain_v1 retry message already linked to a case")
+                    except Exception as link_error:
+                        logger.warning(
+                            "brain_v1 retry link check failed err=%s", type(link_error).__name__,
+                        )
+                    continue
+                # Microcorte persistente: el mensaje queda pendiente (case_processed=false)
+                # para el barrido final o una reanudación; no se cuenta como procesado.
+                counters["deferred"] += 1
+                deferred_ids.add(message_key)
+                logger.warning(
+                    "brain_v1 transient error; message left pending err=%s at=%s",
+                    type(error).__name__, _error_location(error),
+                )
+                if len(error_details) < 20:
+                    error_details.append({
+                        "message_id": message_key,
+                        "error": type(error).__name__,
+                        "at": _error_location(error),
+                        "deferred": "true",
+                    })
+                break
             counters["errors"] += 1
-            client.table("communication_messages").update({
-                "case_processed": True, "processed_at": now, "triage_category": "review", "actionability_score": 0,
-                "triage_reason": "Revisión necesaria por incidencia técnica: " + str(error)[:1000], "triaged_at": now,
-            }).eq("id", str(message.get("id") or "")).execute()
+            location = _error_location(error)
+            logger.warning(
+                "brain_v1 message error err=%s at=%s", type(error).__name__, location,
+            )
+            try:
+                client.table("communication_messages").update({
+                    "case_processed": True, "processed_at": now, "triage_category": "review", "actionability_score": 0,
+                    "triage_reason": (
+                        "Revisión necesaria por incidencia técnica: "
+                        + type(error).__name__ + " en " + location
+                    ),
+                    "triaged_at": now,
+                }).eq("id", str(message.get("id") or "")).execute()
+            except Exception as mark_error:
+                if not is_transient_supabase_error(mark_error):
+                    raise
+                # No se pudo marcar para revisión por un microcorte: queda pendiente.
+                counters["errors"] -= 1
+                counters["deferred"] += 1
+                deferred_ids.add(message_key)
+                break
             categories["review"] += 1
             if len(error_details) < 20:
-                error_details.append({"message_id": str(message.get("id") or ""), "error": str(error)[:500]})
-    processed = sum(v for k, v in counters.items() if k != "errors") + counters["errors"]
+                error_details.append({
+                    "message_id": message_key,
+                    "error": type(error).__name__,
+                    "at": location,
+                })
+            break
+    processed = sum(v for k, v in counters.items() if k not in {"errors", "deferred"}) + counters["errors"]
     return {
         "status": "ok" if not counters["errors"] else "partial", "classifier_version": BRAIN_VERSION,
         "found": len(messages), "processed": processed, "created_cases": counters["created"],
         "linked_cases": counters["linked"] + counters["resolved"] + counters["possible_payment"],
         "resolved_cases": counters["resolved"], "possible_payments": counters["possible_payment"],
         "without_case": counters["no_case"] + counters["errors"], "errors": counters["errors"],
+        "deferred": counters["deferred"],
         "categories": dict(categories), "error_details": error_details,
     }

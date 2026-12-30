@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import re
+import ssl
 import time
 from typing import Callable, Iterable, TypeVar
 
@@ -29,6 +30,8 @@ _TRANSIENT_TEXT = (
     "connection aborted",
     "connection terminated",
     "broken pipe",
+    "eof occurred in violation of protocol",
+    "ssleoferror",
 )
 
 
@@ -54,6 +57,9 @@ def is_transient_supabase_error(error: BaseException) -> bool:
             return True
         if isinstance(current, (httpx.LocalProtocolError, httpx.UnsupportedProtocol)):
             return False
+        # Corte TLS con Supabase ("EOF occurred in violation of protocol"): transitorio.
+        if isinstance(current, ssl.SSLEOFError):
+            return True
         code = error_code(current)
         if code:
             return code in _TRANSIENT_CODES

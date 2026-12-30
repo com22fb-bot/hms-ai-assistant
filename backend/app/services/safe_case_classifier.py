@@ -1916,9 +1916,14 @@ def classify_pending_messages(
             workspace_id=workspace_id, account_id=account_id,
         )
     from app.services.oauth_storage import OAuthStorage
+    from app.services.supabase_retry import retry_supabase
 
     storage = OAuthStorage()
-    account = storage.get_account(account_id)
+    # Microcortes de Supabase: reintento acotado (1 s, 3 s) de las lecturas iniciales.
+    account = retry_supabase(
+        lambda: storage.get_account(account_id),
+        label="classify_account_read",
+    )
 
     if not account:
         raise RuntimeError("La cuenta de correo ya no existe.")
@@ -1939,10 +1944,13 @@ def classify_pending_messages(
         own_addresses |= own_address_set(
             row.get("email")
             for row in _rows(
-                client.table("communication_accounts")
-                .select("email,workspace_id")
-                .eq("workspace_id", workspace_id)
-                .execute()
+                retry_supabase(
+                    lambda: client.table("communication_accounts")
+                    .select("email,workspace_id")
+                    .eq("workspace_id", workspace_id)
+                    .execute(),
+                    label="classify_own_mailboxes_read",
+                )
             )
             if str(row.get("workspace_id") or workspace_id) == str(workspace_id)
         )
@@ -1963,31 +1971,35 @@ def classify_pending_messages(
         replied_msg_ids = set()
         preloaded_open_cases = []
     else:
-        query = (
-            client.table("communication_messages")
-            .select(
-                "id,thread_id,account_id,external_message_id,sender,"
-                "recipients,cc,bcc,subject,body_text,snippet,"
-                "received_at,labels,is_unread,direction,case_processed,"
-                "in_reply_to,references_header,triage_category,internet_message_id"
-            )
-            .eq("account_id", account_id)
-            .eq("case_processed", False)
-        )
-        if message_ids is not None:
-            query = query.in_("id", list(dict.fromkeys(message_ids)))
-        if received_after:
-            query = query.gte("received_at", received_after)
         # La SELECCIÓN del lote no cambia (los más recientes primero, como en
         # producción); L10: el lote seleccionado se PROCESA en orden
         # cronológico ascendente y determinista (fecha, id), igual que el
         # DRY-RUN, para que la respuesta se vea después de su mensaje padre.
-        response = (
-            query.order("received_at", desc=not oldest_first)
-            .order("id", desc=False)
-            .limit(safe_limit)
-            .execute()
-        )
+        # El constructor de consultas es mutable: se rearma en cada intento.
+        def _read_pending_batch() -> Any:
+            batch_query = (
+                client.table("communication_messages")
+                .select(
+                    "id,thread_id,account_id,external_message_id,sender,"
+                    "recipients,cc,bcc,subject,body_text,snippet,"
+                    "received_at,labels,is_unread,direction,case_processed,"
+                    "in_reply_to,references_header,triage_category,internet_message_id"
+                )
+                .eq("account_id", account_id)
+                .eq("case_processed", False)
+            )
+            if message_ids is not None:
+                batch_query = batch_query.in_("id", list(dict.fromkeys(message_ids)))
+            if received_after:
+                batch_query = batch_query.gte("received_at", received_after)
+            return (
+                batch_query.order("received_at", desc=not oldest_first)
+                .order("id", desc=False)
+                .limit(safe_limit)
+                .execute()
+            )
+
+        response = retry_supabase(_read_pending_batch, label="classify_pending_read")
         messages = _with_pending_parents(
             client, account_id, _rows(response), received_after=received_after
         )

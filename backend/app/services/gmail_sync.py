@@ -20,6 +20,7 @@ from __future__ import annotations
 from app.services.body_storage import trim_noise_row
 
 import base64
+import time
 from datetime import datetime, timezone
 from email.utils import getaddresses, parsedate_to_datetime
 from typing import Any
@@ -339,6 +340,39 @@ def _find_existing_message(
 
 
 def _get_or_create_thread(
+    client: Any,
+    account_id: str,
+    external_thread_id: str,
+    subject: str,
+    participants: str,
+    last_message_at: str,
+    provider: str = "google",
+) -> dict[str, Any]:
+    """Lee o crea el hilo; ante un microcorte de Supabase reintenta (1 s, 3 s).
+
+    Cada reintento vuelve a ejecutar la función completa, que empieza leyendo el
+    hilo: si el intento anterior alcanzó a crearlo, se reutiliza y no se inserta
+    otra vez. Un choque de clave única (creación concurrente o respuesta perdida)
+    también se resuelve releyendo el hilo.
+    """
+    from app.services.supabase_retry import IMPORT_RETRY_DELAYS, is_transient_supabase_error
+
+    delays = tuple(IMPORT_RETRY_DELAYS)
+    for attempt in range(len(delays) + 1):
+        try:
+            return _get_or_create_thread_once(
+                client, account_id, external_thread_id, subject, participants, last_message_at, provider,
+            )
+        except Exception as error:
+            text = str(error).lower()
+            duplicate = "duplicate key" in text or "unique constraint" in text or "23505" in text
+            if attempt >= len(delays) or not (duplicate or is_transient_supabase_error(error)):
+                raise
+            time.sleep(delays[attempt])
+    raise AssertionError("unreachable")
+
+
+def _get_or_create_thread_once(
     client: Any,
     account_id: str,
     external_thread_id: str,
