@@ -6,6 +6,7 @@ import logging
 from app.services.resilience import log_ignored_error
 import os
 import queue
+import random
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -45,6 +46,8 @@ from app.services.yahoo_import import (
     imap_page_size,
     import_spam_trash_no_engine_enabled,
     is_yahoo_provider,
+    ProviderThrottled,
+    is_login_throttle_error,
     sync_yahoo_page,
     yahoo_incremental_refs,
     yahoo_initial_snapshot,
@@ -245,8 +248,10 @@ def _watchdog_counts(job: dict[str, Any]) -> dict[str, Any]:
         meta = {}
     classification_errors = int(meta.get("classification_errors") or 0)
     download_errors = int(meta.get("download_errors") or 0)
-    processed = int(job.get("cases_processed") or 0)
-    inserted = int(job.get("messages_inserted") or 0)
+    # DON-101: los contadores se conservan entre reanudaciones; el vigilante
+    # solo mide el avance de este intento (desde su línea base).
+    processed = max(0, int(job.get("cases_processed") or 0) - int(meta.get("watchdog_baseline_processed") or 0))
+    inserted = max(0, int(job.get("messages_inserted") or 0) - int(meta.get("watchdog_baseline_inserted") or 0))
     errors = classification_errors + download_errors
     # Denominador: mensajes revisados; si aún no hay revisados, los insertados.
     sample = max(processed, inserted)
@@ -349,7 +354,8 @@ def _write_watchdog_admin_event(job: dict[str, Any], reason: str, counts: dict[s
     return None
 
 
-PROVIDER_COOLDOWN_SECONDS = (120.0, 300.0, 600.0, 1200.0)
+PROVIDER_COOLDOWN_SECONDS = (120.0, 300.0, 600.0, 1200.0, 1800.0)
+PROVIDER_COOLDOWN_JITTER = 0.2
 _provider_resume_timers: dict[str, Any] = {}
 
 
@@ -361,7 +367,240 @@ def _provider_cooldown_seconds(attempt: int) -> float:
             schedule = tuple(float(x) for x in raw.split(",") if x.strip()) or schedule
         except ValueError:
             pass
-    return schedule[min(max(attempt, 0), len(schedule) - 1)]
+    base = schedule[min(max(attempt, 0), len(schedule) - 1)]
+    # Jitter: evita que varias descargas vuelvan a entrar a Yahoo al mismo tiempo.
+    return base * (1.0 + random.uniform(0.0, PROVIDER_COOLDOWN_JITTER))
+
+
+def _is_provider_throttle_exception(error: BaseException | None) -> bool:
+    """Freno temporal del proveedor (LOGIN [LIMIT], UNAVAILABLE, corte al iniciar sesión)."""
+    if error is None:
+        return False
+    if isinstance(error, ProviderThrottled):
+        return True
+    try:
+        from app.services.yahoo_import import _is_auth_failure
+
+        if _is_auth_failure(error):
+            return False
+        return bool(is_login_throttle_error(error)) and _looks_like_provider_limit(error)
+    except Exception as _silent_error:
+        log_ignored_error(_silent_error, location="guided_import_job_service:throttle_check")
+        return False
+
+
+def _looks_like_provider_limit(error: BaseException | None) -> bool:
+    """Solo frenos explícitos del proveedor cuentan aquí; un corte de red sigue su ruta normal."""
+    from app.services.resilience import _imap_chain
+    from app.services.yahoo_import import is_throttle_error
+
+    if is_throttle_error(error):
+        return True
+    for current in _imap_chain(error):
+        if str(getattr(current, "code", "") or "").lower() == "throttled":
+            return True
+        text = str(current).lower()
+        if any(m in text for m in ("unavailable", "limitó temporalmente", "limito temporalmente")):
+            return True
+    return False
+
+
+def _job_account_or_none(job: dict[str, Any] | None) -> dict[str, Any] | None:
+    try:
+        account_id = str((job or {}).get("account_id") or "")
+        if not account_id:
+            return None
+        return _storage().get_account(account_id)
+    except Exception as _silent_error:
+        log_ignored_error(_silent_error, location="guided_import_job_service:job_account")
+        return None
+
+
+def _pause_for_provider_throttle(
+    job_id: str,
+    *,
+    account_for_resume: dict[str, Any] | None,
+) -> None:
+    """Pausa provider_throttled con auto_resume_at y programa la reanudación sola.
+
+    No incrementa retry_count: los frenos del proveedor no agotan reintentos.
+    """
+    current = _job(job_id)
+    meta = dict(current.get("metadata") or {})
+    deferred = int(meta.get("provider_deferred") or 0)
+    pauses = int(meta.get("provider_pause_count") or 0)
+    cooldown = _provider_cooldown_seconds(pauses)
+    if str(current.get("status")) == "interrupted":
+        # Un trabajo interrumpido por un freno previo se convierte en pausa reanudable.
+        _update_job(job_id, {"status": "running"})
+    if not pause_job_provider_throttled(job_id, deferred, cooldown):
+        return
+    with _job_lock(job_id):
+        latest = _job(job_id)
+        m = dict(latest.get("metadata") or {})
+        m["provider_pause_count"] = pauses + 1
+        m["provider_throttle_resumes"] = int(m.get("provider_throttle_resumes") or 0)
+        _update_job(job_id, {"metadata": m, "retry_count": int(current.get("retry_count") or 0)})
+    if account_for_resume:
+        _schedule_provider_resume(job_id, account_for_resume, cooldown)
+
+
+_IMAP_STORED_PROVIDERS = ("yahoo", "icloud", "aol", "gmail_imap")
+
+
+def _stored_imap_count(account: dict[str, Any] | None) -> int:
+    """Correos IMAP ya guardados de este buzón (todas las carpetas importadas)."""
+    try:
+        account_id = str((account or {}).get("id") or "")
+        if not account_id:
+            return 0
+        response = (
+            _storage().client.table("communication_messages")
+            .select("id", count="exact")
+            .eq("account_id", account_id)
+            .limit(1)
+            .execute()
+        )
+        count = getattr(response, "count", None)
+        if count is not None:
+            return int(count or 0)
+        rows = (
+            _storage().client.table("communication_messages")
+            .select("id")
+            .eq("account_id", account_id)
+            .execute()
+        )
+        return len(getattr(rows, "data", None) or [])
+    except Exception as _silent_error:
+        log_ignored_error(_silent_error, location="guided_import_job_service:stored_count")
+        return 0
+
+
+def _inventory_total_for(job: dict[str, Any], account: dict[str, Any] | None) -> int:
+    """Total estable del inventario: lo que falta + lo ya guardado si se recortó al reanudar."""
+    meta = job.get("metadata") or {}
+    stored_total = int(meta.get("inventory_total") or 0)
+    estimate = int(job.get("unique_estimate") or meta.get("initial_available") or 0)
+    if stored_total > 0:
+        return max(stored_total, estimate)
+    resumed = bool(meta.get("resume_history")) or int(meta.get("resume_count") or 0) > 0
+    provider = str((account or {}).get("provider") or "").lower()
+    if resumed and provider in _IMAP_STORED_PROVIDERS and is_initial_guided_job(job):
+        # Al reanudar, unique_estimate quedó en "lo que falta"; sumar lo ya guardado.
+        return estimate + _stored_imap_count(account)
+    return estimate
+
+
+def _parse_iso(value: Any) -> datetime | None:
+    try:
+        when = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return when if when.tzinfo is not None else when.replace(tzinfo=timezone.utc)
+
+
+INTERRUPTED_RECOVERY_GRACE_SECONDS = 60.0
+_guided_recovery_started = False
+_guided_recovery_lock = threading.Lock()
+
+
+def _recover_guided_jobs_once() -> dict[str, int]:
+    """Recuperación del lado del servidor, sin depender de que la app consulte el estado.
+
+    - pausas provider_throttled vencidas -> se reanudan solas (ilimitado);
+    - trabajos guiados interrumpidos por un freno del proveedor -> pausa
+      provider_throttled con reanudación automática;
+    - otros trabajos guiados interrumpidos sin hilo activo -> se reinician.
+    """
+    result = {"throttled_resumed": 0, "throttle_paused": 0, "interrupted_restarted": 0}
+    if not _enabled():
+        return result
+    rows = _rows(
+        _storage().client.table("gmail_sync_jobs")
+        .select("*")
+        .in_("status", ["paused", "interrupted"])
+        .order("created_at")
+        .limit(200)
+        .execute()
+    )
+    now = _now()
+    for job in rows:
+        meta = job.get("metadata") or {}
+        if not isinstance(meta, dict) or not meta.get("guided_import") or job.get("cancel_requested"):
+            continue
+        job_id = str(job["id"])
+        with _registry_lock:
+            busy = job_id in _running_jobs
+        if busy:
+            continue
+        status = str(job.get("status"))
+        try:
+            if status == "paused" and meta.get("pause_reason") == "provider_throttled":
+                due = _parse_iso(meta.get("auto_resume_at"))
+                if due is None or now < due:
+                    continue
+                account = _job_account_or_none(job)
+                if not account:
+                    continue
+                _resume_incomplete_job(account, job, None)
+                with _job_lock(job_id):
+                    latest = _job(job_id)
+                    m = dict(latest.get("metadata") or {})
+                    m["provider_throttle_resumes"] = int(m.get("provider_throttle_resumes") or 0) + 1
+                    m["last_auto_resume_at"] = _iso()
+                    _update_job(job_id, {"metadata": m})
+                result["throttled_resumed"] += 1
+                _import_logger.warning("guided_import server auto-resumed provider pause job=%s", job_id[:8])
+            elif status == "interrupted":
+                beat = _parse_iso(job.get("heartbeat_at") or job.get("updated_at"))
+                if beat is not None and (now - beat).total_seconds() < INTERRUPTED_RECOVERY_GRACE_SECONDS:
+                    continue
+                last_error = str(job.get("last_error") or "")
+                if _looks_like_provider_limit(Exception(last_error)) and failure_reason(last_error) != "auth":
+                    _pause_for_provider_throttle(job_id, account_for_resume=_job_account_or_none(job))
+                    result["throttle_paused"] += 1
+                    _import_logger.warning("guided_import interrupted by provider limit -> paused job=%s", job_id[:8])
+                    continue
+                if int(job.get("retry_count") or 0) > int(job.get("max_retries") or 3):
+                    continue
+                if failure_reason(last_error) == "auth":
+                    # Credenciales rechazadas o revocadas: no se reintenta solo.
+                    continue
+                if _start_thread(job_id):
+                    result["interrupted_restarted"] += 1
+                    _import_logger.warning("guided_import server restarted interrupted job=%s", job_id[:8])
+        except Exception as error:
+            _import_logger.warning(
+                "guided_import server recovery failed job=%s err=%s", job_id[:8], type(error).__name__
+            )
+    return result
+
+
+def _guided_recovery_interval() -> float:
+    return _env_float("GUIDED_IMPORT_RECOVERY_INTERVAL_SECONDS", 30.0, minimum=5.0, maximum=600.0)
+
+
+def _guided_recovery_worker() -> None:
+    time.sleep(20)
+    while True:
+        try:
+            _recover_guided_jobs_once()
+        except Exception as error:
+            _import_logger.warning("guided_import recovery cycle failed err=%s", type(error).__name__)
+        time.sleep(_guided_recovery_interval())
+
+
+def start_guided_import_recovery() -> bool:
+    """Hilo de fondo que reanuda pausas por proveedor y reinicia interrumpidos."""
+    global _guided_recovery_started
+    if not _enabled() or not settings.data_mutations_enabled:
+        return False
+    with _guided_recovery_lock:
+        if _guided_recovery_started:
+            return False
+        _guided_recovery_started = True
+    threading.Thread(target=_guided_recovery_worker, name="donexto-guided-import-recovery", daemon=True).start()
+    return True
 
 
 def _recover_provider_pause_if_due(account: dict[str, Any], jobs: list[dict[str, Any]]) -> None:
@@ -1548,6 +1787,12 @@ def _run_job(job_id: str) -> None:
                     })
                 _notify_job_alert(_job(job_id), alert_type="import_failed", reason="imap_connection_lost")
                 return
+            if _is_provider_throttle_exception(error) and not _is_cancelled(current):
+                # Freno del proveedor (p. ej. "[LIMIT] LOGIN Rate limit hit."):
+                # pausa reanudable con reanudación automática. No consume
+                # retry_count ni se muestra como fallo.
+                _pause_for_provider_throttle(job_id, account_for_resume=_job_account_or_none(current))
+                return
             retries = int(current.get("retry_count") or 0) + 1
             max_retries = int(current.get("max_retries") or 3)
             # A revoked/expired permission never heals by retrying.
@@ -1587,6 +1832,69 @@ def _run_job(job_id: str) -> None:
         if getattr(_scheduled_context, "job_id", None) != job_id:
             with _registry_lock:
                 _running_jobs.discard(job_id)
+
+
+def _stable_progress(
+    job: dict[str, Any],
+    account: dict[str, Any],
+    metadata: dict[str, Any],
+) -> dict[str, Any]:
+    """Total del inventario y avance acumulado, estables entre reanudaciones.
+
+    - total: inventario elegible original (todas las carpetas que se descargan).
+    - stored: correos de este buzón ya guardados (avance real, aunque un intento
+      anterior haya puesto en cero los contadores).
+    - processed: max(revisados acumulados, guardados).
+    """
+    total = _inventory_total_for(job, account)
+    provider = str(account.get("provider") or "").lower()
+    stored = _stored_imap_count(account) if provider in _IMAP_STORED_PROVIDERS else 0
+    found = int(job.get("messages_found") or 0)
+    inserted = int(job.get("messages_inserted") or 0)
+    processed = max(found, inserted, stored)
+    if total > 0:
+        processed = min(processed, total)
+    remaining = max(total - stored, 0) if total > 0 else 0
+    return {
+        "stored": stored,
+        "progress": {
+            "total": total,
+            "inventory_total": total,
+            "stored": stored,
+            "processed_total": processed,
+            "remaining": remaining,
+            "deferred": int(metadata.get("provider_deferred") or 0),
+            "prior_progress": stored,
+            "resume_count": int(metadata.get("resume_count") or 0),
+            "total_percent": min(round(processed * 100 / total), 100) if total > 0 else 0,
+        },
+    }
+
+
+def _download_phase(
+    job: dict[str, Any] | None,
+    active: dict[str, Any] | None,
+    phase: str,
+    stable: dict[str, Any] | None,
+) -> str:
+    """listing | running | throttled | paused | interrupted | done | idle."""
+    if not job:
+        return "idle"
+    status = str(job.get("status") or "")
+    meta = job.get("metadata") or {}
+    if status == "paused":
+        return "throttled" if meta.get("pause_reason") == "provider_throttled" else "paused"
+    if status == "interrupted":
+        if _looks_like_provider_limit(Exception(str(job.get("last_error") or ""))):
+            return "throttled"
+        return "interrupted"
+    if active:
+        if int(job.get("unique_estimate") or 0) <= 0:
+            return "listing"
+        return "running"
+    if status == "completed" or phase == "ready":
+        return "done"
+    return "idle"
 
 
 def _final_sweep_max_rounds() -> int:
@@ -1711,6 +2019,7 @@ def get_guided_import_status(
     metadata = dict((job or {}).get("metadata") or {})
     expected = int((job or {}).get("unique_estimate") or 0)
     downloaded = int((job or {}).get("messages_inserted") or 0)
+    stable = _stable_progress(job, account, metadata) if job else None
     classified = int((job or {}).get("cases_processed") or 0)
 
     download_percent = (
@@ -1818,7 +2127,12 @@ def get_guided_import_status(
             "categories": dict(
                 metadata.get("classification_totals") or {}
             ),
+            # DON-101: avance estable entre reanudaciones.
+            **(stable["progress"] if stable else {}),
         },
+        "download_phase": _download_phase(job, active, phase, stable),
+        "pause_reason": (metadata.get("pause_reason") if job and _is_paused(job) else None),
+        "auto_resume_at": (metadata.get("auto_resume_at") if job and _is_paused(job) else None),
         "message": (
             "La descarga quedó incompleta. Puedes reanudarla para bajar los correos faltantes."
             if not active and (_is_resumable_incomplete(job) or legacy_incomplete)
@@ -1954,6 +2268,10 @@ def _resume_incomplete_job(
             return {**current, "reused": True}
         meta = dict(current.get("metadata") or {})
         values: dict[str, Any] = {}
+        if not meta.get("inventory_total"):
+            # Antes de recortar las referencias a lo que falta: el total del
+            # inventario original (lo que se va a descargar en total).
+            meta["inventory_total"] = _inventory_total_for(current, account)
 
         ref_key = next(
             (key for key in ("yahoo_refs", "icloud_refs", "microsoft_refs") if key in meta),
@@ -2021,6 +2339,10 @@ def _resume_incomplete_job(
         # Nueva línea base del vigilante: solo cuentan incidencias posteriores a esta reanudación
         # y vuelve a aplicar la muestra mínima.
         meta["watchdog_baseline_at"] = attempt_snapshot["resumed_at"]
+        meta["watchdog_baseline_processed"] = int(current.get("cases_processed") or 0)
+        meta["watchdog_baseline_inserted"] = int(current.get("messages_inserted") or 0)
+        if not meta.get("inventory_total"):
+            meta["inventory_total"] = _inventory_total_for(current, account)
         meta.update({
             "download_errors": 0,
             "classification_errors": 0,
@@ -2042,11 +2364,9 @@ def _resume_incomplete_job(
             "last_error": None,
             "completed_at": None,
             "heartbeat_at": _iso(),
-            "pages_completed": 0,
-            "messages_found": 0,
-            "messages_inserted": 0,
-            "duplicates": 0,
-            "cases_processed": 0,
+            # DON-101: los contadores de avance se conservan entre reanudaciones
+            # para que la pantalla nunca vuelva a 0 después de un avance previo.
+            # El vigilante usa su propia línea base (watchdog_baseline_*).
             "errors": 0,
             "metadata": meta,
         })

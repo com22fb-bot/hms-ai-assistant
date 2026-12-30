@@ -106,6 +106,18 @@ def resume_durable_gmail_sync_jobs() -> None:
 
 
 @app.on_event("startup")
+def start_donexto_guided_import_recovery() -> None:
+    """DON-101: reanuda sola las pausas por proveedor y reinicia descargas
+    guiadas interrumpidas, sin depender de que la app consulte el estado."""
+    try:
+        from app.services.guided_import_job_service import start_guided_import_recovery
+
+        start_guided_import_recovery()
+    except Exception:
+        pass
+
+
+@app.on_event("startup")
 def start_hms_automatic_mail_sync() -> None:
     start_automatic_mail_scheduler()
 

@@ -265,7 +265,9 @@ def test_transient_message_failure_is_retried_and_not_counted(monkeypatch):
     assert result["inserted"] == 3
     assert result["fetch_retries_recovered"] >= 1
     assert state["calls"] >= 3
-    assert len(server.connections) >= 2
+    # DON-101: si la conexión sigue abierta, el reintento usa la misma sesión
+    # (volver a iniciar sesión por mensaje provocaba "[LIMIT] LOGIN Rate limit hit").
+    assert len(server.connections) == 1
 
 
 def test_message_failing_retries_is_recovered_in_later_pass(monkeypatch):
