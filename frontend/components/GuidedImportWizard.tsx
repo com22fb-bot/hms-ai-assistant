@@ -520,6 +520,17 @@ export function GuidedImportWizard({
   // Minimizado, Escape no hace nada: la píldora no bloquea la app.
   const { backdropProps } = useModalClose(onClose, { enabled: !isMinimized });
 
+  // DON-105: mientras el asistente está abierto (sin minimizar) es la única superficie
+  // de avance; el panel «Descarga de tu correo» espera para no encimarse.
+  useEffect(() => {
+    const announce = (open: boolean) =>
+      window.dispatchEvent(new CustomEvent("hms:import-wizard-open", { detail: { open } }));
+    announce(!isMinimized);
+    return () => {
+      announce(false);
+    };
+  }, [isMinimized]);
+
   if (isMinimized) {
     const expected = progress?.expected || 0;
     const processed = progress?.downloaded ?? 0;

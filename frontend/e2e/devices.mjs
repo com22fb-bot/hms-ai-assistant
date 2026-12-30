@@ -311,18 +311,17 @@ async function runState(browser, engineName, d, stateName) {
       const body = await page.locator(".hms-import-modal").innerText();
       if (stateName === "pausada-proveedor" && !body.includes("Yahoo nos pidió ir más despacio")) failures.push("falta texto de pausa del proveedor");
     } else if (stateName === "descargando") {
-      await page.locator(".hms-import-status-panel [data-step]").first().waitFor();
-      const steps = await page.locator(".hms-import-status-panel [data-step]").count();
-      if (steps !== 6) failures.push("se esperaban 6 pasos, hay " + steps);
-      const first = await page.getByTestId("import-installer-notice").innerText();
-      await page.clock.runFor(9100);
-      let second = await page.getByTestId("import-installer-notice").innerText();
-      for (let i = 0; i < 4 && first === second; i++) {
-        await page.clock.runFor(1000);
-        await page.waitForTimeout(100);
-        second = await page.getByTestId("import-installer-notice").innerText();
-      }
-      if (first === second) failures.push("el aviso no cambió después de 9 s");
+      // DON-105: panel estilo Apple: una barra, un conteo y una sola línea de estado.
+      await page.getByTestId("import-status-panel").waitFor();
+      const panel = page.getByTestId("import-status-panel");
+      if ((await panel.locator("[data-step]").count()) !== 0) failures.push("el panel todavía muestra la lista de pasos");
+      if ((await panel.locator('[role="progressbar"]').count()) !== 1) failures.push("se esperaba una sola barra de progreso");
+      const panelText = await panel.innerText();
+      if (!/3[,.]?000 de 19[,.]?678/.test(panelText)) failures.push("conteo ausente: " + panelText.replace(/\s+/g, " ").slice(0, 120));
+      if (!panelText.includes("Revisando tus correos")) failures.push("falta la línea de estado «Revisando tus correos…»");
+      if (/mensajes\/min|Sin señal|Casos creados|watchdog/.test(panelText)) failures.push("el panel muestra datos técnicos o listas");
+      if ((await page.locator(".hms-import-backdrop").count()) !== 0) failures.push("hay dos superficies de avance a la vez");
+      if ((await panel.getByRole("button", { name: "Pausar" }).count()) !== 1) failures.push("falta el botón discreto «Pausar»");
     } else if (stateName === "error") {
       await page.getByTestId("guided-import-fallback").waitFor();
     } else {
@@ -357,6 +356,12 @@ async function runState(browser, engineName, d, stateName) {
         const name = (b.getAttribute("aria-label") || b.textContent || "").trim();
         if (!name) problems.push("botón sin nombre accesible");
         if (b.tabIndex > 0) problems.push("tabindex positivo altera el orden de lectura");
+      }
+      if (root.classList.contains("hms-import-status-panel")) {
+        if (root.getAttribute("aria-live") !== "polite") problems.push("el panel de avance no anuncia cambios con aria-live");
+        const bar = root.querySelector('[role="progressbar"]');
+        if (!bar || !bar.getAttribute("aria-label")) problems.push("la barra de progreso no tiene rol o nombre");
+        else if (!bar.hasAttribute("aria-valuenow") && !bar.classList.contains("is-indeterminate")) problems.push("la barra de progreso no expone su valor");
       }
       const list = root.querySelector(".dx-installer-steps");
       if (list) {

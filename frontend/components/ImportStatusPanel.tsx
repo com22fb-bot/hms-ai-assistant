@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, ChevronDown, LoaderCircle, Maximize2, Square, X } from "lucide-react";
+import { ChevronDown, Maximize2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { hmsJson } from "@/lib/hmsApi";
@@ -24,103 +24,29 @@ import {
   type ImportPanelMemory,
 } from "@/lib/nucleo/importUiState";
 import "./import-status-panel.css";
-import { ImportInstallerSteps } from "@/components/ImportInstallerSteps";
-import { safeUserMessage } from "@/lib/importWizardView";
+import { formatCount, PROGRESS_TEXT, progressLang, progressView, type ProgressStatusData } from "@/lib/importProgressView";
 import { useEscapeClose } from "@/hooks/useModalClose";
 import { NoticeCloseButton } from "@/components/FloatingNotice";
 
 /** Estado REAL de la importación guiada, leído del job en el servidor (nada simulado). */
-type Status = {
+type Status = Omit<ProgressStatusData, "phase"> & {
   phase?: string;
-  job_status?: string | null;
-  last_error?: string | null;
-  heartbeat_at?: string | null;
-  server_time?: string;
-  active?: unknown;
-  failure?: { message?: string } | null;
   needs_initial_import?: boolean;
   initial_import_complete?: boolean;
-  cap_reached?: boolean;
-  max_emails_cap?: number | null;
-  recent_cases?: { id: string; title: string; priority?: string }[];
-  progress?: {
-    expected: number;
-    processed?: number;
-    downloaded: number;
-    classified: number;
-    created_cases: number;
-    errors: number;
-    rate_per_min?: number;
-    eta_seconds?: number | null;
-  };
 };
 
-const TXT = {
-  es: {
-    title: "Descarga de tu correo",
-    identifying: "Correos revisados",
-    of: "de",
-    rate: "{n} mensajes/min",
-    eta: "Faltan ~{t}",
-    etaCalc: "Calculando tiempo restante…",
-    cases: "Casos creados",
-    identified: "",
-    stop: "Detener descarga",
-    stopping: "Deteniendo…",
-    stopped: "Descarga detenida. Lo ya descargado se conserva.",
-    done: "Descarga terminada.",
-    capNotice: "Se importaron los últimos {n} correos más recientes. Los correos nuevos seguirán llegando normalmente.",
-    offline: "Sin conexión con el servidor. Reintentando; la descarga sigue en el servidor.",
-    restart: "El servicio se reinició; la descarga se reanudará donde quedó.",
-    stale: "Sin señal del proceso desde hace {t}.",
-    failed: "La descarga falló.",
-    lastError: "Último error: {e}",
-    errors: "{n} incidencias",
-    close: "Cerrar",
-    minimize: "Minimizar",
-    expand: "Mostrar avance de la descarga",
-  },
-  en: {
-    title: "Downloading your mail",
-    identifying: "Emails reviewed",
-    of: "of",
-    rate: "{n} messages/min",
-    eta: "~{t} left",
-    etaCalc: "Estimating time left…",
-    cases: "Cases created",
-    identified: "",
-    stop: "Stop download",
-    stopping: "Stopping…",
-    stopped: "Download stopped. What was already downloaded is kept.",
-    done: "Download finished.",
-    capNotice: "The latest {n} emails were imported. New emails will keep arriving normally.",
-    offline: "No connection to the server. Retrying; the download keeps running on the server.",
-    restart: "The service restarted; the download will resume where it left off.",
-    stale: "No signal from the process for {t}.",
-    failed: "The download failed.",
-    lastError: "Last error: {e}",
-    errors: "{n} issues",
-    close: "Close",
-    minimize: "Minimize",
-    expand: "Show download progress",
-  },
-};
-
-function fmt(s: string, vars: Record<string, string | number>) {
-  return s.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ""));
-}
-
-function duration(seconds: number) {
-  if (seconds < 60) return `${Math.max(1, Math.round(seconds))} s`;
-  const m = Math.round(seconds / 60);
-  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
-}
+/** El asistente avisa cuando está abierto, para que solo haya una superficie de avance. */
+export const WIZARD_OPEN_EVENT = "hms:import-wizard-open";
 
 export function ImportStatusPanel({ onFinished, onStatus, onServerStatus }: { onFinished?: () => void; onStatus?: (issue: DownloadIssue) => void; onServerStatus?: (status: Status) => void }) {
   const { language } = useLanguage();
-  const t = language === "es" ? TXT.es : TXT.en;
+  const lang = progressLang(language);
+  const t = PROGRESS_TEXT[lang];
   const [status, setStatus] = useState<Status | null>(null);
   const [offline, setOffline] = useState(false);
+  const offlineSince = useRef<number | null>(null);
+  const [offlineSeconds, setOfflineSeconds] = useState(0);
+  const [wizardOpen, setWizardOpen] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [visible, setVisible] = useState(false);
   const wasActive = useRef(false);
@@ -192,9 +118,11 @@ export function ImportStatusPanel({ onFinished, onStatus, onServerStatus }: { on
     try {
       const data = await hmsJson<Status>("/api/hms/gmail/import/status", { cache: "no-store" });
       if (!statusOrder.current.accept(ticket)) return wasActive.current;
+      offlineSince.current = null;
+      setOfflineSeconds(0);
       setOffline(false);
       setStatus(data);
-      onStatus?.(downloadIssueFrom(data));
+      onStatus?.(downloadIssueFrom(data as Parameters<typeof downloadIssueFrom>[0]));
       onServerStatus?.(data);
       const active = Boolean(data.active);
       if (!active) rememberDismissed(false);
@@ -221,12 +149,22 @@ export function ImportStatusPanel({ onFinished, onStatus, onServerStatus }: { on
       return active;
     } catch {
       if (!statusOrder.current.accept(ticket)) return wasActive.current;
+      if (offlineSince.current === null) offlineSince.current = Date.now();
+      setOfflineSeconds((Date.now() - offlineSince.current) / 1000);
       setOffline(true);
       return wasActive.current;
     }
   }, [clearAutoClose, onFinished, onStatus, onServerStatus, visible, rememberDismissed]);
 
   useEffect(() => () => clearAutoClose(), [clearAutoClose]);
+
+  useEffect(() => {
+    const onWizard = (event: Event) => {
+      setWizardOpen(Boolean((event as CustomEvent<{ open?: boolean }>).detail?.open));
+    };
+    window.addEventListener(WIZARD_OPEN_EVENT, onWizard);
+    return () => window.removeEventListener(WIZARD_OPEN_EVENT, onWizard);
+  }, []);
 
   useEffect(() => {
     let stop = false;
@@ -287,13 +225,18 @@ export function ImportStatusPanel({ onFinished, onStatus, onServerStatus }: { on
   const active = Boolean(status?.active);
   const view = panelView(memory, active, visible);
   // DON-93: Escape minimiza el panel durante la descarga (sin detenerla) o lo cierra al terminar.
-  useEscapeClose(active ? handleMinimize : handleClose, Boolean(status) && view === "expanded", true);
+  useEscapeClose(active ? handleMinimize : handleClose, Boolean(status) && view === "expanded" && !wizardOpen, true);
   if (!status) return null;
-  const p = status.progress;
   if (view === "hidden") return null;
-  const expectedNow = p?.expected || 0;
-  const processedNow = p?.processed ?? p?.downloaded ?? 0;
-  const pctNow = expectedNow ? Math.min(100, Math.round((processedNow * 100) / expectedNow)) : 0;
+  // Una sola superficie de avance: con el asistente abierto, el panel espera.
+  if (wizardOpen) return null;
+  const pv = progressView(status, language, {
+    offline,
+    offlineSeconds,
+  });
+  const countText = pv.expected > 0
+    ? formatCount(pv.processed, lang) + " " + t.of + " " + formatCount(pv.expected, lang)
+    : "";
   if (view === "minimized") {
     if (dismissed) return null;
     return (
@@ -306,34 +249,28 @@ export function ImportStatusPanel({ onFinished, onStatus, onServerStatus }: { on
         title={t.expand}
         onClick={handleExpand}
       >
-        <LoaderCircle className="app-spin" size={16} aria-hidden />
         <span>{t.title}</span>
-        <span>{pctNow}%</span>
+        {pv.indeterminate ? null : <span>{pv.percent}%</span>}
         <Maximize2 size={16} aria-hidden />
       </button>
       <NoticeCloseButton label={t.close} testId="import-status-minimized-close" onClose={() => rememberDismissed(true)} />
       </div>
     );
   }
-  const js = status.job_status ?? "";
-  const hbAge = status.heartbeat_at && status.server_time
-    ? (Date.parse(status.server_time) - Date.parse(status.heartbeat_at)) / 1000
-    : 0;
-  const expected = p?.expected || 0;
-  const processed = p?.processed ?? p?.downloaded ?? 0;
-  const pct = expected ? Math.min(100, Math.round((processed * 100) / expected)) : 0;
 
   return (
-    <section className="hms-import-status-panel" data-testid="import-status-panel" aria-live="polite">
-      <header className="hms-import-status-head dx-modal-sticky-head">
+    <section
+      className="hms-import-status-panel is-apple"
+      data-testid="import-status-panel"
+      data-state={pv.kind}
+      aria-label={t.title}
+      aria-live="polite"
+    >
+      <header className="hms-import-status-head">
         <strong>{t.title}</strong>
         <div className="hms-import-status-actions">
           {active ? (
             <>
-              <button type="button" className="hms-import-status-stop" onClick={() => void stopDownload()} disabled={stopping}>
-                {stopping ? <LoaderCircle className="app-spin" size={16} aria-hidden /> : <Square size={14} aria-hidden />}
-                <span>{stopping ? t.stopping : t.stop}</span>
-              </button>
               <button
                 type="button"
                 className="hms-import-status-icon dx-modal-close"
@@ -355,41 +292,39 @@ export function ImportStatusPanel({ onFinished, onStatus, onServerStatus }: { on
         </div>
       </header>
 
-      <ImportInstallerSteps status={status} />
+      <div className="dx-apple-progress">
+        {pv.indeterminate ? (
+          <p className="dx-apple-count" data-testid="import-progress-count">{pv.status}</p>
+        ) : countText ? (
+          <p className="dx-apple-count" data-testid="import-progress-count">
+            <span>{formatCount(pv.processed, lang)}</span>{" "}
+            <span className="dx-apple-of">{t.of} {formatCount(pv.expected, lang)}</span>
+          </p>
+        ) : null}
+        <div
+          className={"hms-progress-track dx-apple-track" + (pv.indeterminate ? " is-indeterminate" : "")}
+          role="progressbar"
+          aria-label={t.progressLabel}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={pv.indeterminate ? undefined : pv.percent}
+          aria-valuetext={pv.indeterminate ? pv.status : countText || undefined}
+        >
+          <span style={pv.indeterminate ? undefined : { width: pv.percent + "%" }} />
+        </div>
+        {pv.indeterminate ? null : (
+          <p className="dx-apple-status" data-testid="import-progress-status">{pv.status}</p>
+        )}
+        {pv.secondary ? <p className="dx-apple-secondary">{pv.secondary}</p> : null}
+      </div>
 
-      {p ? (
-        <>
-          <div className="hms-progress-heading" style={{ marginTop: 8 }}>
-            <span>{processed.toLocaleString()} {t.of} {expected ? expected.toLocaleString() : "…"}</span>
-            <span>{pct}%</span>
-          </div>
-          <div className="hms-progress-track"><span style={{ width: `${pct}%` }} /></div>
-          {active ? (
-            <small>
-              {fmt(t.rate, { n: Math.round(p.rate_per_min ?? 0) })}
-              {" · "}{t.identifying}: {p.classified.toLocaleString()}
-            </small>
-          ) : null}
-          <div style={{ marginTop: 10 }}>
-            <strong>{t.cases}: {p.created_cases.toLocaleString()}</strong>
-            {status.recent_cases && status.recent_cases.length ? (
-              <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
-                {status.recent_cases.map((c) => <li key={c.id}>{c.title}</li>)}
-              </ul>
-            ) : null}
-          </div>
-          {p.errors > 0 ? <small>{fmt(t.errors, { n: p.errors })}</small> : null}
-        </>
+      {active ? (
+        <div className="dx-apple-actions">
+          <button type="button" className="hms-import-status-stop dx-apple-pause" onClick={() => void stopDownload()} disabled={stopping}>
+            <span>{stopping ? t.pausing : t.pause}</span>
+          </button>
+        </div>
       ) : null}
-
-      {offline ? <p role="alert"><AlertTriangle size={16} /> {t.offline}</p> : null}
-      {js === "interrupted" ? <p role="alert"><AlertTriangle size={16} /> {t.restart}</p> : null}
-      {active && !offline && hbAge > 90 ? <p role="alert"><AlertTriangle size={16} /> {fmt(t.stale, { t: duration(hbAge) })}</p> : null}
-      {js === "failed" ? <p role="alert"><AlertTriangle size={16} /> {status.failure?.message || t.failed}</p> : null}
-      {status.last_error && (js === "failed" || js === "interrupted") ? <small>{fmt(t.lastError, { e: safeUserMessage(status.last_error.slice(0, 200), t.failed) })}</small> : null}
-      {js === "cancelled" ? <p>{t.stopped}</p> : null}
-      {js === "completed" ? <p>{t.done}</p> : null}
-      {status.cap_reached ? <p>{fmt(t.capNotice, { n: (status.max_emails_cap || 12000).toLocaleString() })}</p> : null}
     </section>
   );
 }
