@@ -220,7 +220,7 @@ export type AgendaItem = {
   source_type: "message" | "case";
   source_id: string;
   kind: AgendaKind;
-  status: "active" | "changed" | "cancelled";
+  status: "active" | "changed" | "cancelled" | "unknown";
   starts_at: string;
   time_known: boolean;
   tz?: string;

@@ -11,13 +11,16 @@ export type CaseStatus =
   // Cerebro v1 (solo aparecen con BRAIN_V1_ENABLED en el backend)
   | "scheduled"
   | "no_action"
-  | "needs_review";
+  | "needs_review"
+  // Valor futuro o no reconocido: el caso sigue visible.
+  | "unknown";
 
 export type CasePriority =
   | "low"
   | "normal"
   | "high"
-  | "critical";
+  | "critical"
+  | "unknown";
 
 export type IntelligentCase = {
   id: string;
@@ -32,7 +35,7 @@ export type IntelligentCase = {
   requester_name: string | null;
   requester_email: string | null;
   current_owner_email: string | null;
-  waiting_on: "internal" | "external" | "none";
+  waiting_on: "internal" | "external" | "none" | "unknown";
   opened_at: string;
   last_activity_at: string;
   due_at: string | null;
@@ -64,6 +67,10 @@ export type CaseDashboardMetrics = {
   overdue: number;
   resolved_today: number;
   unread_notifications: number;
+  scheduled?: number;
+  needs_review?: number;
+  no_action?: number;
+  unknown?: number;
 };
 
 export type CaseDashboardResponse = {

@@ -2453,6 +2453,11 @@ def classify_pending_messages(
             # un reintento; el segundo lo cierra en revisión humana. Así nunca
             # se repite infinitamente ni se pierde en silencio.
             final = message.get("triage_category") == RETRY_CATEGORY
+            # Una falla temporal no debe cerrar el mensaje en revisión humana.
+            from app.services.supabase_retry import is_transient_processing_error
+
+            if is_transient_processing_error(error):
+                final = False
             ebuf = BufferedClient(client)
             (
                 ebuf.table("communication_messages")

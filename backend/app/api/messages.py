@@ -5,6 +5,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from app.schemas.status_values import public_message, public_messages
 from app.security.identity import require_request_context
 from app.security.rate_limit import allow_request
 from app.services.email_translation import translate_stored_message
@@ -65,7 +66,10 @@ class ClassificationRuleRequest(BaseModel):
 def stored_message_triage_summary(
     limit_per_category: int = Query(default=8, ge=1, le=20),
 ) -> dict[str, Any]:
-    return triage_summary(limit_per_category=limit_per_category)
+    payload = triage_summary(limit_per_category=limit_per_category)
+    if isinstance(payload, dict) and isinstance(payload.get("categories"), list):
+        return {**payload, "categories": [public_messages(c) for c in payload["categories"]]}
+    return payload
 
 
 @router.get("/favorites/rules")
@@ -117,14 +121,14 @@ def stored_threads(
     search: str | None = Query(default=None, max_length=200),
     favorites_only: bool = Query(default=False),
 ) -> dict[str, Any]:
-    return list_stored_threads(
+    return public_messages(list_stored_threads(
         limit=limit,
         offset=offset,
         direction=direction,
         triage_category=triage_category,
         search=search,
         favorites_only=favorites_only,
-    )
+    ))
 
 
 @router.get("/stored")
@@ -137,14 +141,14 @@ def stored_messages_compatibility(
     favorites_only: bool = Query(default=False),
 ) -> dict[str, Any]:
     # Compatibilidad: ahora la bandeja principal devuelve conversaciones.
-    return list_stored_threads(
+    return public_messages(list_stored_threads(
         limit=limit,
         offset=offset,
         direction=direction,
         triage_category=triage_category,
         search=search,
         favorites_only=favorites_only,
-    )
+    ))
 
 
 @router.put("/stored/{message_id}/favorite")
@@ -164,12 +168,12 @@ def favorite_message(
 
 @router.get("/stored/{message_id}/conversation")
 def stored_conversation(message_id: str) -> dict[str, Any]:
-    return get_stored_conversation(message_id)
+    return public_messages(get_stored_conversation(message_id))
 
 
 @router.get("/stored/{message_id}")
 def stored_message(message_id: str) -> dict[str, Any]:
-    return get_stored_message(message_id)
+    return public_message(get_stored_message(message_id))
 
 
 @router.post("/stored/{message_id}/translate")

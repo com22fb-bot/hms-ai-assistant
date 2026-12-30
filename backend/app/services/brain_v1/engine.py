@@ -534,7 +534,11 @@ def classify_pending_messages_v1(*, client: Any, account_id: str, workspace_id: 
     counters: Counter[str] = Counter()
     categories: Counter[str] = Counter()
     error_details: list[dict[str, str]] = []
-    from app.services.supabase_retry import COMMIT_RETRY_DELAYS, is_transient_supabase_error
+    from app.services.supabase_retry import (
+        COMMIT_RETRY_DELAYS,
+        is_transient_processing_error,
+        is_transient_supabase_error,
+    )
 
     deferred_ids: set[str] = set()
     for message in ordered:
@@ -583,7 +587,7 @@ def classify_pending_messages_v1(*, client: Any, account_id: str, workspace_id: 
               categories[triage] += 1
               break
           except Exception as error:  # un error aislado no detiene el lote
-            if is_transient_supabase_error(error):
+            if is_transient_processing_error(error):
                 if attempt < len(COMMIT_RETRY_DELAYS):
                     attempt += 1
                     logger.warning(

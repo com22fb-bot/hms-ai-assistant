@@ -70,6 +70,26 @@ def is_transient_supabase_error(error: BaseException) -> bool:
     return False
 
 
+def is_transient_processing_error(error: BaseException) -> bool:
+    """Supabase transitorio o falla temporal del SDK de OpenAI."""
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        module = type(current).__module__ or ""
+        if module == "openai" or module.startswith("openai."):
+            status = getattr(current, "status_code", None)
+            if isinstance(status, int):
+                return status in (408, 409, 429) or status >= 500
+            names = {cls.__name__ for cls in type(current).__mro__}
+            if names & {"APIConnectionError", "APITimeoutError"}:
+                return True
+            # Error genérico del SDK, p. ej. una respuesta interrumpida.
+            return type(current).__name__ == "APIError"
+        current = current.__cause__
+    return is_transient_supabase_error(error)
+
+
 def is_missing_batch_rpc(error: BaseException) -> bool:
     """Solo la ausencia de la función por lote activa el respaldo individual."""
     code = error_code(error)

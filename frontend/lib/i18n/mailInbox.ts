@@ -33,7 +33,7 @@ const es = {
   f_unreviewed: "Por clasificar", f_sent: "Enviados", f_favorites: "Favoritos",
   c_action_required: "Requiere atención", c_waiting_external: "Esperando respuesta", c_review: "Por revisar",
   c_notice: "Aviso", c_social: "Social", c_promotional: "Publicidad", c_automated: "Automatizado",
-  c_informational: "Informativo", c_unreviewed: "Por clasificar", c_other: "Otra categoría",
+  c_informational: "Informativo", c_unreviewed: "Por clasificar", c_classifying: "Clasificando", c_retry_pending: "Por reintentar", f_classifying: "Clasificando", f_retry_pending: "Por reintentar", c_other: "Otra categoría",
   p_critical: "Crítica", p_high: "Alta", p_medium: "Media", p_normal: "Normal", p_low: "Baja", p_other: "Sin prioridad",
 };
 type Key = keyof typeof es;
@@ -70,7 +70,7 @@ const en: Record<Key, string> = {
   f_unreviewed: "Unsorted", f_sent: "Sent", f_favorites: "Favorites",
   c_action_required: "Needs attention", c_waiting_external: "Awaiting reply", c_review: "To review",
   c_notice: "Notice", c_social: "Social", c_promotional: "Promotion", c_automated: "Automated",
-  c_informational: "Informational", c_unreviewed: "Unsorted", c_other: "Other category",
+  c_informational: "Informational", c_unreviewed: "Unsorted", c_classifying: "Classifying", c_retry_pending: "Pending retry", f_classifying: "Classifying", f_retry_pending: "Pending retry", c_other: "Other category",
   p_critical: "Critical", p_high: "High", p_medium: "Medium", p_normal: "Normal", p_low: "Low", p_other: "No priority",
 };
 
@@ -106,7 +106,7 @@ const fr: Record<Key, string> = {
   f_unreviewed: "Non classés", f_sent: "Envoyés", f_favorites: "Favoris",
   c_action_required: "À traiter", c_waiting_external: "En attente de réponse", c_review: "À vérifier",
   c_notice: "Avis", c_social: "Réseaux sociaux", c_promotional: "Publicité", c_automated: "Automatique",
-  c_informational: "Informatif", c_unreviewed: "Non classé", c_other: "Autre catégorie",
+  c_informational: "Informatif", c_unreviewed: "Non classé", c_classifying: "Classification en cours", c_retry_pending: "Nouvelle tentative en attente", f_classifying: "Classification en cours", f_retry_pending: "Nouvelle tentative en attente", c_other: "Autre catégorie",
   p_critical: "Critique", p_high: "Haute", p_medium: "Moyenne", p_normal: "Normale", p_low: "Basse", p_other: "Sans priorité",
 };
 
@@ -142,7 +142,7 @@ const it: Record<Key, string> = {
   f_unreviewed: "Da classificare", f_sent: "Inviati", f_favorites: "Preferiti",
   c_action_required: "Richiede attenzione", c_waiting_external: "In attesa di risposta", c_review: "Da rivedere",
   c_notice: "Avviso", c_social: "Social", c_promotional: "Pubblicità", c_automated: "Automatico",
-  c_informational: "Informativo", c_unreviewed: "Da classificare", c_other: "Altra categoria",
+  c_informational: "Informativo", c_unreviewed: "Da classificare", c_classifying: "In classificazione", c_retry_pending: "In attesa di riprova", f_classifying: "In classificazione", f_retry_pending: "In attesa di riprova", c_other: "Altra categoria",
   p_critical: "Critica", p_high: "Alta", p_medium: "Media", p_normal: "Normale", p_low: "Bassa", p_other: "Nessuna priorità",
 };
 
@@ -178,7 +178,7 @@ const pt: Record<Key, string> = {
   f_unreviewed: "Não classificados", f_sent: "Enviados", f_favorites: "Favoritos",
   c_action_required: "Precisa de atenção", c_waiting_external: "Aguardando resposta", c_review: "A revisar",
   c_notice: "Aviso", c_social: "Social", c_promotional: "Publicidade", c_automated: "Automático",
-  c_informational: "Informativo", c_unreviewed: "Não classificado", c_other: "Outra categoria",
+  c_informational: "Informativo", c_unreviewed: "Não classificado", c_classifying: "Classificando", c_retry_pending: "Aguardando nova tentativa", f_classifying: "Classificando", f_retry_pending: "Aguardando nova tentativa", c_other: "Outra categoria",
   p_critical: "Crítica", p_high: "Alta", p_medium: "Média", p_normal: "Normal", p_low: "Baixa", p_other: "Sem prioridade",
 };
 

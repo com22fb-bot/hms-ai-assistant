@@ -18,7 +18,7 @@ import { useModalClose } from "@/hooks/useModalClose";
 
 type ReclassificationRun = {
   id: string;
-  status: "running" | "completed" | "failed" | "cancelled";
+  status: "running" | "completed" | "failed" | "cancelled" | "unknown";
   total_messages: number;
   processed_messages: number;
   removed_cases: number;

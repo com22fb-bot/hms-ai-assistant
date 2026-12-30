@@ -21,6 +21,8 @@ TRIAGE_CATEGORIES = {
     "automated",
     "promotional",
     "social",
+    "classifying",
+    "retry_pending",
 }
 
 

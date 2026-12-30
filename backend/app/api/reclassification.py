@@ -64,9 +64,18 @@ def _execute_with_hms_context(
 def reclassification_status(
     request: Request,
 ) -> dict[str, Any]:
+    def read_status():
+        from app.schemas.status_values import RECLASSIFICATION_STATUSES, normalize_row
+
+        payload = get_reclassification_status()
+        if isinstance(payload, dict) and isinstance(payload.get("run"), dict):
+            return {**payload, "run": normalize_row(
+                payload["run"], {"status": RECLASSIFICATION_STATUSES}, "reclassification")}
+        return payload
+
     return _execute_with_hms_context(
         request,
-        get_reclassification_status,
+        read_status,
     )
 
 

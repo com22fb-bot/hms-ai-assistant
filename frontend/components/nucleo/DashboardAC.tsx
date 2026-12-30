@@ -39,6 +39,7 @@ import {
   type TodayBucket,
 } from "@/lib/nucleo/dashboardV3";
 import { isOpenStatus, LIFE_AREA_IDS, type LifeAreaId, type LifeItem } from "@/lib/nucleo/lifeAreas";
+import { caseStatusLabel, normalizeCaseStatus } from "@/lib/nucleo/caseStatus";
 import type { AlertRule } from "@/lib/nucleo/prefs";
 import type { AppNotification } from "@/lib/nucleo/pushClient";
 
@@ -85,6 +86,9 @@ export function DashRow(props: RowActions & { item: LifeItem; extra?: string; re
           <b>{item.line || item.title}</b>
           {props.reason ? <span className="dx-reason" data-testid="dx-reason">{props.reason}</span> : null}
           {props.snoozedUntil ? <span className="dx-reason">{tr(lang, "Pospuesto hasta {date}", "Snoozed until {date}", { date: when(props.snoozedUntil, props.locale, true) })}</span> : null}
+          {item.source === "case" && ["scheduled", "needs_review", "no_action", "unknown"].includes(normalizeCaseStatus(item.status)) ? (
+            <span><span className="pill" data-case-status={normalizeCaseStatus(item.status)}>{caseStatusLabel(lang, item.status)}</span></span>
+          ) : null}
           <small>{meta}</small>
         </span>
         <ChevronRight className="i sm" aria-hidden />
@@ -430,6 +434,9 @@ export function PendingAC(props: RowActions & {
   const now = new Date(props.now);
   const filters: Array<[PendingFilter, string]> = [
     ["open", tr(lang, "Pendientes", "To do")],
+    ...(props.filter === "scheduled" || props.items.some((item) => item.source === "case" && item.status === "scheduled")
+      ? [["scheduled", caseStatusLabel(lang, "scheduled")] as [PendingFilter, string]]
+      : []),
     ["snoozed", tr(lang, "Pospuestos", "Snoozed")],
     ["done", tr(lang, "Hechos y descartados", "Done and dismissed")],
     ["history", tr(lang, "Historial", "History")],
@@ -440,6 +447,7 @@ export function PendingAC(props: RowActions & {
     .filter((item) => !q || fold([item.title, item.line, item.sender, item.subject ?? ""].join(" ")).includes(q));
   const empty: Record<PendingFilter, string> = {
     open: tr(lang, "No hay pendientes con estos filtros.", "No to-dos match these filters."),
+    scheduled: tr(lang, "No hay pendientes con estos filtros.", "No to-dos match these filters."),
     snoozed: tr(lang, "No tienes asuntos pospuestos con estos filtros.", "You have no snoozed matters with these filters."),
     done: tr(lang, "No hay asuntos hechos o descartados con estos filtros.", "No done or dismissed matters with these filters."),
     history: tr(lang, "No hay asuntos antiguos con estos filtros.", "No older matters with these filters."),
@@ -647,7 +655,7 @@ export function AgendaPanel(props: {
             {day.items.map((item) => (
               <li key={item.source_type + item.source_id + item.kind}>
                 <button type="button" className={item.status === "cancelled" ? "dx-ag is-cancelled" : "dx-ag"} onClick={() => props.onOpenSource(item)}>
-                  <small>{when(item.starts_at, props.locale, item.time_known)} · {t(("kind_" + item.kind) as DashKey)}{item.status !== "active" ? " · " + t(("status_" + item.status) as DashKey) : ""}</small>
+                  <small>{when(item.starts_at, props.locale, item.time_known)} · {t(("kind_" + item.kind) as DashKey)}{item.status === "changed" || item.status === "cancelled" ? " · " + t(("status_" + item.status) as DashKey) : item.status !== "active" ? " · " + caseStatusLabel(props.lang, "unknown") : ""}</small>
                   <span>{item.title}</span>
                 </button>
               </li>

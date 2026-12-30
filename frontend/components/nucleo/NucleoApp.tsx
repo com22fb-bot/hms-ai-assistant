@@ -158,7 +158,7 @@ export type MailSyncState =
   | { phase: "error"; reason: "auth" | "failed" | "timeout"; message?: string };
 
 type ViewId = "today" | "areas" | "money" | "orders" | "subs" | "alerts" | "settings" | "categories" | "payments" | "security" | "pending" | "agenda" | "mail";
-type StatusFilter = "open" | "done" | "all" | "high" | "review";
+type StatusFilter = "open" | "done" | "all" | "high" | "review" | "scheduled" | "no_action";
 
 export type NucleoAppProps = {
   userId: string;
@@ -1769,6 +1769,8 @@ export function NucleoApp(props: NucleoAppProps) {
                   statusFilter={statusFilter}
                   onStatus={setStatusFilter}
                   showReview={brainActive}
+                  showScheduled={statusFilter === "scheduled" || items.some((item) => item.status === "scheduled")}
+                  showNoAction={statusFilter === "no_action" || items.some((item) => item.status === "no_action")}
                   locale={locale}
                   notes={view === "alerts" ? notes : []}
                   onOpen={openItem}
@@ -2074,7 +2076,7 @@ function Empty({ t, connected, onConnect }: { t: (key: NxKey, vars?: Record<stri
   );
 }
 
-function ListView(props: {
+export function ListView(props: {
   t: (key: NxKey, vars?: Record<string, string | number>) => string;
   title: string;
   onClearArea?: () => void;
@@ -2085,6 +2087,8 @@ function ListView(props: {
   onStatus: (filter: StatusFilter) => void;
   /** Cerebro v1: el filtro "Por revisar" solo aparece si hay estados del cerebro (bandera encendida). */
   showReview?: boolean;
+  showScheduled?: boolean;
+  showNoAction?: boolean;
   locale: string;
   notes: AppNotification[];
   onOpen: (item: LifeItem) => void;
@@ -2098,10 +2102,16 @@ function ListView(props: {
         <h2>{props.title}</h2>
         {props.onClearArea ? <button type="button" className="btn sm" onClick={props.onClearArea}><X className="i" />{props.t("clearFilter")}</button> : null}
       </div>
-      <div className="filters" role="toolbar">
-        {((props.showReview ? ["open", "high", "review", "done", "all"] : ["open", "high", "done", "all"]) as StatusFilter[]).map((filter) => (
-          <button key={filter} type="button" className={props.statusFilter === filter ? "btn primary sm" : "btn sm"} onClick={() => props.onStatus(filter)}>
-            {props.t(filter === "open" ? "filtersOpen" : filter === "done" ? "filtersDone" : filter === "high" ? "filtersHigh" : filter === "review" ? "filtersReview" : "filtersAll")}
+      <div className="filters" role="group" aria-label={props.t("statusFilterLabel")}>
+        {([
+          "open", "high",
+          ...(props.showScheduled ? ["scheduled"] : []),
+          ...(props.showReview ? ["review"] : []),
+          ...(props.showNoAction ? ["no_action"] : []),
+          "done", "all",
+        ] as StatusFilter[]).map((filter) => (
+          <button key={filter} type="button" aria-pressed={props.statusFilter === filter} data-status-filter={filter} className={props.statusFilter === filter ? "btn primary sm" : "btn sm"} onClick={() => props.onStatus(filter)}>
+            {props.t(filter === "open" ? "filtersOpen" : filter === "done" ? "filtersDone" : filter === "high" ? "filtersHigh" : filter === "review" ? "filtersReview" : filter === "scheduled" ? "statusScheduled" : filter === "no_action" ? "statusNoAction" : "filtersAll")}
           </button>
         ))}
       </div>
@@ -2132,7 +2142,7 @@ function ListView(props: {
                 <div className="mt">{areaLabel(props.t, item.area)}{item.sender ? ` · ${item.sender}` : ""}</div>
                 {item.subject && item.subject !== item.line ? <div className="sj2" title={item.subject}>{props.t("subjectLabel")}: {item.subject}</div> : null}
               </div>
-              <span className="pill">{statusLabel(props.t, item.status)}</span>
+              <span className="pill" data-case-status={item.status}>{statusLabel(props.t, item.status)}</span>
               <ChevronRight className="i" />
             </button>
           ))}
@@ -2143,7 +2153,7 @@ function ListView(props: {
   );
 }
 
-function CaseDetail(props: {
+export function CaseDetail(props: {
   t: (key: NxKey, vars?: Record<string, string | number>) => string;
   item: LifeItem | null;
   caseId: string;
@@ -2217,6 +2227,7 @@ function CaseDetail(props: {
         <div>
           <div className="chips">
             {props.item ? <span className={`chip ${areaChip(props.item.area)}`}>{areaLabel(props.t, props.item.area)}</span> : null}
+            {props.item && props.item.source === "case" ? <span className="pill" data-case-status={props.item.status}>{statusLabel(props.t, props.item.status)}</span> : null}
             {props.item?.reconciled ? <span className="pill ok">{props.t("reconciled")}</span> : null}
             {isDeactivated ? <span className="pill" data-testid="case-deactivated-badge">{props.t("caseDeactivatedBadge")}</span> : null}
           </div>
@@ -2308,7 +2319,7 @@ type Dictation = {
   onresult: ((event: { results?: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
 };
 
-function filterItems(items: LifeItem[], view: ViewId, area: LifeAreaId | "all", status: StatusFilter, prefs: NucleoPrefs): LifeItem[] {
+export function filterItems(items: LifeItem[], view: ViewId, area: LifeAreaId | "all", status: StatusFilter, prefs: NucleoPrefs): LifeItem[] {
   return items.filter((item) => {
     if (view === "money" && item.area !== "money" && item.area !== "bills") return false;
     if (view === "orders" && item.area !== "orders") return false;
@@ -2318,6 +2329,7 @@ function filterItems(items: LifeItem[], view: ViewId, area: LifeAreaId | "all", 
     if (status === "open" && !isOpenStatus(item.status)) return false;
     if (status === "done" && isOpenStatus(item.status)) return false;
     if (status === "review" && !item.needsReview) return false;
+    if ((status === "scheduled" || status === "no_action") && item.status !== status) return false;
     if (status === "high" && item.priority !== "high" && item.priority !== "critical" && urgencyOf(item) !== "high") return false;
     return true;
   });
@@ -2379,7 +2391,7 @@ function statusLabel(t: (key: NxKey) => string, status: string): string {
   if (status === "scheduled") return t("statusScheduled");
   if (status === "no_action") return t("statusNoAction");
   if (status === "needs_review") return t("statusNeedsReview");
-  return status;
+  return t("statusUnknown");
 }
 
 function syncNote(t: (key: NxKey, vars?: Record<string, string | number>) => string, state: MailSyncState | undefined): { text: string; error: boolean } | null {
