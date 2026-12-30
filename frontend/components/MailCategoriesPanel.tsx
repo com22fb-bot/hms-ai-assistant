@@ -107,6 +107,24 @@ const CATEGORY_CONFIG: Record<
     icon: AlertTriangle,
     tone: "pending",
   },
+  classifying: {
+    label: "Clasificando",
+    description: "Mensajes que se están clasificando en este momento.",
+    icon: LoaderCircle,
+    tone: "pending",
+  },
+  retry_pending: {
+    label: "Pendientes de reintento",
+    description: "Mensajes que volveremos a clasificar.",
+    icon: RefreshCw,
+    tone: "pending",
+  },
+  unknown: {
+    label: "Otra categoría",
+    description: "Mensajes disponibles en la lista de todos los correos.",
+    icon: CircleHelp,
+    tone: "pending",
+  },
 };
 
 function errorMessage(reason: unknown): string {
@@ -133,7 +151,7 @@ export function MailCategoriesPanel({
         "/api/hms/messages/triage-summary?limit_per_category=1",
         { cache: "no-store" },
       );
-      setSummary(data);
+      setSummary(data && Array.isArray(data.categories) ? data : { ...data, categories: [] });
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
@@ -165,9 +183,13 @@ export function MailCategoriesPanel({
     const rows = summary?.categories ?? [];
     const byKey = new Map(rows.map((item) => [item.key, item]));
 
-    return CATEGORY_ORDER.map((key) =>
-      byKey.get(key) ?? { key, count: 0 },
-    );
+    const keys = [
+      ...CATEGORY_ORDER,
+      ...rows
+        .filter((item) => !CATEGORY_ORDER.includes(item.key) && item.count > 0)
+        .map((item) => item.key),
+    ];
+    return Array.from(new Set(keys)).map((key) => byKey.get(key) ?? { key, count: 0 });
   }, [summary]);
 
   return (
@@ -221,7 +243,8 @@ export function MailCategoriesPanel({
 
       <div className="hms-mail-category-grid">
         {categories.map((category) => {
-          const config = CATEGORY_CONFIG[category.key];
+          const known = Object.prototype.hasOwnProperty.call(CATEGORY_CONFIG, category.key);
+          const config = known ? CATEGORY_CONFIG[category.key] : CATEGORY_CONFIG.unknown;
           const Icon = config.icon;
 
           return (
@@ -229,7 +252,7 @@ export function MailCategoriesPanel({
               key={category.key}
               type="button"
               className={`hms-mail-category-card tone-${config.tone}`}
-              onClick={() => onOpenCategory(category.key)}
+              onClick={() => onOpenCategory(known && category.key !== "unknown" ? category.key : null)}
             >
               <span className="hms-mail-category-icon">
                 <Icon size={22} />

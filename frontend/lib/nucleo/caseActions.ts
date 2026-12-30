@@ -66,5 +66,5 @@ export function snoozeUntil(hours: number, now: Date = new Date()): Date {
 }
 
 export function isClosedStatus(status: string | null | undefined): boolean {
-  return status === "resolved" || status === "closed" || status === "archived";
+  return status === "resolved" || status === "closed" || status === "archived" || status === "no_action";
 }

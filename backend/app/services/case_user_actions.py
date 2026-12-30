@@ -33,7 +33,7 @@ MAX_SNOOZE = timedelta(days=90)
 # Fields a user action may ever write. Anything else is a programming error.
 ALLOWED_FIELDS = frozenset({"status", "resolved_at", "waiting_on", "metadata"})
 _CLOSED = {"resolved", "closed", "archived"}
-_REOPEN_OK = {"new", "in_progress", "delegated", "waiting_internal", "waiting_external"}
+_REOPEN_OK = {"new", "in_progress", "delegated", "waiting_internal", "waiting_external", "scheduled", "needs_review"}
 
 _TITLES = {
     "done": "Marcado como hecho por el usuario",

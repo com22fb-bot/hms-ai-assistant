@@ -154,7 +154,7 @@ export function reasonText(entry: AttentionEntry, lang: string, locale: string):
   }
 }
 
-export type PendingFilter = "open" | "snoozed" | "done" | "history";
+export type PendingFilter = "open" | "scheduled" | "snoozed" | "done" | "history";
 
 /** Todo caso abierto es accionable; los correos sin caso solo si piden atención o coinciden con una regla. */
 export function isActionable(item: LifeItem, now: Date, rules: AlertRule[] = []): boolean {
@@ -179,6 +179,7 @@ export function pendingItems(
       if (!isPayment(item)) return false;
     } else if (category !== "all" && item.area !== category) return false;
     const open = isOpenStatus(item.status);
+    if (filter === "scheduled") return item.source === "case" && item.status === "scheduled" && !snoozed(item);
     if (filter === "done") return !open;
     if (!open) return false;
     if (filter === "snoozed") return snoozed(item);

@@ -29,9 +29,16 @@ def agenda(
     days_ahead: int = Query(default=60, ge=1, le=180),
 ) -> dict[str, Any]:
     _, account = require_google_account()
-    return agenda_extraction.build_agenda(
+    from app.schemas.status_values import AGENDA_STATUSES, normalize_row
+
+    payload = agenda_extraction.build_agenda(
         OAuthStorage().client,
         account,
         days_back=days_back,
         days_ahead=days_ahead,
     )
+    if isinstance(payload, dict) and isinstance(payload.get("items"), list):
+        return {**payload, "items": [
+            normalize_row(item, {"status": AGENDA_STATUSES}, "agenda") for item in payload["items"]
+        ]}
+    return payload

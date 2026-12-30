@@ -1,3 +1,5 @@
+"use client";
+
 import {
   AlertTriangle,
   ArrowRight,
@@ -7,35 +9,26 @@ import {
 } from "lucide-react";
 
 import type { IntelligentCase } from "@/types/cases";
+import { useOptionalLanguage } from "@/lib/i18n/LanguageProvider";
+import { caseStatusLabel, caseStatusText, normalizeCaseStatus } from "@/lib/nucleo/caseStatus";
+import { mailPriorityLabel } from "@/lib/i18n/mailInbox";
 
 type Props = {
   cases: IntelligentCase[];
   loading: boolean;
 };
 
-const statusLabels: Record<IntelligentCase["status"], string> = {
-  new: "Nuevo",
-  analyzing: "En análisis",
-  in_progress: "En proceso",
-  delegated: "Delegado",
-  waiting_internal: "Esperando equipo",
-  waiting_external: "Esperando tercero",
-  resolved: "Resuelto",
-  closed: "Cerrado",
-  archived: "Archivado",
-  scheduled: "Programado",
-  no_action: "Sin acción",
-  needs_review: "Requiere revisión",
-};
-
-function formatDate(value: string): string {
-  return new Intl.DateTimeFormat("es-MX", {
+function formatDate(value: string, locale = "es-MX"): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat(locale, {
     dateStyle: "medium",
     timeStyle: "short",
-  }).format(new Date(value));
+  }).format(date);
 }
 
 export default function CaseList({ cases, loading }: Props) {
+  const language = useOptionalLanguage();
   if (loading) {
     return (
       <div className="case-empty">
@@ -74,13 +67,13 @@ export default function CaseList({ cases, loading }: Props) {
                 {item.priority === "critical" ? (
                   <AlertTriangle size={13} />
                 ) : null}
-                {item.priority}
+                {mailPriorityLabel(language?.language ?? "es", item.priority)}
               </span>
 
               <span className="case-type">{item.case_type}</span>
 
-              <span className="case-status">
-                {statusLabels[item.status]}
+              <span className="case-status" data-case-status={normalizeCaseStatus(item.status)}>
+                {caseStatusLabel(language?.language ?? "es", item.status)}
               </span>
             </div>
 
@@ -105,13 +98,13 @@ export default function CaseList({ cases, loading }: Props) {
 
               <span>
                 <Clock3 size={14} />
-                {formatDate(item.last_activity_at)}
+                {formatDate(item.last_activity_at, language?.locale)}
               </span>
 
               {item.event_at ? (
                 <span className="case-event-at">
                   <Clock3 size={14} />
-                  Evento: {formatDate(item.event_at)}
+                  {caseStatusText(language?.language ?? "es", "event")}: {formatDate(item.event_at, language?.locale)}
                 </span>
               ) : null}
             </div>

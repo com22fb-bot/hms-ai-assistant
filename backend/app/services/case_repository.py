@@ -10,16 +10,10 @@ from app.security.identity import require_google_account
 from app.services.oauth_storage import OAuthStorage
 from app.services.insight_attach import attach_case_insights
 from app.services.mail_insights import safe_insight
+from app.schemas.status_values import CASE_CLOSED, CASE_OPEN, CASE_STATUSES, public_message
 
 
-_OPEN_STATUSES = [
-    "new",
-    "analyzing",
-    "in_progress",
-    "delegated",
-    "waiting_internal",
-    "waiting_external",
-]
+_OPEN_STATUSES = list(CASE_OPEN)
 
 
 def _rows(response: Any) -> list[dict[str, Any]]:
@@ -70,7 +64,13 @@ def _apply_case_filters(
 ) -> Any:
     query = query.eq("account_id", account_id)
 
-    if status:
+    if status == "open":
+        query = _open_case_query(query)
+    elif status == "done":
+        query = query.in_("status", list(CASE_CLOSED))
+    elif status == "unknown":
+        query = _unknown_status_query(query)
+    elif status:
         query = query.eq("status", status)
 
     if priority:
@@ -83,6 +83,15 @@ def _apply_case_filters(
         )
 
     return query
+
+
+def _open_case_query(query: Any) -> Any:
+    # Unknown future states remain visible to the user instead of disappearing.
+    return query.or_("status.is.null,status.not.in.(" + ",".join(CASE_CLOSED) + ")")
+
+
+def _unknown_status_query(query: Any) -> Any:
+    return query.or_("status.is.null,status.not.in.(" + ",".join(sorted(CASE_STATUSES)) + ")")
 
 
 def list_cases(
@@ -239,7 +248,7 @@ def get_case(case_id: str) -> dict[str, Any]:
         **case,
         "insight": (primary or {}).get("insight"),
         "participants": participants,
-        "messages": messages,
+        "messages": [public_message(message) for message in messages],
         "events": events,
     }
 
@@ -339,6 +348,8 @@ def _count_cases(
     due_before: str | None = None,
     resolved_from: str | None = None,
     resolved_before: str | None = None,
+    open_only: bool = False,
+    unknown_only: bool = False,
 ) -> int:
     query = (
         client.table("intelligent_cases")
@@ -346,7 +357,11 @@ def _count_cases(
         .eq("account_id", account_id)
     )
 
-    if statuses:
+    if open_only:
+        query = _open_case_query(query)
+    elif unknown_only:
+        query = _unknown_status_query(query)
+    elif statuses:
         query = query.in_("status", statuses)
     if priority:
         query = query.eq("priority", priority)
@@ -387,33 +402,32 @@ def dashboard() -> dict[str, Any]:
 
     # Las 9 consultas son independientes: se lanzan juntas en vez de una tras
     # otra (el tiempo total es el de la más lenta, no la suma).
-    open_statuses = _OPEN_STATUSES
     jobs: dict[str, Any] = {
         "total_open": lambda: _count_cases(
-            client=client, account_id=account_id, statuses=open_statuses
+            client=client, account_id=account_id, open_only=True
         ),
         "critical": lambda: _count_cases(
             client=client,
             account_id=account_id,
-            statuses=open_statuses,
+            open_only=True,
             priority="critical",
         ),
         "waiting_internal": lambda: _count_cases(
             client=client,
             account_id=account_id,
-            statuses=open_statuses,
+            open_only=True,
             waiting_on="internal",
         ),
         "waiting_external": lambda: _count_cases(
             client=client,
             account_id=account_id,
-            statuses=open_statuses,
+            open_only=True,
             waiting_on="external",
         ),
         "overdue": lambda: _count_cases(
             client=client,
             account_id=account_id,
-            statuses=open_statuses,
+            open_only=True,
             due_before=now.isoformat(),
         ),
         "resolved_today": lambda: _count_cases(
@@ -434,10 +448,11 @@ def dashboard() -> dict[str, Any]:
         ),
         "_attention": lambda: _rows(
             (
-                client.table("intelligent_cases")
-                .select("*")
-                .eq("account_id", account_id)
-                .in_("status", open_statuses)
+                _open_case_query(
+                    client.table("intelligent_cases")
+                    .select("*")
+                    .eq("account_id", account_id)
+                )
                 .order("risk_score", desc=True)
                 .order("last_activity_at", desc=True)
                 .limit(200)
@@ -455,6 +470,12 @@ def dashboard() -> dict[str, Any]:
             )
         ),
     }
+    for extra_status in ("scheduled", "needs_review", "no_action"):
+        jobs[extra_status] = lambda extra_status=extra_status: _count_cases(
+            client=client, account_id=account_id, statuses=[extra_status]
+        )
+    jobs["unknown"] = lambda: _count_cases(client=client, account_id=account_id, unknown_only=True)
+
     from app.services.supabase_retry import retry_supabase
 
     def _retrying(name, query):
@@ -473,6 +494,10 @@ def dashboard() -> dict[str, Any]:
             "overdue",
             "resolved_today",
             "unread_notifications",
+            "scheduled",
+            "needs_review",
+            "no_action",
+            "unknown",
         )
     }
 

@@ -154,6 +154,8 @@ const FILTERS: FilterOption[] = [
   { key: "automated", label: "Automatizados", category: "automated" },
   { key: "informational", label: "Informativos", category: "informational" },
   { key: "unreviewed", label: "Por clasificar", category: "unreviewed" },
+  { key: "classifying", label: "Clasificando", category: "classifying" },
+  { key: "retry_pending", label: "Por reintentar", category: "retry_pending" },
   { key: "sent", label: "Enviados", direction: "outbound" },
   { key: "favorites", label: "Favoritos", favorites: true },
 ];
@@ -631,7 +633,7 @@ export function MailInbox({
         </div>
 
         <nav className="hms-mailbox-filters" data-help-key="mailFilters" aria-label={T("filtersAria")}>
-          {FILTERS.map((filter) => (
+          {FILTERS.filter((filter) => !["classifying", "retry_pending"].includes(filter.key) || activeFilter === filter.key).map((filter) => (
             <button
               key={filter.key}
               type="button"

@@ -269,7 +269,9 @@ def import_preview() -> dict[str, Any]:
 
 @router.get("/status")
 def import_status() -> dict[str, Any]:
-    return get_guided_import_status(_mailbox_account())
+    from app.schemas.status_values import public_import_status
+
+    return public_import_status(get_guided_import_status(_mailbox_account()))
 
 
 @router.post("/start")

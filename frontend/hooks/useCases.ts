@@ -52,12 +52,13 @@ type SyncJobStatus =
   | "interrupted"
   | "completed"
   | "failed"
-  | "cancelled";
+  | "cancelled"
+  | "unknown";
 
 type DurableSyncJob = {
   id: string;
   status: SyncJobStatus;
-  mode: "historical" | "incremental" | "custom";
+  mode: "historical" | "incremental" | "custom" | "unknown";
   query: string | null;
   next_page_token: string | null;
   batch_size: number;

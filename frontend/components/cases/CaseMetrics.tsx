@@ -1,3 +1,5 @@
+"use client";
+
 import {
   AlertTriangle,
   BellRing,
@@ -8,12 +10,15 @@ import {
 } from "lucide-react";
 
 import type { CaseDashboardMetrics } from "@/types/cases";
+import { useOptionalLanguage } from "@/lib/i18n/LanguageProvider";
+import { caseStatusLabel } from "@/lib/nucleo/caseStatus";
 
 type Props = {
   metrics: CaseDashboardMetrics;
 };
 
 export default function CaseMetrics({ metrics }: Props) {
+  const language = useOptionalLanguage()?.language ?? "es";
   const items = [
     {
       label: "Casos abiertos",
@@ -45,6 +50,13 @@ export default function CaseMetrics({ metrics }: Props) {
       value: metrics.resolved_today,
       icon: CircleCheck,
     },
+    ...(["scheduled", "needs_review", "no_action", "unknown"] as const)
+      .filter((key) => (metrics[key] ?? 0) > 0)
+      .map((key) => ({
+        label: caseStatusLabel(language, key),
+        value: metrics[key] ?? 0,
+        icon: key === "needs_review" || key === "unknown" ? AlertTriangle : Clock3,
+      })),
   ];
 
   return (

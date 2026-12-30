@@ -4,6 +4,7 @@
  */
 
 import { cleanDisplayText, stripCssNoise } from "./cleanText.ts";
+import { normalizeCaseStatus } from "./caseStatus.ts";
 import { insightArea, insightLine, type MailInsight } from "./insights.ts";
 import { applySenderDomainPrecedence, isSocialDomain, senderDomainOf } from "./senderDomains.ts";
 
@@ -383,6 +384,8 @@ const OPEN_STATUSES = new Set([
   // "no_action" es cerrado (igual que en el backend, CLOSED_V1).
   "scheduled",
   "needs_review",
+  // Un estado desconocido no debe ocultar el caso.
+  "unknown",
 ]);
 
 /** Estados que solo escribe el cerebro v1; con la bandera apagada nunca aparecen. */
@@ -522,7 +525,7 @@ export function buildLifeItems(
       dueAt: item.due_at ?? item.event_at ?? null,
       eventAt: item.event_at ?? null,
       needsReview: item.status === "needs_review",
-      status: item.status,
+      status: normalizeCaseStatus(item.status),
       priority: item.priority,
       amount: primary?.value ?? null,
       amountRaw: primary?.raw ?? null,

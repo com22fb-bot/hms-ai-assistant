@@ -37,7 +37,7 @@ jobs:
       - name: Tablero A+C (menú, Hecho/Posponer, agenda, Nexto)
         run: node --experimental-strip-types --test lib/nucleo/notificationSound.test.ts lib/nucleo/helpCoverage.test.ts lib/nucleo/helpKb.test.ts lib/nucleo/dashboardAC.test.ts lib/nucleo/themeGuard.test.ts lib/nucleo/modalCloseGuard.test.ts lib/nucleo/floatingNoticesGuard.test.ts lib/nucleo/paqueteE.test.ts lib/nucleo/paqueteF.test.ts lib/agendaVivo.test.ts lib/agendaV2.test.ts lib/accountVault.test.ts
       - name: Descarga pausada, reanudación, matriz de estados y pasos estilo instalador
-        run: node --experimental-strip-types --test lib/importPausedResume.test.ts lib/importWizardMatrix.test.ts lib/importInstallerSteps.test.ts lib/importCrossDevice.test.ts
+        run: node --experimental-strip-types --test lib/nucleo/caseStatus.test.ts lib/nucleo/brainStates.test.ts lib/nucleo/caseActions.test.ts lib/importPausedResume.test.ts lib/importWizardMatrix.test.ts lib/importInstallerSteps.test.ts lib/importCrossDevice.test.ts
       - name: E2E en navegador (Android) del asistente de descarga con API simulada
         run: npm i --no-save --no-audit --no-fund playwright-core@1 && npx playwright-core install --with-deps chromium && sh e2e/build.sh && node e2e/run.mjs
       - name: Paquete 2 (CSP mínima aplicada en app, admin y landing)
@@ -59,6 +59,8 @@ jobs:
         run: sh e2e/build.sh
       - name: Matriz de dispositivos y accesibilidad (subconjunto representativo)
         run: DEVICE_SUBSET=1 DEVICE_SHOTS=/tmp/donexto-devices node e2e/devices.mjs
+      - name: Lista de casos programados y estados desconocidos en todos los dispositivos
+        run: DEVICE_SUBSET=1 DEVICE_SHOTS=/tmp/donexto-devices/casos node e2e/cases-devices.mjs
       - name: Varios dispositivos de la misma cuenta y equipo lento
         run: node e2e/cross-device.mjs
       - name: Guardar evidencia
