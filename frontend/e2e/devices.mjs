@@ -109,10 +109,23 @@ const provider = {
 };
 const completed = {
   ...paused, needs_initial_import: false, initial_import_complete: true, phase: "ready", job_status: "completed",
+  progress: { ...paused.progress, found: 19678, processed: 19678, downloaded: 19678, classified: 19678 },
   latest: { id: "j", status: "completed" }, failure: null, resumable: false, last_error: null,
 };
 
-const STATES = ["pausada", "descargando", "pausada-proveedor", "error", "terminada"];
+const resumed = {
+  ...running,
+  active: { id: "j", status: "running", metadata: { resume_history: [{ messages_found: 1760, messages_inserted: 1700 }] } },
+  progress: { ...running.progress, expected: 14309, found: 120, processed: 120, downloaded: 110, total: 16969, processed_total: 2780, stored: 2660 },
+};
+const preparing = {
+  ...running, job_status: "queued", download_phase: "listing",
+  active: { id: "j", status: "queued" },
+  progress: { ...running.progress, expected: 0, found: 0, processed: 0, downloaded: 0, total: 0, processed_total: 0 },
+};
+const creating = { ...running, phase: "classifying" };
+
+const STATES = ["pausada", "descargando", "asistente", "asistente-preparando", "asistente-reanudada", "asistente-casos", "pausada-proveedor", "error", "terminada"];
 
 async function launch(engine) {
   if (engine === "edge") {
@@ -165,7 +178,7 @@ function measure(safe) {
     if (b.scrollHeight > b.clientHeight + 2 || b.scrollWidth > b.clientWidth + 2) issues.push("texto recortado en botón " + label(b));
   }
 
-  const items = [...root.querySelectorAll("button, h2, .dx-installer-step, .dx-installer-notice, .dx-installer-note, .hms-import-ready > p, .hms-import-status-head > strong, .hms-ready-stats article")].filter(visible);
+  const items = [...root.querySelectorAll("button, h2, .dx-installer-step, .dx-installer-notice, .dx-installer-note, .hms-import-ready > p, .hms-import-status-head > strong, .hms-ready-stats article, .dx-apple-progress > *")].filter(visible);
   for (const el of items) {
     const r = el.getBoundingClientRect();
     if (r.left < rr.left - 1 || r.right > rr.right + 1) issues.push("elemento fuera de la ventana " + label(el));
@@ -219,7 +232,7 @@ function measure(safe) {
       }
     }
     // En móvil a pantalla completa el fondo llega a los bordes, pero el contenido debe quedar en la zona segura.
-    const fullscreenControls = [...root.querySelectorAll("button, h2, .hms-import-ready > p, .dx-installer-step")].filter(visible);
+    const fullscreenControls = [...root.querySelectorAll("button, h2, .hms-import-ready > p, .dx-installer-step, .dx-apple-progress > *")].filter(visible);
     for (const el of fullscreenControls) {
       const r = el.getBoundingClientRect();
       if (r.left < safe.side - 1 || r.right > vw - safe.side + 1) issues.push("contenido bajo zona lateral " + label(el));
@@ -238,7 +251,33 @@ function measure(safe) {
   if (ready && closeBtn) {
     const c = closeBtn.getBoundingClientRect();
     const r0 = ready.getBoundingClientRect();
-    if (c.bottom > r0.top + 2) issues.push("la X de cierre se encima a la ilustración");
+    if (ready.classList.contains("dx-apple-wizard")) {
+      for (const child of ready.children) {
+        const cr = child.getBoundingClientRect();
+        const overlapX = Math.min(c.right, cr.right) - Math.max(c.left, cr.left);
+        const overlapY = Math.min(c.bottom, cr.bottom) - Math.max(c.top, cr.top);
+        // El contenido está centrado; para el texto se mide la línea real, no todo el ancho del bloque.
+        let hit = overlapX > 1 && overlapY > 1;
+        if (hit && (child.tagName === "H2" || child.tagName === "P")) {
+          const range = document.createRange();
+          range.selectNodeContents(child);
+          hit = [...range.getClientRects()].some((t) => Math.min(c.right, t.right) - Math.max(c.left, t.left) > 1 && Math.min(c.bottom, t.bottom) - Math.max(c.top, t.top) > 1);
+        } else if (hit && child.classList.contains("dx-apple-progress")) {
+          hit = [...child.children].some((el) => {
+            let rects = [el.getBoundingClientRect()];
+            if (el.tagName === "P") { const range = document.createRange(); range.selectNodeContents(el); rects = [...range.getClientRects()]; }
+            return rects.some((t) => Math.min(c.right, t.right) - Math.max(c.left, t.left) > 1 && Math.min(c.bottom, t.bottom) - Math.max(c.top, t.top) > 1);
+          });
+        }
+        if (hit) issues.push("la X de cierre se encima al contenido");
+      }
+      const m = root.getBoundingClientRect();
+      const bar = root.querySelector(".dx-apple-track");
+      if (bar) {
+        const br = bar.getBoundingClientRect();
+        if (br.left - m.left < 24 || m.right - br.right < 24) issues.push("la barra está demasiado cerca del borde");
+      }
+    } else if (c.bottom > r0.top + 2) issues.push("la X de cierre se encima a la ilustración");
   }
 
   const text = root.innerText || "";
@@ -280,7 +319,7 @@ async function runState(browser, engineName, d, stateName) {
     page.setDefaultTimeout(12000);
     const pageErrors = [];
     page.on("pageerror", (e) => pageErrors.push(e.message));
-    let status = { pausada: paused, descargando: running, "pausada-proveedor": provider, error: paused, terminada: completed }[stateName];
+    let status = { pausada: paused, descargando: running, asistente: running, "asistente-preparando": preparing, "asistente-reanudada": resumed, "asistente-casos": creating, "pausada-proveedor": provider, error: paused, terminada: completed }[stateName];
     let posts = 0;
     await page.route("**/api/hms/**", async (route) => {
       const req = route.request();
@@ -322,11 +361,29 @@ async function runState(browser, engineName, d, stateName) {
       if (/mensajes\/min|Sin señal|Casos creados|watchdog/.test(panelText)) failures.push("el panel muestra datos técnicos o listas");
       if ((await page.locator(".hms-import-backdrop").count()) !== 0) failures.push("hay dos superficies de avance a la vez");
       if ((await panel.getByRole("button", { name: "Pausar" }).count()) !== 1) failures.push("falta el botón discreto «Pausar»");
+    } else if (stateName.startsWith("asistente")) {
+      await page.getByTestId("guided-import-progress").waitFor();
+      const modal = page.locator(".hms-import-modal");
+      const text = (await modal.innerText()).replace(/\s+/g, " ");
+      const want = {
+        asistente: /3,000 de 19,678.*Revisando tus correos…/,
+        "asistente-preparando": /Preparando tus correos…/,
+        "asistente-reanudada": /2,780 de 16,969.*Revisando tus correos…/,
+        "asistente-casos": /3,000 de 19,678.*Creando tus casos…/,
+      }[stateName];
+      if (!want.test(text)) failures.push("avance inesperado del asistente: " + text.slice(0, 160));
+      if ((await modal.locator('[role="progressbar"]').count()) !== 1) failures.push("el asistente no tiene una sola barra de progreso");
+      if ((await modal.locator("[data-step], .dx-installer, .hms-live-categories, [role=alert]").count()) !== 0) failures.push("el asistente muestra listas o alertas");
+      if (/mensajes\/min|Sin señal|incidencias|Conectando de forma segura|(^|\s)0 de /.test(text)) failures.push("el asistente muestra datos técnicos o 0 de N");
+      if (stateName === "asistente-preparando" && (await modal.locator('[role="progressbar"].is-indeterminate').count()) !== 1) failures.push("falta la barra indeterminada");
+      await page.waitForTimeout(100);
+      if ((await page.getByTestId("import-status-panel").count()) !== 0 || (await page.getByTestId("import-status-minimized").count()) !== 0) failures.push("hay dos superficies de avance a la vez");
     } else if (stateName === "error") {
       await page.getByTestId("guided-import-fallback").waitFor();
     } else {
       const t = await page.locator(".hms-import-ready").waitFor().then(() => page.locator(".hms-import-ready").innerText());
-      if (!t || !(await page.locator(".hms-ready-stats").count())) failures.push("no se muestra la descarga terminada");
+      if (!t || !t.includes("Tu primera descarga ya está completa.") || (await page.locator('.hms-import-ready [role="progressbar"][aria-valuenow="100"]').count()) !== 1) failures.push("no se muestra la descarga terminada");
+      if (await page.locator(".hms-ready-stats").count()) failures.push("la descarga terminada muestra varias estadísticas");
     }
     await page.waitForTimeout(150);
     if (d.zoom) await applyZoom(page);
@@ -357,8 +414,10 @@ async function runState(browser, engineName, d, stateName) {
         if (!name) problems.push("botón sin nombre accesible");
         if (b.tabIndex > 0) problems.push("tabindex positivo altera el orden de lectura");
       }
-      if (root.classList.contains("hms-import-status-panel")) {
-        if (root.getAttribute("aria-live") !== "polite") problems.push("el panel de avance no anuncia cambios con aria-live");
+      if (root.classList.contains("hms-import-status-panel") || root.querySelector(".dx-apple-progress")) {
+        const live = root.classList.contains("hms-import-status-panel") ? root : (root.querySelector('[data-testid="guided-import-progress"]') || root.querySelector(".dx-apple-wizard"));
+        const needsLive = root.classList.contains("hms-import-status-panel") || root.querySelector('[data-testid="guided-import-progress"]');
+        if (needsLive && live?.getAttribute("aria-live") !== "polite") problems.push("el panel de avance no anuncia cambios con aria-live");
         const bar = root.querySelector('[role="progressbar"]');
         if (!bar || !bar.getAttribute("aria-label")) problems.push("la barra de progreso no tiene rol o nombre");
         else if (!bar.hasAttribute("aria-valuenow") && !bar.classList.contains("is-indeterminate")) problems.push("la barra de progreso no expone su valor");

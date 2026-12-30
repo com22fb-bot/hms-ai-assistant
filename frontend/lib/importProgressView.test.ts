@@ -138,7 +138,8 @@ test("todos los textos existen en es, en, fr, it y pt, sin códigos técnicos ni
 test("el panel es una sola superficie mínima: sin pasos, sin lista de casos, sin mensajes/min ni avisos técnicos", () => {
   const panel = read("../components/ImportStatusPanel.tsx");
   assert.doesNotMatch(panel, /ImportInstallerSteps|recent_cases|mensajes\/min|messages\/min|Sin señal|role="alert"|AlertTriangle/);
-  assert.match(panel, /role="progressbar"/);
+  assert.match(panel, /<ImportProgressContent/);
+  assert.match(read("../components/ImportProgressContent.tsx"), /role="progressbar"/);
   assert.match(panel, /aria-live="polite"/);
   assert.match(panel, /if \(wizardOpen\) return null;/);
   assert.match(read("../components/GuidedImportWizard.tsx"), /hms:import-wizard-open/);

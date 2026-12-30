@@ -63,7 +63,7 @@ test("el asistente usa el respaldo diferido en loadInventory y muestra la pantal
 });
 
 test("el estado de error del asistente siempre ofrece Reintentar", () => {
-  const start = wizard.indexOf("{error ? (");
+  const start = wizard.indexOf('{error && screen !== "fallback"');
   const errorBlock = wizard.slice(start, wizard.indexOf(") : null}", start));
   assert.ok(errorBlock.includes('data-testid="guided-import-retry"'));
   assert.ok(errorBlock.includes("retryInitialize()"));

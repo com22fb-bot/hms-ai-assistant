@@ -13,7 +13,6 @@ import {
   CircleHelp,
   LayoutGrid,
   ListChecks,
-  LoaderCircle,
   Lock,
   LogOut,
   Mail,
@@ -79,6 +78,9 @@ import { itemMatchesRules } from "@/lib/nucleo/rules";
 import { playAlertTone, previewNotificationTone, speakText, stopSpeaking, vibrateDevice } from "@/lib/nucleo/speech";
 import { supabase } from "@/lib/supabase";
 import { shouldShowImportBanner } from "@/lib/nucleo/importUiState";
+import { ImportMiniProgress } from "@/components/ImportMiniProgress";
+import { NOTICE_TEXT, progressLang } from "@/lib/importProgressView";
+import { useOptionalLanguage } from "@/lib/i18n/LanguageProvider";
 
 import { AttachmentList } from "@/components/nucleo/AttachmentList";
 import { CommandCenter, areaLabel } from "@/components/nucleo/CommandCenter";
@@ -1624,8 +1626,8 @@ export function NucleoApp(props: NucleoAppProps) {
 
           {props.yahooPending ? <Banner title={t("bannerYahooTitle")} body={t("bannerYahooBody")} /> : null}
           {props.gmailPending ? <Banner title={t("bannerGmailTitle")} body={t("bannerGmailBody")} /> : null}
-          {shouldShowImportBanner(props.importPending, downloadIssue) ? (
-            <Banner title={t("bannerImportTitle")} body={t("bannerImportBody")} action={<button type="button" className="btn primary sm" onClick={props.onOpenImport}>{t("bannerImportCta")}</button>} />
+          {shouldShowImportBanner(props.importPending, downloadIssue) && !(view === "today" && downloadIssue) ? (
+            <Banner title={t("bannerImportTitle")} body={NOTICE_TEXT[progressLang(language)][downloadIssue?.kind === "failed" || downloadIssue?.kind === "partial" ? "paused" : "pending"]} action={<button type="button" className="btn primary sm" onClick={props.onOpenImport}>{t("bannerImportCta")}</button>} />
           ) : null}
           {toast ? <p className="error-line dx-dismissible" role="status"><span>{toast}</span><NoticeCloseButton label={t("close")} onClose={() => setToast(null)} /></p> : null}
           {error ? <p className="error-line dx-dismissible" role="alert"><span>{error}</span><NoticeCloseButton label={t("close")} onClose={() => setError(null)} /></p> : null}
@@ -2397,11 +2399,11 @@ function statusLabel(t: (key: NxKey) => string, status: string): string {
 function syncNote(t: (key: NxKey, vars?: Record<string, string | number>) => string, state: MailSyncState | undefined): { text: string; error: boolean } | null {
   if (!state || state.phase === "idle") return null;
   if (state.phase === "running") {
-    return { text: state.downloaded ? `${t("mailSyncRunning")} ${t("mailSyncProgress", { count: state.downloaded })}` : t("mailSyncRunning"), error: false };
+    return { text: state.downloaded ? t("mailSyncRunning") + " " + t("mailSyncProgress", { count: state.downloaded }) : t("mailSyncRunning"), error: false };
   }
   if (state.phase === "done") {
     const head = state.inserted === 0 ? t("mailSyncNone") : state.inserted === 1 ? t("mailSyncOne") : t("mailSyncMany", { count: state.inserted });
-    return { text: state.createdCases ? `${head} ${t("mailSyncCases", { count: state.createdCases })}` : head, error: false };
+    return { text: head, error: false };
   }
   if (state.reason === "auth") return { text: t("mailSyncAuth"), error: true };
   if (state.reason === "timeout") return { text: t("mailSyncBackground"), error: false };
@@ -2414,6 +2416,7 @@ function MailSyncToast(props: {
   onClose?: () => void;
   onReconnect: () => void;
 }) {
+  const language = useOptionalLanguage()?.language ?? "es";
   const note = syncNote(props.t, props.state);
   // Cerrar el aviso durante la sincronización no la detiene; el resultado vuelve a mostrarse.
   const [hiddenRunning, setHiddenRunning] = useState(false);
@@ -2426,10 +2429,14 @@ function MailSyncToast(props: {
   if (hiddenRunning && props.state.phase === "running") return null;
   const running = props.state.phase === "running";
   const auth = props.state.phase === "error" && props.state.reason === "auth";
+  const calmFailure = note.error && !auth;
   return (
-    <div className={`sync-toast${note.error ? " is-error" : props.state.phase === "done" ? " is-ok" : ""}`} role={note.error ? "alert" : "status"} aria-live="polite" data-testid="mail-sync-toast">
-      {running ? <LoaderCircle className="i sync-spin" aria-hidden /> : props.state.phase === "done" ? <Check className="i" aria-hidden /> : <Mail className="i" aria-hidden />}
-      <span>{note.text}</span>
+    <div className={"sync-toast dx-apple-sync" + (note.error && auth ? " is-error" : "")} role={auth ? "alert" : "status"} aria-live="polite" data-testid="mail-sync-toast" data-running={running ? "true" : undefined}>
+      {running ? null : props.state.phase === "done" ? <Check className="i" aria-hidden /> : <Mail className="i" aria-hidden />}
+      <div className="dx-apple-sync-body">
+        <span>{calmFailure ? NOTICE_TEXT[progressLang(language)].syncFailed : note.text}</span>
+        {running ? <ImportMiniProgress language={language} /> : null}
+      </div>
       {auth ? <button type="button" className="btn primary sm" onClick={props.onReconnect}>{props.t("mailSyncReconnect")}</button> : null}
       {running ? <NoticeCloseButton label={props.t("close")} onClose={() => setHiddenRunning(true)} testId="mail-sync-running-close" /> : null}
       {!running && props.onClose ? <button type="button" className="x" aria-label={props.t("close")} onClick={props.onClose}><X className="i sm" /></button> : null}

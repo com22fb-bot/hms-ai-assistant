@@ -65,15 +65,18 @@ test("textos ES/EN completos y sin códigos", () => {
 });
 
 test("componente accesible, movimiento reducido y sin colores propios", () => {
-  const c = read("../components/ImportInstallerSteps.tsx");
-  assert.match(c, /aria-live="polite"/);
-  assert.match(c, /aria-current=\{state === "current" \? "step"/);
-  const css = read("../components/import-installer.css");
+  const c = read("../components/ImportProgressContent.tsx");
+  assert.match(c, /role="progressbar"/);
+  assert.match(c, /aria-valuetext=/);
+  const css = read("../components/import-responsive.css");
   assert.match(css, /prefers-reduced-motion: reduce/);
-  assert.deepEqual(css.match(/#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/g), null);
-  // DON-105: el panel ya no lista pasos; es una sola barra con una línea de estado.
-  assert.doesNotMatch(read("../components/ImportStatusPanel.tsx"), /<ImportInstallerSteps/);
-  assert.match(read("../components/GuidedImportWizard.tsx"), /<ImportInstallerSteps status=\{status\} \/>/);
+  const apple = css.slice(css.indexOf("DON-105"));
+  assert.deepEqual(apple.match(/#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/g), null);
+  for (const file of ["../components/ImportStatusPanel.tsx", "../components/GuidedImportWizard.tsx"]) {
+    const src = read(file);
+    assert.doesNotMatch(src, /<ImportInstallerSteps/);
+    assert.match(src, /<ImportProgressContent/);
+  }
 });
 
 test("ningún aviso de descarga promete notificaciones: las push están apagadas", () => {

@@ -1,9 +1,7 @@
 "use client";
 
 import {
-  AlertTriangle,
   BadgeCheck,
-  CheckCircle2,
   Clock3,
   Inbox,
   LoaderCircle,
@@ -31,7 +29,8 @@ import { importCategoryLabel, importText, type ImportKey } from "@/lib/i18n/impo
 import { downloadPlan } from "@/lib/importPlan";
 import { failureCopy, isPausedDownload } from "@/lib/importFailureCopy";
 import { safeUserMessage, wizardScreen } from "@/lib/importWizardView";
-import { ImportInstallerSteps } from "@/components/ImportInstallerSteps";
+import { ImportProgressContent } from "@/components/ImportProgressContent";
+import { CAP_TEXT, formatCount, preparingView, PROGRESS_TEXT, progressLang, progressView, type ProgressStatusData } from "@/lib/importProgressView";
 import {
   INVENTORY_CLIENT_TIMEOUT_MS,
   deferredInventoryFromStatus,
@@ -182,7 +181,11 @@ type ImportStatus = {
     reconnect_required: boolean;
     message: string;
   } | null;
-  progress: ImportProgress;
+  job_status?: string | null;
+  heartbeat_at?: string | null;
+  server_time?: string | null;
+  download_phase?: string | null;
+  progress: ImportProgress & { total?: number; processed_total?: number; stored?: number; processed?: number };
   message: string;
   cap_reached?: boolean;
   max_emails_cap?: number | null;
@@ -249,6 +252,9 @@ export function GuidedImportWizard({
   const [previewLoading, setPreviewLoading] = useState(false);
   const [focusArea, setFocusArea] = useState<string | null>(null);
   const [retryingLoad, setRetryingLoad] = useState(false);
+  const [pollOffline, setPollOffline] = useState({ since: 0, seconds: 0 });
+  const apple = PROGRESS_TEXT[progressLang(language)];
+  const asProgress = (value: ImportStatus | null | undefined) => value as unknown as ProgressStatusData;
   const processingSeen = useRef(false);
   const startLock = useRef(createStartLock());
   const completionSent = useRef(false);
@@ -403,11 +409,19 @@ export function GuidedImportWizard({
       void loadStatus()
         .then((data) => {
           failures = 0;
+          if (!disposed) setPollOffline((prev) => prev.since ? { since: 0, seconds: 0 } : prev);
           if (!disposed && (isActive || Boolean(data?.active))) setError(null);
         })
         .catch((reason) => {
           failures += 1;
-          if (!disposed && isActive && shouldSurfacePollError(failures)) {
+          if (!disposed && isActive) {
+            // Transitorio: el mismo estado tranquilo que muestra el panel, sin alerta aparte.
+            setPollOffline((prev) => {
+              const now = Date.now();
+              const since = prev.since || now;
+              return { since, seconds: (now - since) / 1000 };
+            });
+          } else if (!disposed && shouldSurfacePollError(failures)) {
             setError(
               readableError(
                 reason,
@@ -532,9 +546,8 @@ export function GuidedImportWizard({
   }, [isMinimized]);
 
   if (isMinimized) {
-    const expected = progress?.expected || 0;
-    const processed = progress?.downloaded ?? 0;
-    const pct = expected ? Math.min(100, Math.round((processed * 100) / expected)) : 0;
+    const pv = progressView(asProgress(status), language);
+    const pct = pv.percent;
     return (
       <div className="hms-import-pill-group is-wizard">
       <button
@@ -542,12 +555,11 @@ export function GuidedImportWizard({
         className="hms-import-minimized-chip"
         data-testid="guided-import-minimized"
         onClick={onRestore}
-        aria-label={`${T("downloadingMail")} ${pct}%`}
-        title={T("keepsRunning")}
+        aria-label={pv.indeterminate ? apple.title + ": " + pv.status : apple.title + " " + pct + "%"}
+        title={apple.keepGoing}
       >
-        <LoaderCircle className="app-spin" size={16} aria-hidden />
-        <span>{T("downloadingMail")}</span>
-        <span>{pct}%</span>
+        <span>{apple.title}</span>
+        {pv.indeterminate ? null : <span>{pct}%</span>}
         <Maximize2 size={16} aria-hidden />
       </button>
       <NoticeCloseButton label={T("close")} testId="guided-import-minimized-close" onClose={onClose} />
@@ -565,7 +577,7 @@ export function GuidedImportWizard({
       aria-labelledby="hms-import-title"
       {...backdropProps}
     >
-      <section className={`hms-import-modal${status?.needs_initial_import && !status.active ? " is-review" : ""}`}>
+      <section className={`hms-import-modal${status?.needs_initial_import && !status.active ? " is-review" : ""}${screen !== "review" ? " dx-apple-modal" : ""}`}>
         <button
           className="hms-import-close"
           type="button"
@@ -589,19 +601,15 @@ export function GuidedImportWizard({
         ) : null}
 
         {loading ? (
-          <div className="hms-logistics-loading">
-            <LoaderCircle className="app-spin" size={38} />
-
-            <p>
-{T("loadingBody")}
-            </p>
-          </div>
+          <section className="hms-processing dx-apple-wizard">
+            <h2 id="hms-import-title">{apple.title}</h2>
+            <ImportProgressContent view={preparingView(language)} language={language} />
+          </section>
         ) : null}
 
-        {error ? (
-          <div className="hms-import-error" role="alert">
-            <AlertTriangle size={20} />
-            <span>{error}</span>
+        {error && screen !== "fallback" && screen !== "progress" ? (
+          <div className="hms-import-error dx-apple-inline-error" role="status">
+            <span>{safeUserMessage(error, T("errPrepare"))}</span>
             {!loading ? (
               <button
                 type="button"
@@ -861,128 +869,34 @@ export function GuidedImportWizard({
         ) : null}
 
         {screen === "progress" && status && progress ? (
-          <section className="hms-processing">
-            <header>
-              <span className="hms-import-kicker">Donexto · Do Next To…</span>
-              <h2 id="hms-import-title">
-                {status.phase === "classifying"
-                  ? T("organizing")
-                  : T("downloadingMail")}
-              </h2>
-              <p>
-{T("keepsRunning")}
-              </p>
-            </header>
-
-            <ImportInstallerSteps status={status} />
-
-            <div className="hms-progress-block">
-              <div className="hms-progress-heading">
-                <span>{T("download")}</span>
-                <strong>
-                  {progress.downloaded.toLocaleString()}
-                  {` ${T("of")} `}
-                  {progress.expected
-                    ? progress.expected.toLocaleString()
-                    : "…"}
-                </strong>
-              </div>
-              <div className="hms-progress-track">
-                <span
-                  style={{
-                    width: `${progress.download_percent}%`,
-                  }}
-                />
-              </div>
-              <small>{T("completed", { p: progress.download_percent })}</small>
-            </div>
-
-            <div className="hms-progress-block">
-              <div className="hms-progress-heading">
-                <span>{T("classification")}</span>
-                <strong>
-                  {progress.classified.toLocaleString()}
-                  {` ${T("analyzed")}`}
-                </strong>
-              </div>
-              <div className="hms-progress-track is-classification">
-                <span
-                  style={{
-                    width: `${progress.classification_percent}%`,
-                  }}
-                />
-              </div>
-              <small>
-                {progress.created_cases.toLocaleString()} {T("newCases")}
-                {" · "}
-                {progress.without_case.toLocaleString()} {T("withoutCase")}
-              </small>
-            </div>
-
-            <div className="hms-live-categories">
-              {Object.entries(progress.categories).map(
-                ([key, value]) => (
-                  <article key={key}>
-                    <span>{importCategoryLabel(language, key)}</span>
-                    <strong>{value.toLocaleString()}</strong>
-                  </article>
-                ),
-              )}
-            </div>
-
-            {progress.errors > 0 ? (
-              <div className="hms-import-error">
-                <AlertTriangle size={20} />
-                <span>
-{T("incidents", { n: progress.errors })}
-                </span>
-              </div>
-            ) : null}
+          <section className="hms-processing dx-apple-wizard" data-testid="guided-import-progress" aria-live="polite">
+            <h2 id="hms-import-title">{apple.title}</h2>
+            <ImportProgressContent
+              view={progressView(asProgress(status), language, { offline: pollOffline.since > 0, offlineSeconds: pollOffline.seconds })}
+              language={language}
+            />
           </section>
         ) : null}
 
         {screen === "ready" && status ? (
-          <section className="hms-import-ready">
-            <CheckCircle2 size={48} />
-            <span className="hms-import-kicker">{T("readyKicker")}</span>
-            <h2 id="hms-import-title">
-{T("readyTitle")}
-            </h2>
-            <p>
-{T("readyBody")}
-            </p>
-            {status.cap_reached ? (
-              <p className="hms-import-line">
-                {`Se importaron los últimos ${(status.max_emails_cap || 12000).toLocaleString("es-MX")} correos más recientes. Los correos nuevos seguirán llegando normalmente.`}
-              </p>
-            ) : null}
-
-            <div className="hms-ready-stats">
-              <article>
-                <span>{T("downloaded")}</span>
-                <strong>
-                  {status.progress.downloaded.toLocaleString()}
-                </strong>
-              </article>
-              <article>
-                <span>{T("classified")}</span>
-                <strong>
-                  {status.progress.classified.toLocaleString()}
-                </strong>
-              </article>
-              <article>
-                <span>{T("newCasesTitle")}</span>
-                <strong>
-                  {status.progress.created_cases.toLocaleString()}
-                </strong>
-              </article>
-              <article>
-                <span>{T("withoutCaseTitle")}</span>
-                <strong>
-                  {status.progress.without_case.toLocaleString()}
-                </strong>
-              </article>
-            </div>
+          <section className="hms-import-ready dx-apple-wizard">
+            <h2 id="hms-import-title">{T("readyTitle")}</h2>
+            <ImportProgressContent
+              view={{
+                ...progressView({ ...asProgress(status), active: null }, language),
+                secondary: status.cap_reached
+                  ? CAP_TEXT[progressLang(language)].replace("{n}", formatCount(status.max_emails_cap || 12000, progressLang(language)))
+                  : null,
+              }}
+              language={language}
+              hideStatus
+              hideCount={(() => {
+                // Al terminar, no mostrar una fracción distinta del total junto a una barra completa.
+                const pv = progressView({ ...asProgress(status), active: null }, language);
+                return pv.processed !== pv.expected;
+              })()}
+            />
+            <p className="dx-apple-status">{T("readyBody")}</p>
 
             <div className="hms-import-actions">
               <button
@@ -1011,8 +925,7 @@ export function GuidedImportWizard({
         ) : null}
 
         {screen === "fallback" ? (
-          <section className="hms-import-ready" data-testid="guided-import-fallback">
-            <AlertTriangle size={48} />
+          <section className="hms-import-ready dx-apple-wizard" data-testid="guided-import-fallback">
             <h2 id="hms-import-title">{T("fallbackTitle")}</h2>
             <p>{T("fallbackBody")}</p>
             <div className="hms-import-actions">
@@ -1032,19 +945,32 @@ export function GuidedImportWizard({
         ) : null}
 
         {screen === "failed" && status ? (
-          <section className="hms-import-ready is-failed">
-            <AlertTriangle size={48} />
-            <span>{T("reviewNeeded")}</span>
+          <section className="hms-import-ready is-failed dx-apple-wizard">
             <h2 id="hms-import-title">
               {status.failure?.reconnect_required
                 ? T("reconnectTitle")
-                : isPausedDownload(status)
-                  ? T("pausedTitle")
-                  : T("failedTitle")}
+                : apple.title}
             </h2>
-            <p data-testid="import-failure-message">
-              {failureCopy(status, T)}
-            </p>
+            {(() => {
+              const pv = progressView({ ...asProgress(status), active: null, job_status: "paused", phase: "failed" }, language);
+              const reconnect = Boolean(status.failure?.reconnect_required);
+              const reason = String(status.failure?.reason ?? "");
+              const line = reconnect
+                ? failureCopy(status, T)
+                : reason === "provider_throttled"
+                  ? T("pausedProvider")
+                  : pv.status;
+              if (pv.expected > 0) {
+                return (
+                  <ImportProgressContent
+                    view={{ ...pv, status: line, secondary: null, indeterminate: false }}
+                    language={language}
+                    statusTestId="import-failure-message"
+                  />
+                );
+              }
+              return <p className="dx-apple-status" data-testid="import-failure-message">{line}</p>;
+            })()}
             <div className="hms-import-actions">
               {status.failure?.reconnect_required && onReconnect ? (
                 <button
