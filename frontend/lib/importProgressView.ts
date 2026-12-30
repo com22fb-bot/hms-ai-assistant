@@ -309,3 +309,59 @@ export function progressView(
 function provider(status: ProgressStatus): string {
   return String(status?.provider ?? "").toLowerCase();
 }
+
+/** Estado único de carga inicial del asistente: barra indeterminada y sin avisos. */
+export function preparingView(language: string | null | undefined): ProgressView {
+  const t = PROGRESS_TEXT[progressLang(language)];
+  return {
+    kind: "preparing", indeterminate: true, processed: 0, expected: 0, percent: 0,
+    resumed: false, active: false, status: t.preparing, secondary: null,
+  };
+}
+
+export const CAP_TEXT: Record<ProgressLang, string> = {
+  es: "Se importaron los últimos {n} correos más recientes. Los correos nuevos seguirán llegando normalmente.",
+  en: "The latest {n} emails were imported. New emails will keep arriving normally.",
+  fr: "Les {n} e-mails les plus récents ont été importés. Les nouveaux e-mails continueront d'arriver normalement.",
+  it: "Sono state importate le ultime {n} email. Le nuove email continueranno ad arrivare normalmente.",
+  pt: "Os últimos {n} e-mails foram importados. Os novos e-mails continuarão chegando normalmente.",
+};
+
+/** Avisos de descarga del inicio: una sola línea tranquila, en los cinco idiomas. */
+export const NOTICE_TEXT: Record<ProgressLang, Record<"running" | "paused" | "pending" | "syncFailed" | "connectFailed", string>> = {
+  es: {
+    running: "Revisando tus correos…",
+    paused: "Descarga en pausa. Lo ya descargado está a salvo.",
+    pending: "Tus correos están listos para descargarse.",
+    syncFailed: "No pudimos traer correo nuevo por ahora. Puedes intentarlo de nuevo en un momento.",
+    connectFailed: "No pudimos conectar tu correo por ahora. Inténtalo de nuevo en un momento.",
+  },
+  en: {
+    running: "Reviewing your emails…",
+    paused: "Download paused. What's already downloaded is safe.",
+    pending: "Your emails are ready to download.",
+    syncFailed: "We couldn't get new mail right now. You can try again in a moment.",
+    connectFailed: "We couldn't connect your mail right now. Try again in a moment.",
+  },
+  fr: {
+    running: "Analyse de vos e-mails…",
+    paused: "Téléchargement en pause. Ce qui est déjà téléchargé est conservé.",
+    pending: "Vos e-mails sont prêts à être téléchargés.",
+    syncFailed: "Impossible de récupérer les nouveaux e-mails pour le moment. Vous pourrez réessayer dans un instant.",
+    connectFailed: "Impossible de connecter votre messagerie pour le moment. Réessayez dans un instant.",
+  },
+  it: {
+    running: "Analisi delle tue email…",
+    paused: "Download in pausa. Ciò che è già stato scaricato è al sicuro.",
+    pending: "Le tue email sono pronte per il download.",
+    syncFailed: "Al momento non è stato possibile recuperare la nuova posta. Puoi riprovare tra un momento.",
+    connectFailed: "Al momento non è stato possibile collegare la tua posta. Riprova tra un momento.",
+  },
+  pt: {
+    running: "Analisando seus e-mails…",
+    paused: "Download em pausa. O que já foi baixado está seguro.",
+    pending: "Seus e-mails estão prontos para baixar.",
+    syncFailed: "Não foi possível buscar novos e-mails agora. Você pode tentar de novo em instantes.",
+    connectFailed: "Não foi possível conectar seu e-mail agora. Tente novamente em instantes.",
+  },
+};

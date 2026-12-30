@@ -89,14 +89,14 @@ try {
   ok("otra pestaña del mismo navegador refleja la reanudación al instante");
 
   await a.page.clock.runFor(5100);
-  await a.page.locator('.hms-import-modal [data-testid="import-installer-count"]').waitFor();
-  assert.match(await a.page.locator('.hms-import-modal [data-testid="import-installer-count"]').innerText(), /40/);
+  await a.page.locator('.hms-import-modal [data-testid="import-progress-count"]').waitFor();
+  assert.match(await a.page.locator('.hms-import-modal [data-testid="import-progress-count"]').innerText(), /40/);
   assert.equal(await a.page.getByRole("button", { name: "Reanudar descarga" }).count(), 0);
   ok("el otro dispositivo muestra el avance sin volver a enviar una solicitud");
 
   state = { ...running, progress: { ...running.progress, found: 70, processed: 70, downloaded: 70, download_percent: 70 } };
   await a.page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await a.page.waitForFunction(() => document.querySelector('.hms-import-modal [data-testid="import-installer-count"]')?.textContent?.includes("70"));
+  await a.page.waitForFunction(() => document.querySelector('.hms-import-modal [data-testid="import-progress-count"]')?.textContent?.includes("70"));
   ok("al volver a la ventana se lee el avance actual del servidor");
 
   state = paused;

@@ -6,6 +6,8 @@
  */
 import { useState } from "react";
 import { DismissibleNotice } from "@/components/FloatingNotice";
+import { ImportMiniProgress } from "@/components/ImportMiniProgress";
+import { NOTICE_TEXT, progressLang } from "@/lib/importProgressView";
 import { Ban, CalendarDays, Check, ChevronLeft, ChevronRight, Clock, MoreHorizontal, RefreshCw, RotateCcw, Sparkles, Volume2, X } from "lucide-react";
 
 import type { DashKey } from "@/lib/nucleo/dashboardCopy";
@@ -289,15 +291,12 @@ export function TodayAC(props: RowActions & {
       : tr(lang, "Hoy no hay nada pendiente.", "Nothing pending today.");
   const history = props.items.filter((item) => isOpenStatus(item.status) && isHistorical(item, new Date(props.now)) && item.source === "case").length;
   const d = props.download;
+  const noticeText = NOTICE_TEXT[progressLang(lang)];
   const downloadText = !d ? "" : d.kind === "running"
-    ? tr(lang, "Todavía estamos descargando y analizando tu correo. Esta lista puede cambiar.", "Your email is still being downloaded and analyzed. This list may change.")
-    : d.kind === "failed"
-      ? tr(lang, "La última descarga falló. Lo que ves puede estar incompleto.", "The last download failed. What you see may be incomplete.")
-      : d.kind === "partial"
-        ? (d.errors
-          ? tr(lang, "La descarga quedó incompleta: hubo {n} incidencias. Pueden faltar correos y pendientes.", "The download is incomplete: there were {n} issues. Some emails and to-dos may be missing.", { n: d.errors })
-          : tr(lang, "La descarga quedó incompleta. Pueden faltar correos y pendientes.", "The download is incomplete. Some emails and to-dos may be missing."))
-        : tr(lang, "Aún no terminas la primera descarga de tu correo.", "You have not finished the first download of your email.");
+    ? noticeText.running
+    : d.kind === "failed" || d.kind === "partial"
+      ? noticeText.paused
+      : noticeText.pending;
   const visible = entries.slice(0, limit);
   return (
     <div className="dx-today" data-testid="dx-today">
@@ -323,8 +322,9 @@ export function TodayAC(props: RowActions & {
 
       {d ? (
         <DismissibleNotice resetKey={String(d?.kind ?? "")}>
-        <section className="card dx-notice" role="status" data-testid="dx-download-warning" data-help-key="importIssues">
+        <section className="card dx-notice" role="status" data-testid="dx-download-warning" data-help-key="importIssues" data-running={d.kind === "running" ? "true" : undefined}>
           <p>{downloadText}</p>
+          {d.kind === "running" ? <ImportMiniProgress language={lang} /> : null}
           {d.kind !== "running" ? (
             <div className="dx-notice-acts"><button type="button" className="btn sm" onClick={props.onOpenImport}>{tr(lang, "Ver descarga", "View download")}</button></div>
           ) : null}

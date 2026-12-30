@@ -14,6 +14,8 @@ import { aolText } from "@/lib/i18n/aolConnect";
 import { YahooConnectForm } from "@/components/auth/YahooConnectForm";
 import { icloudText } from "@/lib/i18n/icloudConnect";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
+import { safeUserMessage } from "@/lib/importWizardView";
+import { NOTICE_TEXT, progressLang } from "@/lib/importProgressView";
 import {
   ACCOUNT_VS_MAILBOX,
   authorizeMailboxTitle,
@@ -349,8 +351,8 @@ export function MailboxConnectModal({
           {showIcloudForm || showAolForm || showGmailNotice || showGmailImapForm || showYahooForm ? null : showChooser ? (
             <>
               {localError ? (
-                <div className="dx-connect-error" role="alert">
-                  {localError}
+                <div className="dx-connect-error" role="status">
+                  {safeUserMessage(localError, NOTICE_TEXT[progressLang(language)].connectFailed)}
                 </div>
               ) : null}
               <button
@@ -444,8 +446,8 @@ export function MailboxConnectModal({
                 {ACCOUNT_VS_MAILBOX.connectMicrosoftBody}
               </p>
               {localError ? (
-                <div className="dx-connect-error" role="alert">
-                  {localError}
+                <div className="dx-connect-error" role="status">
+                  {safeUserMessage(localError, NOTICE_TEXT[progressLang(language)].connectFailed)}
                 </div>
               ) : null}
               <button

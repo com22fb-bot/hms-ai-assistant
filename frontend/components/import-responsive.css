@@ -196,3 +196,144 @@
     right: calc(16px + env(safe-area-inset-right, 0px));
   }
 }
+
+/* DON-105: el asistente de descarga usa el mismo avance mínimo que el panel. */
+.hms-import-modal.dx-apple-modal {
+  width: min(520px, 100%);
+  display: flex;
+  flex-direction: column;
+}
+.hms-import-modal.dx-apple-modal > .hms-import-close,
+.hms-import-modal.dx-apple-modal > .hms-import-minimize.dx-modal-close {
+  float: none;
+}
+.hms-import-modal.dx-apple-modal > .hms-import-close {
+  align-self: flex-end;
+  margin-bottom: 0;
+  flex-shrink: 0;
+}
+.hms-import-modal.dx-apple-modal > .hms-import-minimize.dx-modal-close {
+  position: relative;
+  top: auto;
+  align-self: flex-start;
+  margin-top: -44px;
+  margin-right: 0;
+  flex-shrink: 0;
+}
+.hms-import-modal .dx-apple-wizard {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+  padding: 12px clamp(12px, 3vw, 24px) 20px;
+  min-height: 0;
+  flex-shrink: 0;
+  text-align: center;
+  box-sizing: border-box;
+}
+.hms-import-modal .dx-apple-wizard::before {
+  display: none;
+  content: none;
+}
+.hms-import-modal .dx-apple-wizard > h2 {
+  margin: 0;
+  align-self: center;
+  width: fit-content;
+  max-width: 100%;
+  font-size: 1.05rem;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+.hms-import-modal .dx-apple-wizard .dx-apple-progress {
+  margin-top: 24px;
+  gap: 14px;
+}
+.hms-import-modal .dx-apple-wizard p.dx-apple-count {
+  margin: 6px 0 2px;
+  color: inherit;
+  font-size: 1.9rem;
+  font-weight: 600;
+  line-height: 1.15;
+  overflow-wrap: break-word;
+}
+.hms-import-modal .dx-apple-wizard p.dx-apple-status {
+  margin: 2px 0 0;
+  color: inherit;
+  font-size: 0.95rem;
+  line-height: 1.4;
+  opacity: 0.72;
+}
+.hms-import-modal .dx-apple-wizard > p.dx-apple-status {
+  margin-top: 12px;
+}
+.hms-import-modal .dx-apple-wizard p.dx-apple-secondary {
+  margin: 0;
+  color: inherit;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  opacity: 0.62;
+}
+.hms-import-modal .dx-apple-wizard .dx-apple-track {
+  height: 6px;
+  margin: 4px 0 0;
+}
+.hms-import-modal .dx-apple-wizard > .hms-import-actions {
+  margin-top: 28px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+.hms-import-modal.dx-apple-modal .hms-import-error.dx-apple-inline-error {
+  padding-left: 12px;
+  padding-right: 12px;
+}
+.dx-apple-sync-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.nx .sync-toast.dx-apple-sync[data-running="true"] .dx-apple-sync-body {
+  width: min(280px, calc(100vw - 120px));
+}
+.hms-import-error.dx-apple-inline-error {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  justify-content: center;
+  text-align: center;
+}
+@media (max-width: 420px) {
+  .hms-import-modal .dx-apple-wizard p.dx-apple-count { font-size: 1.65rem; }
+}
+@media (max-width: 700px) {
+  .hms-import-modal.dx-apple-modal .dx-apple-wizard { flex: 1; padding-left: 12px; padding-right: 12px; padding-bottom: 48px; }
+}
+@media (max-height: 500px) {
+  .hms-import-modal .dx-apple-wizard > h2 { max-width: calc(100% - 112px); }
+  .hms-import-modal.dx-apple-modal .dx-apple-wizard { padding: 4px 16px; }
+  .hms-import-modal .dx-apple-wizard .dx-apple-progress { margin-top: 8px; gap: 6px; }
+  .hms-import-modal .dx-apple-wizard p.dx-apple-count { font-size: 1.4rem; margin: 0; }
+  .hms-import-modal .dx-apple-wizard > .hms-import-actions { margin-top: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dx-apple-track.is-indeterminate span { animation: none !important; width: 100%; transform: none; opacity: 0.45; }
+}
+
+/* Una sola superficie: mientras el panel o el asistente minimizado muestran el avance,
+   el inicio no repite otro aviso de descarga en curso. */
+body:has([data-testid="import-status-panel"], [data-testid="import-status-minimized"], [data-testid="guided-import-minimized"]) .nx [data-testid="dx-download-warning"][data-running="true"] {
+  display: none;
+}
+
+.hms-progress-track.dx-apple-track.dx-apple-mini {
+  width: 100%;
+  height: 6px;
+  margin: 6px 0 0;
+}
+body:has([data-testid="import-status-panel"], [data-testid="import-status-minimized"], [data-testid="guided-import-minimized"], .hms-import-backdrop) .nx .sync-toast.dx-apple-sync[data-running="true"] {
+  display: none;
+}

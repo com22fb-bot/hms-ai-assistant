@@ -12,6 +12,8 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { DonextoMark } from "@/components/brand/DonextoMark";
 import { GuidedImportWizard } from "@/components/GuidedImportWizard";
 import { ImportStatusPanel } from "@/components/ImportStatusPanel";
+import { safeUserMessage } from "@/lib/importWizardView";
+import { NOTICE_TEXT, progressLang } from "@/lib/importProgressView";
 import { DismissibleNotice } from "@/components/FloatingNotice";
 import type { DownloadIssue } from "@/lib/nucleo/dashboardV3";
 import { ConfirmEmailGate } from "@/components/auth/ConfirmEmailGate";
@@ -544,13 +546,9 @@ function Dashboard({
 
         setInitialFlowOpened(true);
       })
-      .catch((requestError) => {
+      .catch(() => {
         if (!cancelled) {
-          setNotice(
-            requestError instanceof Error
-              ? requestError.message
-              : shellText(shellLanguageRef.current, "errPrepareImport"),
-          );
+          setNotice(shellText(shellLanguageRef.current, "errPrepareImport"));
           setInitialFlowOpened(true);
         }
       });
@@ -713,7 +711,7 @@ function Dashboard({
       />
       {notice ? (
         <DismissibleNotice resetKey={notice} onDismiss={() => setNotice(null)} testId="external-notice-close">
-          <p className="nx-external-notice" role="status"><span>{notice}</span></p>
+          <p className="nx-external-notice" role="status"><span>{safeUserMessage(notice, NOTICE_TEXT[progressLang(shellLanguage)].connectFailed)}</span></p>
         </DismissibleNotice>
       ) : null}
       {reauth && !notice ? (

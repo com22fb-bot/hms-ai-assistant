@@ -24,7 +24,8 @@ import {
   type ImportPanelMemory,
 } from "@/lib/nucleo/importUiState";
 import "./import-status-panel.css";
-import { formatCount, PROGRESS_TEXT, progressLang, progressView, type ProgressStatusData } from "@/lib/importProgressView";
+import { ImportProgressContent } from "@/components/ImportProgressContent";
+import { PROGRESS_TEXT, progressLang, progressView, type ProgressStatusData } from "@/lib/importProgressView";
 import { useEscapeClose } from "@/hooks/useModalClose";
 import { NoticeCloseButton } from "@/components/FloatingNotice";
 
@@ -234,9 +235,6 @@ export function ImportStatusPanel({ onFinished, onStatus, onServerStatus }: { on
     offline,
     offlineSeconds,
   });
-  const countText = pv.expected > 0
-    ? formatCount(pv.processed, lang) + " " + t.of + " " + formatCount(pv.expected, lang)
-    : "";
   if (view === "minimized") {
     if (dismissed) return null;
     return (
@@ -292,31 +290,7 @@ export function ImportStatusPanel({ onFinished, onStatus, onServerStatus }: { on
         </div>
       </header>
 
-      <div className="dx-apple-progress">
-        {pv.indeterminate ? (
-          <p className="dx-apple-count" data-testid="import-progress-count">{pv.status}</p>
-        ) : countText ? (
-          <p className="dx-apple-count" data-testid="import-progress-count">
-            <span>{formatCount(pv.processed, lang)}</span>{" "}
-            <span className="dx-apple-of">{t.of} {formatCount(pv.expected, lang)}</span>
-          </p>
-        ) : null}
-        <div
-          className={"hms-progress-track dx-apple-track" + (pv.indeterminate ? " is-indeterminate" : "")}
-          role="progressbar"
-          aria-label={t.progressLabel}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={pv.indeterminate ? undefined : pv.percent}
-          aria-valuetext={pv.indeterminate ? pv.status : countText || undefined}
-        >
-          <span style={pv.indeterminate ? undefined : { width: pv.percent + "%" }} />
-        </div>
-        {pv.indeterminate ? null : (
-          <p className="dx-apple-status" data-testid="import-progress-status">{pv.status}</p>
-        )}
-        {pv.secondary ? <p className="dx-apple-secondary">{pv.secondary}</p> : null}
-      </div>
+      <ImportProgressContent view={pv} language={language} />
 
       {active ? (
         <div className="dx-apple-actions">
