@@ -29,12 +29,19 @@ Reglas:
    name-addr). Si el texto previo contiene otra dirección válida
    (``aviso@banco, Soporte <x@a>``) hay dos identidades y no se elige ninguna.
 
+5. Forma completa entre comillas de Yahoo (nombre y dirección <...> final): se extrae la
+   única dirección del final solo si el nombre, antes y después de decodificar RFC 2047,
+   no contiene otra dirección ni caracteres ambiguos. Los nombres sin dirección que guarda
+   format_sender reciben una envoltura adicional cuando hace falta para que nunca
+   adquieran identidad al releerlos.
+
 Analizar bien una dirección NO prueba que el remitente sea auténtico (SPF/DKIM/DMARC
 quedan fuera de este módulo).
 """
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from functools import lru_cache
 from email import errors as email_errors
@@ -138,6 +145,87 @@ def _display_only(value: str) -> str:
     return text
 
 
+# Yahoo a veces envía todo From entre comillas: "Nombre <dir@dominio>".
+# Solo se acepta una envoltura, un único <...> final y una dirección estricta.
+_WRAPPED = re.compile(r'^"(?P<name>[^<>"\\]*)<(?P<addr>[^<>"\\\s]+)>"$', re.DOTALL)
+_STRICT_ADDR = re.compile(
+    r"^(?P<local>[\w!#$%&'*+/=?^_{|}~-]+(?:\.[\w!#$%&'*+/=?^_{|}~-]+)*)@"
+    r"(?P<domain>[\w-]+(?:\.[\w-]+)+)$",
+    re.UNICODE,
+)
+_ENCODED_WORD = re.compile(r"=\?[^?\s]+\?[bBqQ]\?[^?\s]*\?=")
+
+
+def _unsafe_text(value: str) -> bool:
+    return any(unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Zl", "Zp") for ch in value)
+
+
+def _wrapped_candidate(raw: str) -> bool:
+    return len(raw) >= 2 and raw.startswith('"') and raw.endswith('"') and ("<" in raw or ">" in raw)
+
+
+def _parse_wrapped(raw: str) -> SenderIdentity:
+    """Forma completa entre comillas de Yahoo. Cualquier ambigüedad falla cerrada."""
+    invalid = SenderIdentity(_display_only(raw), "", STATUS_INVALID)
+    if len(raw) > 998 or _unsafe_text(raw):
+        return invalid
+    match = _WRAPPED.fullmatch(raw)
+    if not match:
+        return invalid
+    name_raw = match.group("name").strip()
+    address = match.group("addr")
+    normalized_name = unicodedata.normalize("NFKC", name_raw)
+    if "@" in normalized_name:
+        return SenderIdentity(_display_only(raw), "", STATUS_MULTIPLE)
+    if "<" in normalized_name or ">" in normalized_name:
+        return invalid
+    without_words = _ENCODED_WORD.sub("", name_raw)
+    if any(ch in without_words for ch in ":;()[]") or "=?" in without_words or "?=" in without_words:
+        return invalid
+
+    addr_match = _STRICT_ADDR.fullmatch(address)
+    if not addr_match or "=?" in address or "?=" in address:
+        return invalid
+    if unicodedata.normalize("NFKC", address) != address:
+        return invalid
+    domain = addr_match.group("domain")
+    if any(not label or label.startswith("-") or label.endswith("-") or "_" in label for label in domain.split(".")):
+        return invalid
+    parsed_address = _single_address(address)
+    if not parsed_address or parsed_address != address:
+        return invalid
+
+    # RFC 2047: decodificar únicamente el nombre, después de separar la dirección.
+    decoded = name_raw
+    if _ENCODED_WORD.search(name_raw):
+        try:
+            import base64
+            from email.header import decode_header
+
+            for word in _ENCODED_WORD.finditer(name_raw):
+                _, _, encoding, payload = word.group(0)[:-2].split("?", 3)
+                if encoding.lower() == "b":
+                    base64.b64decode(payload, validate=True)
+                elif re.search(r"=(?![0-9A-Fa-f]{2})", payload):
+                    return invalid
+
+            pieces = []
+            for chunk, charset in decode_header(name_raw):
+                pieces.append(chunk.decode(charset or "ascii", errors="strict") if isinstance(chunk, bytes) else chunk)
+            decoded = "".join(pieces)
+        except Exception:
+            return invalid
+    decoded = re.sub(r" +", " ", decoded).strip()
+    check = unicodedata.normalize("NFKC", decoded)
+    if _unsafe_text(decoded):
+        return invalid
+    if "@" in check:
+        return SenderIdentity(_display_only(raw), "", STATUS_MULTIPLE)
+    if any(ch in check for ch in '<>"\\') or "=?" in decoded or "?=" in decoded:
+        return invalid
+    return SenderIdentity(decoded, parsed_address, STATUS_OK)
+
+
 def parse_sender(value: object) -> SenderIdentity:
     """Interpreta un remitente (cabecera From cruda o valor guardado en ``sender``)."""
     return _parse_sender_text(str(value or "").strip())
@@ -148,6 +236,9 @@ def _parse_sender_text(raw: str) -> SenderIdentity:
     # Resultado inmutable (dataclass frozen): seguro de reutilizar entre llamadas.
     if not raw:
         return SenderIdentity("", "", STATUS_EMPTY)
+
+    if _wrapped_candidate(raw):
+        return _parse_wrapped(raw)
 
     addresses, defects, failed = _parse_mailboxes(raw)
     if failed:
@@ -222,7 +313,14 @@ def format_sender(display_name: str | None, email: str | None) -> str:
         return ""
     if parse_sender(name).email or re.search(r'[@<>,;:"\\()\[\]]', name):
         escaped = name.replace("\\", "\\\\").replace('"', '\\"')
-        return f'"{escaped}"'
+        rendered = '"' + escaped + '"'
+        # Un nombre sin dirección nunca adquiere identidad al volver a leerlo.
+        if _wrapped_candidate(rendered) and _parse_wrapped(rendered).trusted:
+            slash = chr(92)
+            quote = chr(34)
+            nested = rendered.replace(slash, slash * 2).replace(quote, slash + quote)
+            return quote + nested + quote
+        return rendered
     return name
 
 
