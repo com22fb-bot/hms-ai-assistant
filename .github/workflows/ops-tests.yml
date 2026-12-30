@@ -1,10 +1,10 @@
 name: Ops tests (guard de respaldos + Workers)
 on:
   pull_request:
-    paths: ["scripts/**", "workers/**", ".github/workflows/backup-*.yml", ".github/workflows/log-journal.yml", ".github/workflows/ops-tests.yml", "frontend/app/admin/**", "frontend/lib/**", "frontend/components/GuidedImportWizard.tsx"]
+    paths: ["scripts/**", "workers/**", ".github/workflows/backup-*.yml", ".github/workflows/log-journal.yml", ".github/workflows/ops-tests.yml", "frontend/app/admin/**", "frontend/lib/**", "frontend/components/**", "frontend/e2e/**"]
   push:
     branches: [main]
-    paths: ["scripts/**", "workers/**", ".github/workflows/backup-*.yml", ".github/workflows/log-journal.yml", ".github/workflows/ops-tests.yml", "frontend/app/admin/**", "frontend/lib/**", "frontend/components/GuidedImportWizard.tsx"]
+    paths: ["scripts/**", "workers/**", ".github/workflows/backup-*.yml", ".github/workflows/log-journal.yml", ".github/workflows/ops-tests.yml", "frontend/app/admin/**", "frontend/lib/**", "frontend/components/**", "frontend/e2e/**"]
 permissions: {contents: read}
 jobs:
   test:
@@ -36,5 +36,9 @@ jobs:
         run: node --experimental-strip-types --test lib/sessionPersistence.test.ts lib/passkey.test.ts
       - name: Tablero A+C (menú, Hecho/Posponer, agenda, Nexto)
         run: node --experimental-strip-types --test lib/nucleo/notificationSound.test.ts lib/nucleo/helpCoverage.test.ts lib/nucleo/helpKb.test.ts lib/nucleo/dashboardAC.test.ts lib/nucleo/themeGuard.test.ts lib/nucleo/modalCloseGuard.test.ts lib/nucleo/floatingNoticesGuard.test.ts lib/nucleo/paqueteE.test.ts lib/nucleo/paqueteF.test.ts lib/agendaVivo.test.ts lib/agendaV2.test.ts lib/accountVault.test.ts
+      - name: Descarga pausada, reanudación, matriz de estados y pasos estilo instalador
+        run: node --experimental-strip-types --test lib/importPausedResume.test.ts lib/importWizardMatrix.test.ts lib/importInstallerSteps.test.ts
+      - name: E2E en navegador (Android) del asistente de descarga con API simulada
+        run: npm i --no-save --no-audit --no-fund playwright-core@1 && npx playwright-core install --with-deps chromium && sh e2e/build.sh && node e2e/run.mjs
       - name: Paquete 2 (CSP mínima aplicada en app, admin y landing)
         run: node --experimental-strip-types --test lib/securityHeaders.test.ts

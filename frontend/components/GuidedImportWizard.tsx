@@ -27,6 +27,9 @@ import {
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import { importCategoryLabel, importText, type ImportKey } from "@/lib/i18n/importWizard";
 import { downloadPlan } from "@/lib/importPlan";
+import { failureCopy, isPausedDownload } from "@/lib/importFailureCopy";
+import { safeUserMessage, wizardScreen } from "@/lib/importWizardView";
+import { ImportInstallerSteps } from "@/components/ImportInstallerSteps";
 import {
   INVENTORY_CLIENT_TIMEOUT_MS,
   deferredInventoryFromStatus,
@@ -184,10 +187,11 @@ type ImportStatus = {
 };
 
 const API = "/api/hms/gmail/import";
+const STATUS_CLIENT_TIMEOUT_MS = 20000;
 
 
 function readableError(reason: unknown, fallback: string): string {
-  return reason instanceof Error ? reason.message : fallback;
+  return safeUserMessage(reason instanceof Error ? reason.message : "", fallback);
 }
 
 function formatLocalDate(value: string, locale: string): string {
@@ -248,9 +252,10 @@ export function GuidedImportWizard({
   const completionSent = useRef(false);
 
   async function loadStatus(): Promise<ImportStatus> {
-    const data = await hmsJson<ImportStatus>(
-      `${API}/status`,
-      { cache: "no-store" },
+    // Nunca un indicador girando sin fin: el estado tiene tiempo límite.
+    const data = await withTimeout(
+      hmsJson<ImportStatus>(`${API}/status`, { cache: "no-store" }),
+      STATUS_CLIENT_TIMEOUT_MS,
     );
     setStatus(data);
     return data;
@@ -461,8 +466,10 @@ export function GuidedImportWizard({
       setError(
         isUserActionError(outcome.reason)
           ? readableError(outcome.reason, T("errStart"))
-          : outcome.message,
+          : safeUserMessage(outcome.message, T("errStart")),
       );
+    } catch {
+      setError(T("errStart"));
     } finally {
       setStarting(false);
       startLock.current.release();
@@ -517,6 +524,8 @@ export function GuidedImportWizard({
       </div>
     );
   }
+
+  const screen = wizardScreen(status, loading, Boolean(inventory));
 
   return (
     <div
@@ -578,10 +587,7 @@ export function GuidedImportWizard({
           </div>
         ) : null}
 
-        {!loading
-        && status?.needs_initial_import
-        && !status.active
-        && inventory ? (
+        {screen === "review" && inventory ? (
           <>
             <div className="hms-import-hero">
 
@@ -824,7 +830,7 @@ export function GuidedImportWizard({
           </>
         ) : null}
 
-        {!loading && status?.active && progress ? (
+        {screen === "progress" && status && progress ? (
           <section className="hms-processing">
             <header>
               <span className="hms-import-kicker">Donexto · Do Next To…</span>
@@ -837,6 +843,8 @@ export function GuidedImportWizard({
 {T("keepsRunning")}
               </p>
             </header>
+
+            <ImportInstallerSteps status={status} />
 
             <div className="hms-progress-block">
               <div className="hms-progress-heading">
@@ -903,10 +911,7 @@ export function GuidedImportWizard({
           </section>
         ) : null}
 
-        {!loading
-        && status?.initial_import_complete
-        && !status.active
-        && status.phase === "ready" ? (
+        {screen === "ready" && status ? (
           <section className="hms-import-ready">
             <CheckCircle2 size={48} />
             <span className="hms-import-kicker">{T("readyKicker")}</span>
@@ -975,18 +980,40 @@ export function GuidedImportWizard({
           </section>
         ) : null}
 
-        {!loading && status?.phase === "failed" ? (
+        {screen === "fallback" ? (
+          <section className="hms-import-ready" data-testid="guided-import-fallback">
+            <AlertTriangle size={48} />
+            <h2 id="hms-import-title">{T("fallbackTitle")}</h2>
+            <p>{T("fallbackBody")}</p>
+            <div className="hms-import-actions">
+              <button type="button" className="secondary" onClick={onClose}>
+                {T("cancel")}
+              </button>
+              <button
+                type="button"
+                disabled={retryingLoad || starting}
+                onClick={() => void retryInitialize()}
+              >
+                {retryingLoad ? <LoaderCircle className="app-spin" size={20} /> : <RefreshCw size={20} />}
+                {retryingLoad ? T("checking") : T("checkAgain")}
+              </button>
+            </div>
+          </section>
+        ) : null}
+
+        {screen === "failed" && status ? (
           <section className="hms-import-ready is-failed">
             <AlertTriangle size={48} />
             <span>{T("reviewNeeded")}</span>
             <h2 id="hms-import-title">
               {status.failure?.reconnect_required
                 ? T("reconnectTitle")
-                : T("failedTitle")}
+                : isPausedDownload(status)
+                  ? T("pausedTitle")
+                  : T("failedTitle")}
             </h2>
-            <p>
-              {status.failure?.message
-                || T("failedBody")}
+            <p data-testid="import-failure-message">
+              {failureCopy(status, T)}
             </p>
             <div className="hms-import-actions">
               {status.failure?.reconnect_required && onReconnect ? (
@@ -1010,7 +1037,9 @@ export function GuidedImportWizard({
                 ) : (
                   <RefreshCw size={20} />
                 )}
-                {starting ? T("retrying") : T("retry")}
+                {starting
+                  ? (isPausedDownload(status) ? T("resuming") : T("retrying"))
+                  : (isPausedDownload(status) ? T("resume") : T("retry"))}
               </button>
             </div>
           </section>

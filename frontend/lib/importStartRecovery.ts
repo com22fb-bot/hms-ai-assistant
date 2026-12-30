@@ -19,6 +19,8 @@ export type StatusLike = {
   active?: unknown;
   job_status?: string | null;
   phase?: string | null;
+  resumable?: boolean | null;
+  job?: { status?: string | null } | null;
   latest?: { status?: string | null } | null;
 };
 
@@ -29,12 +31,32 @@ export const START_REQUEST_TIMEOUT_MS = 45000;
 export const START_PERSISTED_ERROR =
   "La descarga está tardando más de lo normal en comenzar. Seguimos intentándolo; revisa en un momento el avance en el panel.";
 
-/** La descarga ya existe en el servidor: activa, en cola, corriendo o pausada. */
+export const START_STATUS_TIMEOUT_MS = 10000;
+export const START_TOTAL_BUDGET_MS = 120000;
+
+/** Respuesta del inicio reconocible: objeto con status ok o con el trabajo. */
+export function startResponseLooksValid(result: unknown): boolean {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return false;
+  const r = result as { status?: unknown; job?: unknown; id?: unknown };
+  if (r.job && typeof r.job === "object") return true;
+  if (typeof r.id === "string") return true;
+  return r.status === "ok";
+}
+
+/** Una descarga pausada (reanudable) NO está iniciada: hay que reanudarla. */
+export function statusShowsPausedJob(status: StatusLike | null | undefined): boolean {
+  if (!status || status.active) return false;
+  const jobStatus = String(status.job_status ?? status.job?.status ?? status.latest?.status ?? "").toLowerCase();
+  return jobStatus === "paused" || (status.phase === "failed" && Boolean(status.resumable));
+}
+
+/** La descarga ya existe y avanza en el servidor: activa, en cola o corriendo. */
 export function statusShowsStartedJob(status: StatusLike | null | undefined): boolean {
   if (!status) return false;
   if (status.active) return true;
   const jobStatus = String(status.job_status ?? status.latest?.status ?? "").toLowerCase();
-  if (["queued", "running", "paused", "interrupted"].includes(jobStatus)) return true;
+  if (jobStatus === "paused") return false;
+  if (["queued", "running", "interrupted"].includes(jobStatus)) return true;
   return status.phase === "downloading" || status.phase === "classifying";
 }
 
@@ -97,20 +119,34 @@ export async function startImportWithRecovery<S extends StatusLike>(options: {
   retryDelaysMs?: number[];
   statusPollDelaysMs?: number[];
   timeoutMs?: number;
+  statusTimeoutMs?: number;
+  totalBudgetMs?: number;
+  now?: () => number;
   persistedMessage?: string;
 }): Promise<StartOutcome<S>> {
   const sleep = options.sleep ?? defaultSleep;
   const retryDelays = options.retryDelaysMs ?? START_RETRY_DELAYS_MS;
   const pollDelays = options.statusPollDelaysMs ?? START_STATUS_POLL_DELAYS_MS;
   const timeoutMs = options.timeoutMs ?? START_REQUEST_TIMEOUT_MS;
+  const statusTimeoutMs = options.statusTimeoutMs ?? START_STATUS_TIMEOUT_MS;
+  const totalBudgetMs = options.totalBudgetMs ?? START_TOTAL_BUDGET_MS;
+  const now = options.now ?? (() => Date.now());
+  const startedAt = now();
   const persisted = options.persistedMessage ?? START_PERSISTED_ERROR;
+  const remaining = () => totalBudgetMs - (now() - startedAt);
 
   const reconcile = async (): Promise<S | null> => {
     for (const delay of pollDelays) {
+      if (remaining() <= 0) return null;
       if (delay) await sleep(delay);
       try {
-        const status = await options.fetchStatus();
+        const status = await withStartTimeout(
+          options.fetchStatus(),
+          Math.max(1, Math.min(statusTimeoutMs, remaining())),
+        );
         if (statusShowsStartedJob(status)) return status;
+        // Sigue pausada: el inicio/reanudación no llegó a aplicarse; se reintenta.
+        if (statusShowsPausedJob(status)) return null;
       } catch {
         // El estado tampoco respondió: se vuelve a consultar en silencio.
       }
@@ -120,8 +156,28 @@ export async function startImportWithRecovery<S extends StatusLike>(options: {
 
   let lastError: unknown = null;
   for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
+    if (attempt > 0 && remaining() <= 0) break;
     try {
-      await withStartTimeout(options.postStart(), timeoutMs);
+      const result = await withStartTimeout(
+        options.postStart(),
+        Math.max(1, Math.min(timeoutMs, remaining() > 0 ? remaining() : 1)),
+      );
+      // Un trabajo pausado devuelto como "reutilizado" no está reanudado.
+      if (!startResponseLooksValid(result)) {
+        // JSON vacío o mal formado: no sabemos si arrancó; se confirma con el estado.
+        lastError = new Error("invalid_start_response");
+        const status = await reconcile();
+        if (status) return { kind: "started", status };
+        if (attempt < retryDelays.length && remaining() > 0) await sleep(retryDelays[attempt]);
+        continue;
+      }
+      if (statusShowsPausedJob(result as StatusLike | null)) {
+        lastError = new Error("paused_not_resumed");
+        const status = await reconcile();
+        if (status) return { kind: "started", status };
+        if (attempt < retryDelays.length && remaining() > 0) await sleep(retryDelays[attempt]);
+        continue;
+      }
       return { kind: "started", status: null };
     } catch (reason) {
       lastError = reason;

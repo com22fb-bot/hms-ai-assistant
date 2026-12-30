@@ -49,8 +49,8 @@ test("tiempo agotado del inicio: se reconcilia con el estado", async () => {
   assert.equal(outcome.kind, "started");
 });
 
-test("descarga pausada por el vigilante cuenta como iniciada", () => {
-  assert.equal(statusShowsStartedJob({ active: null, job_status: "paused", phase: "failed" }), true);
+test("descarga pausada por el vigilante NO cuenta como iniciada: hay que reanudarla", () => {
+  assert.equal(statusShowsStartedJob({ active: null, job_status: "paused", phase: "failed" }), false);
   assert.equal(statusShowsStartedJob({ active: null, job_status: null, phase: "initial_review" }), false);
 });
 

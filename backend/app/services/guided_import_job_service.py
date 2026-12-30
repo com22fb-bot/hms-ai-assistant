@@ -277,6 +277,29 @@ def _progress_signature(job: dict[str, Any]) -> tuple[int, ...]:
     )
 
 
+_FRIENDLY_PAUSE_MESSAGES = {
+    "error_rate_exceeded": (
+        "Pausamos la descarga para revisar unas fallas de conexión con tu correo. "
+        "Lo ya descargado está a salvo."
+    ),
+    "stalled": (
+        "Pausamos la descarga porque dejó de avanzar durante unos minutos. "
+        "Lo ya descargado está a salvo."
+    ),
+}
+
+
+def friendly_pause_message(reason: Any) -> str:
+    """Texto para el usuario, sin códigos técnicos."""
+    key = str(reason or "").strip().lower()
+    if key.startswith("watchdog_"):
+        key = key[len("watchdog_"):]
+    return _FRIENDLY_PAUSE_MESSAGES.get(
+        key,
+        "La descarga está en pausa. Lo ya descargado está a salvo; puedes reanudarla cuando quieras.",
+    )
+
+
 def _is_paused(job: dict[str, Any] | None) -> bool:
     return bool(job) and str(job.get("status")) == "paused"
 
@@ -1505,13 +1528,13 @@ def get_guided_import_status(
 
     failure: dict[str, Any] | None = None
     if phase == "failed" and latest and _is_paused(latest):
+        # El motivo técnico (watchdog_*, last_error) queda solo en /admin y en la BD.
+        pause_reason = str((latest.get("metadata") or {}).get("pause_reason") or "paused")
         failure = {
-            "reason": str((latest.get("metadata") or {}).get("pause_reason") or "paused"),
+            "reason": pause_reason,
             "reconnect_required": False,
-            "message": str(latest.get("last_error") or (
-                "La descarga se pausó automáticamente. Lo ya descargado se conserva; "
-                "puedes reanudarla para continuar."
-            )),
+            "resumable": True,
+            "message": friendly_pause_message(pause_reason),
         }
     elif phase == "failed" and latest and _is_resumable_incomplete(latest):
         failure = {
@@ -1612,7 +1635,11 @@ def get_guided_import_status(
         "cap_reached": cap_reached,
         "max_emails_cap": max_emails_cap,
         "job_status": (job or {}).get("status"),
-        "last_error": (job or {}).get("last_error"),
+        "last_error": (
+            friendly_pause_message((job.get("metadata") or {}).get("pause_reason"))
+            if job and _is_paused(job)
+            else (job or {}).get("last_error")
+        ),
         "heartbeat_at": (job or {}).get("heartbeat_at"),
         "server_time": _iso(),
         "recent_cases": recent_cases,
@@ -1778,10 +1805,13 @@ def _resume_incomplete_job(
 
     with _job_lock(job_id):
         current = _job(job_id)
-        if not _is_resumable_incomplete(current):
+        if not _is_resumable_incomplete(current) and not _is_paused(current):
             if _is_active(current):
                 return {**current, "reused": True}
             raise ValueError("La descarga ya no se puede reanudar.")
+        if _is_active(current):
+            # Doble toque: otra petición ya reanudó este trabajo.
+            return {**current, "reused": True}
         meta = dict(current.get("metadata") or {})
         values: dict[str, Any] = {}
 
@@ -1831,13 +1861,26 @@ def _resume_incomplete_job(
                         if extra_query not in base_query:
                             values["query"] = f"{base_query} {extra_query}".strip()
 
-        meta["previous_attempt"] = {
+        attempt_snapshot = {
             "messages_found": int(current.get("messages_found") or 0),
             "messages_inserted": int(current.get("messages_inserted") or 0),
             "errors": int(current.get("errors") or 0),
             "download_errors": int(meta.get("download_errors") or 0),
             "classification_errors": int(meta.get("classification_errors") or 0),
+            "pause_reason": meta.get("pause_reason"),
+            "resumed_at": _iso(),
         }
+        # Historial: se conservan los conteos de cada intento anterior.
+        history = meta.get("resume_history")
+        history = list(history) if isinstance(history, list) else []
+        history.append(attempt_snapshot)
+        meta["resume_history"] = history[-20:]
+        meta["previous_attempt"] = {
+            key: value for key, value in attempt_snapshot.items() if key not in {"pause_reason", "resumed_at"}
+        }
+        # Nueva línea base del vigilante: solo cuentan incidencias posteriores a esta reanudación
+        # y vuelve a aplicar la muestra mínima.
+        meta["watchdog_baseline_at"] = attempt_snapshot["resumed_at"]
         meta.update({
             "download_errors": 0,
             "classification_errors": 0,
@@ -2212,6 +2255,21 @@ def start_guided_import(
         # se devuelve esa misma, sin error y sin arrancar un segundo hilo.
         if _is_active(created):
             _resume_if_needed(created)
+            return {**created, "reused": True}
+        if _is_paused(created):
+            # El usuario pidió iniciar/reanudar: un trabajo pausado se reanuda,
+            # no se devuelve tal cual. Si otra petición ya lo reanudó, se reutiliza.
+            meta = dict(created.get("metadata") or {})
+            if not (meta.get("partial") and meta.get("resumable")):
+                meta.update({"partial": True, "resumable": True})
+                created = {**created, "metadata": meta}
+            try:
+                return _resume_incomplete_job(account, created, exclude)
+            except ValueError:
+                latest = _job(str(created["id"]))
+                if _is_active(latest):
+                    return {**latest, "reused": True}
+                raise
         return {**created, "reused": True}
 
     if not created:

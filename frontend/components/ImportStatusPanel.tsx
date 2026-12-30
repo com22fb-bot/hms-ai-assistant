@@ -22,6 +22,8 @@ import {
   type ImportPanelMemory,
 } from "@/lib/nucleo/importUiState";
 import "./import-status-panel.css";
+import { ImportInstallerSteps } from "@/components/ImportInstallerSteps";
+import { safeUserMessage } from "@/lib/importWizardView";
 import { useEscapeClose } from "@/hooks/useModalClose";
 import { NoticeCloseButton } from "@/components/FloatingNotice";
 
@@ -324,6 +326,8 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
         </div>
       </header>
 
+      <ImportInstallerSteps status={status} />
+
       {p ? (
         <>
           <div className="hms-progress-heading" style={{ marginTop: 8 }}>
@@ -334,8 +338,6 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
           {active ? (
             <small>
               {fmt(t.rate, { n: Math.round(p.rate_per_min ?? 0) })}
-              {" · "}
-              {p.eta_seconds != null ? fmt(t.eta, { t: duration(p.eta_seconds) }) : t.etaCalc}
               {" · "}{t.identifying}: {p.classified.toLocaleString()}
             </small>
           ) : null}
@@ -355,7 +357,7 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
       {js === "interrupted" ? <p role="alert"><AlertTriangle size={16} /> {t.restart}</p> : null}
       {active && !offline && hbAge > 90 ? <p role="alert"><AlertTriangle size={16} /> {fmt(t.stale, { t: duration(hbAge) })}</p> : null}
       {js === "failed" ? <p role="alert"><AlertTriangle size={16} /> {status.failure?.message || t.failed}</p> : null}
-      {status.last_error && (js === "failed" || js === "interrupted") ? <small>{fmt(t.lastError, { e: status.last_error.slice(0, 200) })}</small> : null}
+      {status.last_error && (js === "failed" || js === "interrupted") ? <small>{fmt(t.lastError, { e: safeUserMessage(status.last_error.slice(0, 200), t.failed) })}</small> : null}
       {js === "cancelled" ? <p>{t.stopped}</p> : null}
       {js === "completed" ? <p>{t.done}</p> : null}
       {status.cap_reached ? <p>{fmt(t.capNotice, { n: (status.max_emails_cap || 12000).toLocaleString() })}</p> : null}

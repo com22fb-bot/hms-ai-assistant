@@ -98,7 +98,7 @@ def test_double_start_race_returns_existing_job_as_reused(monkeypatch):
     assert env.started == ["job-otro"]
 
 
-def test_start_conflict_with_paused_job_returns_it_without_resuming(monkeypatch):
+def test_start_conflict_with_paused_job_resumes_it_when_user_asks(monkeypatch):
     paused = {
         "id": "job-pausado", "account_id": "acc-1", "workspace_id": "ws-1", "status": "paused",
         "mode": "historical",
@@ -107,10 +107,11 @@ def test_start_conflict_with_paused_job_returns_it_without_resuming(monkeypatch)
     env = _start_env(monkeypatch, rows=[paused])
     monkeypatch.setattr(g, "_find_resumable_job", lambda *a, **k: None)
     result = g.start_guided_import(account=dict(ACCOUNT), mode="initial")
-    assert result["reused"] is True
+    # Pedido explícito del usuario: el trabajo pausado se reanuda, no se devuelve tal cual.
     assert result["id"] == "job-pausado"
-    assert env.db.tables["gmail_sync_jobs"][0]["status"] == "paused"
-    assert env.started == []
+    assert result.get("resumed") is True
+    assert env.db.tables["gmail_sync_jobs"][0]["status"] == "queued"
+    assert env.started == ["job-pausado"]
     assert len(env.db.tables["gmail_sync_jobs"]) == 1
 
 
