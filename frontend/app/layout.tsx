@@ -3,6 +3,7 @@ import { Fraunces, Outfit } from "next/font/google";
 
 import { InstallDeepLink } from "@/components/pwa/InstallDeepLink";
 import { PwaRegister } from "@/components/pwa/PwaRegister";
+import { FloatingStack } from "@/components/FloatingStack";
 import { LanguageProvider } from "@/lib/i18n/LanguageProvider";
 
 import "./globals.css";
@@ -77,6 +78,7 @@ export default function RootLayout({
           <InstallDeepLink />
         </LanguageProvider>
         <PwaRegister />
+        <FloatingStack />
       </body>
     </html>
   );
