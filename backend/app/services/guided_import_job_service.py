@@ -500,6 +500,8 @@ def _parse_iso(value: Any) -> datetime | None:
 
 
 INTERRUPTED_RECOVERY_GRACE_SECONDS = 60.0
+# Una página lenta puede tardar ~5 min sin latido; 8 min sin latido y sin hilo = huérfano.
+STALE_RUNNING_SECONDS = 480.0
 _guided_recovery_started = False
 _guided_recovery_lock = threading.Lock()
 
@@ -512,13 +514,13 @@ def _recover_guided_jobs_once() -> dict[str, int]:
       provider_throttled con reanudación automática;
     - otros trabajos guiados interrumpidos sin hilo activo -> se reinician.
     """
-    result = {"throttled_resumed": 0, "throttle_paused": 0, "interrupted_restarted": 0}
+    result = {"throttled_resumed": 0, "throttle_paused": 0, "interrupted_restarted": 0, "stale_restarted": 0}
     if not _enabled():
         return result
     rows = _rows(
         _storage().client.table("gmail_sync_jobs")
         .select("*")
-        .in_("status", ["paused", "interrupted"])
+        .in_("status", ["paused", "interrupted", "running", "queued"])
         .order("created_at")
         .limit(200)
         .execute()
@@ -551,6 +553,17 @@ def _recover_guided_jobs_once() -> dict[str, int]:
                     _update_job(job_id, {"metadata": m})
                 result["throttled_resumed"] += 1
                 _import_logger.warning("guided_import server auto-resumed provider pause job=%s", job_id[:8])
+            elif status in {"running", "queued"}:
+                # Reinicio del backend (p. ej. un despliegue) mientras descargaba:
+                # el hilo ya no existe y nadie actualiza el latido. Se reinicia solo.
+                beat = _parse_iso(job.get("heartbeat_at") or job.get("updated_at"))
+                if beat is None or (now - beat).total_seconds() < STALE_RUNNING_SECONDS:
+                    continue
+                if _start_thread(job_id):
+                    result["stale_restarted"] = result.get("stale_restarted", 0) + 1
+                    _import_logger.warning(
+                        "guided_import server restarted stale %s job=%s", status, job_id[:8]
+                    )
             elif status == "interrupted":
                 beat = _parse_iso(job.get("heartbeat_at") or job.get("updated_at"))
                 if beat is not None and (now - beat).total_seconds() < INTERRUPTED_RECOVERY_GRACE_SECONDS:
