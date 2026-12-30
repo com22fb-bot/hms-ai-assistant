@@ -2436,7 +2436,10 @@ def classify_pending_messages(
             continue
         except Exception as error:
             errors += 1
-            error_text = str(error)[:1200]
+            # Solo clase de error, etapa y lugar; nunca el texto crudo, que puede
+            # contener direcciones o contenido del correo.
+            from app.services.resilience import error_location
+            error_text = f"{type(error).__name__} en clasificación ({error_location(error) or 'desconocido'})"
             now = _now_iso()
             logger.warning(
                 "classify_pending_messages failed message=%s err=%s: %s",

@@ -11,6 +11,7 @@ from app.services.import_categories import skip_message
 import email
 import imaplib
 import logging
+from app.services.resilience import log_ignored_error
 import os
 import re
 import time
@@ -130,6 +131,7 @@ def _open_mailbox_client(
 
 YAHOO_IMPORT_TIMEOUT = 120
 logger = logging.getLogger(__name__)
+from app.services.import_upsert import MESSAGE_CONFLICT, THREAD_CONFLICT, insert_ignore_conflicts
 
 
 def _note_download_error(
@@ -183,7 +185,8 @@ def throttle_hint_seconds(error: BaseException | None) -> float | None:
             if headers is not None:
                 try:
                     hint = headers.get("Retry-After")
-                except Exception:
+                except Exception as _silent_error:
+                    log_ignored_error(_silent_error, location="yahoo_import:187")
                     hint = None
         if hint is not None:
             try:
@@ -323,7 +326,9 @@ def _existing_internet_message_ids(
             for row in rows
             if isinstance(row, dict) and row.get("internet_message_id")
         }
-    except Exception:
+    except Exception as error:
+        from app.services.resilience import error_location
+        logger.warning("yahoo_dedupe_read failed err=%s at=%s", type(error).__name__, error_location(error))
         return set()
 
 
@@ -355,18 +360,19 @@ def _batch_create_missing_threads(
         return
     try:
         response = (
-            client_db.table("communication_threads")
-            .insert(list(missing_payloads.values()))
-            .execute()
+            _InsertResponse(insert_ignore_conflicts(
+                client_db, "communication_threads", list(missing_payloads.values()), THREAD_CONFLICT
+            ).data)
         )
         created = getattr(response, "data", None) or []
         if isinstance(created, list):
             for row in created:
                 if isinstance(row, dict) and row.get("external_thread_id") and row.get("id"):
                     thread_cache[str(row["external_thread_id"])] = row
-    except Exception:
+    except Exception as _silent_error:
         # Si algún hilo chocó por concurrencia o el cliente de pruebas no soporta
         # inserción múltiple, el bucle siguiente crea cada hilo faltante uno a uno.
+        log_ignored_error(_silent_error, location="yahoo_import:370")
         pass
 
 
@@ -396,7 +402,9 @@ def _batch_existing_threads(
             for row in rows
             if isinstance(row, dict) and row.get("external_thread_id") and row.get("id")
         }
-    except Exception:
+    except Exception as error:
+        from app.services.resilience import error_location
+        logger.warning("yahoo_threads_read failed err=%s at=%s", type(error).__name__, error_location(error))
         return {}
 
 
@@ -619,12 +627,14 @@ def yahoo_initial_snapshot(
                     else ("SINCE", imap_search_date(start), "UNSEEN")
                 )
                 unread += len(_uid_search(client, *criteria))
-            except Exception:
+            except Exception as _silent_error:
+                log_ignored_error(_silent_error, location="yahoo_import:627")
                 continue
     finally:
         try:
             client.logout()
-        except Exception:
+        except Exception as _silent_error:
+            log_ignored_error(_silent_error, location="yahoo_import:632")
             pass
 
     unique_eligible = list(dict.fromkeys(eligible))
@@ -638,9 +648,11 @@ def yahoo_initial_snapshot(
             finally:
                 try:
                     date_client.logout()
-                except Exception:
+                except Exception as _silent_error:
+                    log_ignored_error(_silent_error, location="yahoo_import:646")
                     pass
-        except Exception:
+        except Exception as _silent_error:
+            log_ignored_error(_silent_error, location="yahoo_import:648")
             pass  # fallback: orden previo por carpeta
     return {
         "query": (
@@ -761,7 +773,8 @@ def yahoo_incremental_refs(
     finally:
         try:
             client.logout()
-        except Exception:
+        except Exception as _silent_error:
+            log_ignored_error(_silent_error, location="yahoo_import:769")
             pass
 
 
@@ -924,7 +937,7 @@ def _insert_yahoo_message_rows(
 ) -> Any:
     """Inserta la página y recupera cortes transitorios sin duplicar correos."""
     try:
-        return client_db.table("communication_messages").insert(rows).execute()
+        return insert_ignore_conflicts(client_db, "communication_messages", rows, MESSAGE_CONFLICT)
     except Exception as error:
         if not is_transient_supabase_error(error):
             raise
@@ -945,7 +958,7 @@ def _insert_yahoo_message_rows(
                 recovered[str(found["external_message_id"])] = found
             missing = [row for row in rows if str(row["external_message_id"]) not in recovered]
             if missing:
-                response = client_db.table("communication_messages").insert(missing).execute()
+                response = insert_ignore_conflicts(client_db, "communication_messages", missing, MESSAGE_CONFLICT)
                 created = getattr(response, "data", None) or []
                 if not isinstance(created, list) or len(created) != len(missing):
                     raise RuntimeError("Supabase no confirmó el lote de mensajes Yahoo.")
@@ -1174,7 +1187,8 @@ def sync_yahoo_page(
     def _role_for_safe(folder: str) -> str:
         try:
             return classify_yahoo_folder(folder)
-        except Exception:
+        except Exception as _silent_error:
+            log_ignored_error(_silent_error, location="yahoo_import:1182")
             return "other"
 
     def _ensure_folder(folder: str) -> None:
@@ -1193,9 +1207,10 @@ def sync_yahoo_page(
             if folder_flags is None:
                 try:
                     folder_flags = dict(_imap_call(folder, _list_folders))
-                except Exception:
+                except Exception as _silent_error:
                     # LIST solo aporta el rol especial; si falla se conserva el rol por nombre.
                     # Si la conexión quedó perdida, las lecturas siguientes no la reutilizan.
+                    log_ignored_error(_silent_error, location="yahoo_import:1201")
                     folder_flags = {}
             role = classify_yahoo_folder(folder, folder_flags.get(folder, ""))
         role_cache[folder] = role
@@ -1237,7 +1252,8 @@ def sync_yahoo_page(
                             _ConnectionWatch(c), uids, exclude, labels=gate_labels,
                         ),
                     )
-                except Exception:
+                except Exception as _silent_error:
+                    log_ignored_error(_silent_error, location="yahoo_import:1245")
                     selected_folder = None
                     folder_decisions = {}
                 # Unos pocos metadatos ausentes: un único reintento de solo cabeceras.
@@ -1263,7 +1279,8 @@ def sync_yahoo_page(
                             ),
                         )
                         folder_decisions = {**folder_decisions, **retried}
-                    except Exception:
+                    except Exception as _silent_error:
+                        log_ignored_error(_silent_error, location="yahoo_import:1271")
                         selected_folder = None
                 for uid in uids:
                     decisions[(folder, uid)] = folder_decisions.get(uid) or gate.metadata_error(
@@ -1400,7 +1417,8 @@ def sync_yahoo_page(
                         if parsed_date.tzinfo is None:
                             parsed_date = parsed_date.replace(tzinfo=timezone.utc)
                         received_at = parsed_date.astimezone(timezone.utc)
-                    except Exception:
+                    except Exception as _silent_error:
+                        log_ignored_error(_silent_error, location="yahoo_import:1408")
                         received_at = None
                 received_at_iso = _to_iso(received_at or _utc_now())
                 sender = _format_sender(_raw_from_header(parsed))
@@ -1548,7 +1566,8 @@ def sync_yahoo_page(
         elif owns_client and imap_client is not None:
             try:
                 imap_client.logout()
-            except Exception:
+            except Exception as _silent_error:
+                log_ignored_error(_silent_error, location="yahoo_import:1556")
                 pass
     gate.log_gate_errors(mailbox_provider, gate_errors)
 
@@ -1666,7 +1685,10 @@ def sync_yahoo_page(
         else:
             for external_message_id, no_engine, row in pending_rows:
                 try:
-                    response = client_db.table("communication_messages").insert(row).execute()
+                    response = insert_ignore_conflicts(client_db, "communication_messages", row, MESSAGE_CONFLICT)
+                    if getattr(response, "data", None) == []:
+                        duplicates += 1
+                        continue
                     created = getattr(response, "data", None)
                     created_row = created[0] if isinstance(created, list) and created else (
                         created if isinstance(created, dict) else None
@@ -1720,7 +1742,8 @@ def sync_yahoo_page(
                     account=account,
                     rows=_pd_rows if isinstance(_pd_rows, list) else [],
                 )
-        except Exception:
+        except Exception as _silent_error:
+            log_ignored_error(_silent_error, location="yahoo_import:1731")
             pass
     completed_at = _utc_now()
     return {

@@ -440,11 +440,9 @@ def _get_or_create_thread_once(
 
         return existing
 
-    create_response = (
-        client.table("communication_threads")
-        .insert(payload)
-        .execute()
-    )
+    from app.services.import_upsert import THREAD_CONFLICT, insert_ignore_conflicts
+
+    create_response = insert_ignore_conflicts(client, "communication_threads", payload, THREAD_CONFLICT)
 
     created = _first_row(create_response)
 
@@ -735,15 +733,19 @@ def sync_gmail_messages(
                 }
 
                 trim_noise_row(message_payload, headers)
-                insert_response = (
-                    client.table("communication_messages")
-                    .insert(message_payload)
-                    .execute()
+                from app.services.import_upsert import MESSAGE_CONFLICT, insert_ignore_conflicts
+
+                insert_response = insert_ignore_conflicts(
+                    client, "communication_messages", message_payload, MESSAGE_CONFLICT
                 )
 
                 created_message = _first_row(
                     insert_response
                 )
+
+                if not created_message and getattr(insert_response, "data", None) == []:
+                    duplicates += 1
+                    continue
 
                 if not created_message:
                     raise RuntimeError(

@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import deque
 from contextlib import contextmanager
 import logging
+from app.services.resilience import log_ignored_error
 import os
 import queue
 import threading
@@ -408,7 +409,8 @@ def pause_job_provider_throttled(job_id: str, deferred: int, cooldown: float) ->
     _import_logger.warning("guided_import paused provider_throttled job=%s deferred=%d", job_id[:8], deferred)
     try:
         _write_watchdog_admin_event({**current, "metadata": meta}, "provider_throttled", _watchdog_counts(current))
-    except Exception:
+    except Exception as _silent_error:
+        log_ignored_error(_silent_error, location="guided_import_job_service:411")
         pass
     return True
 
@@ -730,7 +732,8 @@ def _light_status_snapshot(account_id: str) -> dict[str, Any] | None:
             ).execute(),
             label="import_status_light",
         )
-    except Exception:
+    except Exception as _silent_error:
+        log_ignored_error(_silent_error, location="guided_import_job_service:733")
         return None
     data = getattr(response, "data", None)
     if isinstance(data, list) and data and isinstance(data[0], dict):
@@ -954,7 +957,8 @@ def _bump(job_id: str, increments: dict[str, int], extra: Any = None) -> None:
                 time.sleep((0.5, 1.5)[attempt])
                 try:
                     latest = _job(job_id)
-                except Exception:
+                except Exception as _silent_error:
+                    log_ignored_error(_silent_error, location="guided_import_job_service:957")
                     continue
                 if latest.get("heartbeat_at") == values["heartbeat_at"]:
                     return  # el intento anterior sí se guardó
@@ -1067,7 +1071,8 @@ def _classifier_worker(job_id: str, work: "queue.Queue[list[str] | None]", accou
                         "metadata": _merge_classification(current, {"errors": failed_n})
                     },
                 )
-            except Exception:
+            except Exception as _silent_error:
+                log_ignored_error(_silent_error, location="guided_import_job_service:1070")
                 pass
         finally:
             work.task_done()
@@ -1078,7 +1083,8 @@ def _close_imap_session(session: dict[str, Any]) -> None:
     if client is not None:
         try:
             client.logout()
-        except Exception:
+        except Exception as _silent_error:
+            log_ignored_error(_silent_error, location="guided_import_job_service:1081")
             pass
 
 
@@ -1572,7 +1578,8 @@ def _run_job(job_id: str) -> None:
                     _job(job_id), alert_type="import_failed",
                     reason="auth" if permanent else "retries_exhausted",
                 )
-        except Exception:
+        except Exception as _silent_error:
+            log_ignored_error(_silent_error, location="guided_import_job_service:1575")
             pass
     finally:
         watchdog.stop()
@@ -1730,8 +1737,9 @@ def get_guided_import_status(
                 eta_seconds = int((expected - found) * elapsed / found)
             elif expected and found >= expected:
                 eta_seconds = 0
-        except Exception:
-            pass
+        except Exception as error:
+            from app.services.resilience import error_location
+            _import_logger.warning("guided_import eta failed err=%s at=%s", type(error).__name__, error_location(error))
 
     recent_cases: list[dict[str, Any]] = []
     if job and (active or str(job.get("status")) in {"completed", "cancelled", "failed", "interrupted"}):
@@ -1745,7 +1753,9 @@ def get_guided_import_status(
                 .limit(8)
                 .execute()
             )
-        except Exception:
+        except Exception as error:
+            from app.services.resilience import error_location
+            _import_logger.warning("guided_import recent cases failed err=%s at=%s", type(error).__name__, error_location(error))
             recent_cases = []
 
     cap_source = completed_initial or job

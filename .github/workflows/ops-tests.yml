@@ -37,8 +37,35 @@ jobs:
       - name: Tablero A+C (menú, Hecho/Posponer, agenda, Nexto)
         run: node --experimental-strip-types --test lib/nucleo/notificationSound.test.ts lib/nucleo/helpCoverage.test.ts lib/nucleo/helpKb.test.ts lib/nucleo/dashboardAC.test.ts lib/nucleo/themeGuard.test.ts lib/nucleo/modalCloseGuard.test.ts lib/nucleo/floatingNoticesGuard.test.ts lib/nucleo/paqueteE.test.ts lib/nucleo/paqueteF.test.ts lib/agendaVivo.test.ts lib/agendaV2.test.ts lib/accountVault.test.ts
       - name: Descarga pausada, reanudación, matriz de estados y pasos estilo instalador
-        run: node --experimental-strip-types --test lib/importPausedResume.test.ts lib/importWizardMatrix.test.ts lib/importInstallerSteps.test.ts
+        run: node --experimental-strip-types --test lib/importPausedResume.test.ts lib/importWizardMatrix.test.ts lib/importInstallerSteps.test.ts lib/importCrossDevice.test.ts
       - name: E2E en navegador (Android) del asistente de descarga con API simulada
         run: npm i --no-save --no-audit --no-fund playwright-core@1 && npx playwright-core install --with-deps chromium && sh e2e/build.sh && node e2e/run.mjs
       - name: Paquete 2 (CSP mínima aplicada en app, admin y landing)
         run: node --experimental-strip-types --test lib/securityHeaders.test.ts
+
+  device-matrix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults: {run: {working-directory: frontend}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '22', cache: npm, cache-dependency-path: frontend/package-lock.json}
+      - run: npm ci
+      - run: npm i --no-save --no-audit --no-fund playwright-core@1.63.0
+      - name: Navegadores
+        run: npx playwright-core install --with-deps chromium webkit firefox
+      - name: Construir arnés
+        run: sh e2e/build.sh
+      - name: Matriz de dispositivos y accesibilidad (subconjunto representativo)
+        run: DEVICE_SUBSET=1 DEVICE_SHOTS=/tmp/donexto-devices node e2e/devices.mjs
+      - name: Varios dispositivos de la misma cuenta y equipo lento
+        run: node e2e/cross-device.mjs
+      - name: Guardar evidencia
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: donexto-device-matrix
+          path: /tmp/donexto-devices
+          retention-days: 7
+          if-no-files-found: ignore

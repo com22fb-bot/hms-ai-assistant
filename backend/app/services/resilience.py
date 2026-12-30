@@ -217,3 +217,13 @@ def retry_transient(
                 before_retry(error)
             _sleep(waits[attempt])
     raise AssertionError("unreachable")
+
+
+def log_ignored_error(error: BaseException, *, location: str) -> None:
+    """Registra errores no fatales sin incluir el mensaje, que puede tener datos del correo."""
+    import logging
+
+    logging.getLogger("app." + location.split(":")[0]).warning(
+        "ignored error location=%s err=%s at=%s",
+        location, type(error).__name__, error_location(error),
+    )

@@ -5,6 +5,9 @@ import {
   installerLang,
   installerView,
   NOTICES,
+  CLOSE_APP_NOTICE,
+  INSTALLER_TEXT,
+  installerNotice,
   stableEtaSeconds,
   STEP_COPY,
 } from "./importInstallerSteps.ts";
@@ -70,4 +73,25 @@ test("componente accesible, movimiento reducido y sin colores propios", () => {
   assert.deepEqual(css.match(/#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/g), null);
   assert.match(read("../components/ImportStatusPanel.tsx"), /<ImportInstallerSteps status=\{status\} \/>/);
   assert.match(read("../components/GuidedImportWizard.tsx"), /<ImportInstallerSteps status=\{status\} \/>/);
+});
+
+test("ningún aviso de descarga promete notificaciones: las push están apagadas", () => {
+  const promise = /avisamos|avisaremos|te aviso|notific|notif(y|ies)|let you know|préviendrons|avvert|avviser|informaremos|avisar/i;
+  const texts: string[] = [];
+  for (const lang of ["es", "en"] as const) {
+    for (const list of Object.values(NOTICES[lang])) texts.push(...list);
+    for (const copy of Object.values(STEP_COPY[lang])) texts.push(copy.title, copy.detail);
+    texts.push(...Object.values(INSTALLER_TEXT[lang]));
+  }
+  texts.push(...Object.values(CLOSE_APP_NOTICE));
+  const wizardDict = read("./i18n/importWizard.ts");
+  const panel = read("../components/ImportStatusPanel.tsx");
+  assert.deepEqual(Object.keys(CLOSE_APP_NOTICE).sort(), ["en", "es", "fr", "it", "pt"]);
+  for (const text of texts) assert.doesNotMatch(text, promise);
+  for (const source of [wizardDict, panel]) {
+    assert.doesNotMatch(source, /te avisamos al terminar|te avisaremos|we'll notify you|we will notify you|let you know when/i);
+  }
+  for (const language of ["es", "en", "fr", "it", "pt"]) {
+    assert.equal(installerNotice(language, "count", 0), CLOSE_APP_NOTICE[language]);
+  }
 });

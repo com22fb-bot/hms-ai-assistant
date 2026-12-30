@@ -1,0 +1,198 @@
+/* Descarga: disposición común para celular, tableta y escritorio, teclado y texto grande.
+   Solo disposición; el foco y el cursor usan el color actual del tema. */
+.hms-import-backdrop .hms-import-close {
+  float: none;
+  display: grid;
+  margin: 0 0 8px auto;
+  position: sticky;
+  top: 8px;
+  z-index: 6;
+}
+.hms-import-backdrop .hms-import-close {
+  box-sizing: border-box;
+  min-width: 44px;
+  min-height: 44px;
+}
+.hms-import-backdrop .hms-import-minimize.dx-modal-close {
+  float: none;
+  position: sticky;
+}
+
+.hms-import-backdrop {
+  padding-top: calc(clamp(8px, 1.5dvh, 18px) + env(safe-area-inset-top, 0px));
+  padding-bottom: calc(clamp(8px, 1.5dvh, 18px) + env(safe-area-inset-bottom, 0px));
+  padding-left: calc(clamp(8px, 1.5dvh, 18px) + env(safe-area-inset-left, 0px));
+  padding-right: calc(clamp(8px, 1.5dvh, 18px) + env(safe-area-inset-right, 0px));
+}
+.hms-import-modal {
+  box-sizing: border-box;
+  max-width: 100%;
+  max-height: calc(100dvh - clamp(16px, 3dvh, 36px) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  overflow-wrap: anywhere;
+}
+.hms-import-ready,
+.hms-processing,
+.hms-import-ready *,
+.hms-processing * {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.hms-import-actions {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.hms-import-actions button,
+.hms-import-ready > button,
+.hms-import-error button {
+  box-sizing: border-box;
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+.hms-import-actions button {
+  min-height: 50px;
+}
+.hms-import-error {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 700px) {
+  .hms-import-backdrop {
+    padding: 0;
+  }
+  .hms-import-modal {
+    min-height: 100dvh;
+    max-height: none;
+    overflow: visible;
+    padding-top: calc(22px + env(safe-area-inset-top, 0px));
+    padding-bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+    padding-left: calc(clamp(16px, 3vw, 38px) + env(safe-area-inset-left, 0px));
+    padding-right: calc(clamp(16px, 3vw, 38px) + env(safe-area-inset-right, 0px));
+  }
+  .hms-import-backdrop .hms-import-close,
+  .hms-import-backdrop .hms-import-minimize.dx-modal-close {
+    top: calc(8px + env(safe-area-inset-top, 0px));
+  }
+}
+
+@media (max-height: 500px) {
+  .hms-import-ready::before,
+  .hms-logistics-loading::before {
+    height: 90px;
+  }
+  .hms-import-ready {
+    min-height: 0;
+  }
+  .hms-import-ready h2,
+  .hms-processing h2 {
+    font-size: 1.6rem;
+  }
+}
+
+.hms-import-status-panel {
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  max-height: calc(100dvh - 32px - env(safe-area-inset-top, 0px));
+}
+.hms-import-status-panel .hms-import-status-head {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.hms-import-status-panel .hms-import-status-head > strong {
+  flex: 1 1 7.5rem;
+  min-width: 0;
+}
+.hms-import-status-panel .hms-import-status-actions {
+  flex-wrap: wrap;
+  flex-shrink: 1;
+  max-width: 100%;
+  margin-left: auto;
+  justify-content: flex-end;
+}
+.hms-import-status-panel button {
+  box-sizing: border-box;
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 100%;
+  cursor: pointer;
+}
+.hms-import-status-panel .hms-import-status-stop {
+  white-space: normal;
+  padding: 6px 10px;
+  justify-content: center;
+}
+.hms-import-status-panel .hms-progress-heading {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 960px) {
+  .hms-import-status-panel {
+    left: calc(12px + env(safe-area-inset-left, 0px));
+    right: calc(12px + env(safe-area-inset-right, 0px));
+    max-height: calc(100dvh - 84px - 32px - env(safe-area-inset-bottom, 0px) - env(safe-area-inset-top, 0px));
+  }
+  .hms-import-status-panel.is-minimized {
+    left: auto;
+  }
+}
+
+.hms-import-backdrop :is(button, a, input, select, textarea):focus-visible,
+.hms-import-status-panel :is(button, a, input, select, textarea):focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 3px;
+}
+@media (hover: hover) {
+  .hms-import-backdrop button:not(:disabled):hover,
+  .hms-import-status-panel button:not(:disabled):hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    outline: 1px solid currentColor;
+    outline-offset: 1px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hms-import-backdrop *,
+  .hms-import-backdrop *::before,
+  .hms-import-backdrop *::after,
+  .hms-import-status-panel *,
+  .hms-import-status-panel *::before,
+  .hms-import-status-panel *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Botones que Safari dibuja con su fondo nativo gris: heredan el texto del tema
+   y dejan ver la superficie existente. No cambia colores ni temas. */
+.hms-import-backdrop .hms-import-error button.secondary,
+.hms-import-status-panel .hms-import-status-stop {
+  background-color: transparent;
+  background-image: none;
+  color: inherit;
+  border: 1px solid currentColor;
+  border-radius: 12px;
+}
+
+/* Tabletas en horizontal: el panel también respeta las zonas seguras. */
+@media (min-width: 961px) {
+  .hms-import-status-panel {
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    right: calc(16px + env(safe-area-inset-right, 0px));
+    max-height: calc(100dvh - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  }
+  .hms-import-pill-group > .hms-import-status-panel.is-minimized {
+    right: auto;
+    bottom: auto;
+  }
+  .hms-import-pill-group {
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    right: calc(16px + env(safe-area-inset-right, 0px));
+  }
+}

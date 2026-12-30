@@ -354,6 +354,26 @@ function Dashboard({
   const [mailCategory, setMailCategory] = useState<string | null>(null);
   const [importFlowStatus, setImportFlowStatus] =
     useState<ImportFlowStatus | null>(null);
+  const syncImportFlowStatus = useCallback((next: {
+    needs_initial_import?: boolean;
+    initial_import_complete?: boolean;
+    phase?: string;
+  }) => {
+    const completed = next.initial_import_complete;
+    const needs = next.needs_initial_import;
+    if (typeof completed !== "boolean" || typeof needs !== "boolean") return;
+    setImportFlowStatus((current) => {
+      if (!current) return current;
+      if (current.initial_import_complete === completed && current.needs_initial_import === needs) return current;
+      return {
+        ...current,
+        initial_import_complete: completed,
+        needs_initial_import: needs,
+        phase: (next.phase ?? current.phase) as ImportFlowStatus["phase"],
+        active: completed ? null : current.active,
+      };
+    });
+  }, []);
   const [initialFlowOpened, setInitialFlowOpened] = useState(false);
   // La importación inicial espera a que el paso de notificaciones termine o se omita.
   const [wantsInitialImport, setWantsInitialImport] = useState(false);
@@ -711,6 +731,7 @@ function Dashboard({
         {usesGuidedImport ? (
           <ImportStatusPanel
             onStatus={updateDownloadIssue}
+            onServerStatus={syncImportFlowStatus}
             onFinished={() => {
               void loadDashboard();
               window.dispatchEvent(new Event("hms:data-changed"));

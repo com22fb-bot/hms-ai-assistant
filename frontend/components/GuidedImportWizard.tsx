@@ -25,6 +25,8 @@ import {
   startImportWithRecovery,
 } from "@/lib/importStartRecovery";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
+import "./import-responsive.css";
+import { createStatusOrder, IMPORT_ACTIVE_POLL_MS, IMPORT_IDLE_POLL_MS, notifyImportChanged, subscribeImportRefresh } from "@/lib/importCrossDevice";
 import { importCategoryLabel, importText, type ImportKey } from "@/lib/i18n/importWizard";
 import { downloadPlan } from "@/lib/importPlan";
 import { failureCopy, isPausedDownload } from "@/lib/importFailureCopy";
@@ -250,13 +252,20 @@ export function GuidedImportWizard({
   const processingSeen = useRef(false);
   const startLock = useRef(createStartLock());
   const completionSent = useRef(false);
+  const statusOrder = useRef(createStatusOrder());
+  const latestStatus = useRef<ImportStatus | null>(null);
 
   async function loadStatus(): Promise<ImportStatus> {
     // Nunca un indicador girando sin fin: el estado tiene tiempo límite.
+    const ticket = statusOrder.current.begin();
     const data = await withTimeout(
       hmsJson<ImportStatus>(`${API}/status`, { cache: "no-store" }),
       STATUS_CLIENT_TIMEOUT_MS,
     );
+    if (!statusOrder.current.accept(ticket) && latestStatus.current) {
+      return latestStatus.current;
+    }
+    latestStatus.current = data;
     setStatus(data);
     return data;
   }
@@ -370,28 +379,35 @@ export function GuidedImportWizard({
     };
   }, []);
 
+  const isActive = Boolean(status?.active);
+  const hasStatus = Boolean(status && typeof status === "object");
   useEffect(() => {
-    if (!status?.active) {
-      return;
-    }
-
-    processingSeen.current = true;
+    if (!hasStatus) return;
+    if (isActive) processingSeen.current = true;
     let failures = 0;
     let inFlight = false;
+    let pending = false;
+    let disposed = false;
 
     // One dropped progress check (phone locked, app switched, Wi-Fi <-> data)
     // must not paint a scary error: the download keeps running on the server.
+    // También se consulta en pausa, revisión o final: otro dispositivo de la
+    // misma cuenta puede iniciar, reanudar o detener la descarga.
     const poll = () => {
-      if (inFlight) return;
+      if (disposed || startLock.current.locked) return;
+      if (inFlight) {
+        pending = true;
+        return;
+      }
       inFlight = true;
       void loadStatus()
-        .then(() => {
+        .then((data) => {
           failures = 0;
-          setError(null);
+          if (!disposed && (isActive || Boolean(data?.active))) setError(null);
         })
         .catch((reason) => {
           failures += 1;
-          if (shouldSurfacePollError(failures)) {
+          if (!disposed && isActive && shouldSurfacePollError(failures)) {
             setError(
               readableError(
                 reason,
@@ -402,22 +418,24 @@ export function GuidedImportWizard({
         })
         .finally(() => {
           inFlight = false;
+          if (pending && !disposed) {
+            pending = false;
+            poll();
+          }
         });
     };
 
-    const timer = window.setInterval(poll, 5000);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") poll();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    window.addEventListener("online", poll);
+    const timer = window.setInterval(() => {
+      if (isActive || document.visibilityState !== "hidden") poll();
+    }, isActive ? IMPORT_ACTIVE_POLL_MS : IMPORT_IDLE_POLL_MS);
+    const unsubscribe = subscribeImportRefresh(poll);
 
     return () => {
+      disposed = true;
       window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-      window.removeEventListener("online", poll);
+      unsubscribe();
     };
-  }, [status?.active]);
+  }, [hasStatus, isActive]);
 
   useEffect(() => {
     if (
@@ -460,6 +478,7 @@ export function GuidedImportWizard({
       if (outcome.kind === "started") {
         // Directo al panel: el avance real se ve en ImportStatusPanel.
         window.dispatchEvent(new Event("hms:import-started"));
+        notifyImportChanged();
         onClose();
         return;
       }

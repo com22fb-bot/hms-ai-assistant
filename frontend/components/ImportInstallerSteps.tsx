@@ -1,15 +1,15 @@
 "use client";
 
 import { Check, LoaderCircle } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import {
   formatEta,
   installerLang,
+  installerNotice,
   installerView,
   INSTALLER_TEXT,
-  NOTICES,
   stableEtaSeconds,
   STEP_COPY,
   type InstallerStatus,
@@ -24,7 +24,7 @@ export function ImportInstallerSteps({ status }: { status: InstallerStatus }) {
   const lang = installerLang(language);
   const view = installerView(status);
   const [tick, setTick] = useState(0);
-  const samples = useRef<RateSample[]>([]);
+  const [samples, setSamples] = useState<RateSample[]>([]);
 
   useEffect(() => {
     const id = window.setInterval(() => setTick((v) => v + 1), NOTICE_ROTATE_MS);
@@ -33,17 +33,15 @@ export function ImportInstallerSteps({ status }: { status: InstallerStatus }) {
 
   const processed = view.downloaded;
   useEffect(() => {
-    const list = samples.current;
-    if (!list.length || list[list.length - 1].processed !== processed) {
-      list.push({ at: Date.now(), processed });
-      if (list.length > 6) list.shift();
-    }
+    setSamples((list) => {
+      if (list.length && list[list.length - 1].processed === processed) return list;
+      return [...list, { at: Date.now(), processed }].slice(-6);
+    });
   }, [processed]);
 
   const t = INSTALLER_TEXT[lang];
-  const notices = NOTICES[lang][view.current];
-  const notice = notices[tick % notices.length];
-  const eta = view.current === "download" ? stableEtaSeconds(samples.current, view.expected) : null;
+  const notice = installerNotice(language, view.current, tick);
+  const eta = view.current === "download" ? stableEtaSeconds(samples, view.expected) : null;
   const errors = Number(status?.progress?.download_errors ?? 0);
 
   return (

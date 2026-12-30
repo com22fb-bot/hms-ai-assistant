@@ -128,13 +128,13 @@ export const NOTICES: Record<InstallerLang, Record<InstallerStepId, string[]>> =
       "La conexión con tu correo es cifrada y de solo lectura.",
     ],
     count: [
-      "Puedes cerrar la app; seguimos en segundo plano y te avisamos al terminar.",
+      "Puedes cerrar la app; la descarga sigue en nuestros servidores. Al volver verás tu avance.",
       "Contamos solo lo que existe hoy; los correos nuevos seguirán llegando normal.",
     ],
     download: [
       "Los correos repetidos se omiten automáticamente.",
       "Si tu proveedor se pone lento, reintentamos solos.",
-      "Puedes cerrar la app; seguimos en segundo plano y te avisamos al terminar.",
+      "Puedes cerrar la app; la descarga sigue en nuestros servidores. Al volver verás tu avance.",
     ],
     classify: [
       "La IA de Donexto solo lee lo necesario para ordenar; no comparte tu correo.",
@@ -154,13 +154,13 @@ export const NOTICES: Record<InstallerLang, Record<InstallerStepId, string[]>> =
       "The connection to your mail is encrypted and read-only.",
     ],
     count: [
-      "You can close the app; we keep working in the background and let you know when it's done.",
+      "You can close the app; the download continues on our servers. You'll see your progress when you come back.",
       "We only count what's there today; new emails keep arriving as usual.",
     ],
     download: [
       "Duplicate emails are skipped automatically.",
       "If your provider slows down, we retry on our own.",
-      "You can close the app; we keep working in the background and let you know when it's done.",
+      "You can close the app; the download continues on our servers. You'll see your progress when you come back.",
     ],
     classify: [
       "Donexto AI only reads what's needed to organize; it never shares your mail.",
@@ -196,4 +196,23 @@ export function formatEta(seconds: number, lang: InstallerLang): string {
   const m = Math.round(seconds / 60);
   if (m < 60) return m + " min";
   return Math.floor(m / 60) + " h " + (m % 60) + " min";
+}
+
+// Las notificaciones push de la descarga están apagadas: nunca prometemos un aviso.
+export const CLOSE_APP_NOTICE: Record<string, string> = {
+  es: "Puedes cerrar la app; la descarga sigue en nuestros servidores. Al volver verás tu avance.",
+  en: "You can close the app; the download continues on our servers. You'll see your progress when you come back.",
+  fr: "Vous pouvez fermer l'application ; le téléchargement continue sur nos serveurs. À votre retour, vous retrouverez votre progression.",
+  it: "Puoi chiudere l'app; il download continua sui nostri server. Quando torni vedrai i tuoi progressi.",
+  pt: "Você pode fechar o app; o download continua nos nossos servidores. Ao voltar, você verá seu progresso.",
+};
+
+export function installerNotice(language: string | null | undefined, step: InstallerStepId, tick: number): string {
+  const lang = installerLang(language);
+  const notices = NOTICES[lang][step];
+  const notice = notices[tick % notices.length];
+  if (notice === CLOSE_APP_NOTICE[lang]) {
+    return CLOSE_APP_NOTICE[String(language ?? "")] ?? CLOSE_APP_NOTICE.en;
+  }
+  return notice;
 }

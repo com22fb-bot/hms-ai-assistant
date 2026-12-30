@@ -452,10 +452,10 @@ def sync_gmail_page(
             apply_standardized_rfc_fields(_pd_item[2])
         if pending_rows:
             try:
-                insert_response = (
-                    client.table("communication_messages")
-                    .insert([item[2] for item in pending_rows])
-                    .execute()
+                from app.services.import_upsert import MESSAGE_CONFLICT, insert_ignore_conflicts
+
+                insert_response = insert_ignore_conflicts(
+                    client, "communication_messages", [item[2] for item in pending_rows], MESSAGE_CONFLICT
                 )
                 created = getattr(insert_response, "data", None) or []
                 if not isinstance(created, list) or len(created) != len(pending_rows):
@@ -472,12 +472,13 @@ def sync_gmail_page(
             except Exception:
                 for external_message_id, no_engine, payload_row, metas in pending_rows:
                     try:
-                        insert_response = (
-                            client.table("communication_messages")
-                            .insert(payload_row)
-                            .execute()
-                        )
+                        from app.services.import_upsert import MESSAGE_CONFLICT, insert_ignore_conflicts
+
+                        insert_response = insert_ignore_conflicts(client, "communication_messages", payload_row, MESSAGE_CONFLICT)
                         created_message = _first_row(insert_response)
+                        if not created_message and getattr(insert_response, "data", None) == []:
+                            duplicates += 1
+                            continue
                         if not created_message:
                             raise RuntimeError("Supabase no confirmó la creación del mensaje.")
                         inserted += 1

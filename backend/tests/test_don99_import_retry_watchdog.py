@@ -295,7 +295,7 @@ class _ThreadClient:
         original = query.execute
 
         def execute():
-            if query.op == "insert":
+            if query.op in ("insert", "upsert"):
                 self.insert_attempts += 1
                 if self.fail_inserts > 0:
                     self.fail_inserts -= 1

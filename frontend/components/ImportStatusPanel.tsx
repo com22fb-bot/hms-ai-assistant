@@ -6,6 +6,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { hmsJson } from "@/lib/hmsApi";
 import { downloadIssueFrom, type DownloadIssue } from "@/lib/nucleo/dashboardV3";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
+import "./import-responsive.css";
+import { createStatusOrder, notifyImportChanged, subscribeImportRefresh } from "@/lib/importCrossDevice";
 import {
   closeImportPanel,
   IMPORT_PANEL_AUTO_CLOSE_MS,
@@ -36,6 +38,8 @@ type Status = {
   server_time?: string;
   active?: unknown;
   failure?: { message?: string } | null;
+  needs_initial_import?: boolean;
+  initial_import_complete?: boolean;
   cap_reached?: boolean;
   max_emails_cap?: number | null;
   recent_cases?: { id: string; title: string; priority?: string }[];
@@ -112,7 +116,7 @@ function duration(seconds: number) {
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
 }
 
-export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () => void; onStatus?: (issue: DownloadIssue) => void }) {
+export function ImportStatusPanel({ onFinished, onStatus, onServerStatus }: { onFinished?: () => void; onStatus?: (issue: DownloadIssue) => void; onServerStatus?: (status: Status) => void }) {
   const { language } = useLanguage();
   const t = language === "es" ? TXT.es : TXT.en;
   const [status, setStatus] = useState<Status | null>(null);
@@ -122,6 +126,7 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
   const wasActive = useRef(false);
   const manuallyClosed = useRef(false);
   const autoCloseTimer = useRef<number | undefined>(undefined);
+  const statusOrder = useRef(createStatusOrder());
   // Minimizado por el usuario durante la descarga activa (no detiene la descarga).
   const [memory, setMemory] = useState<ImportPanelMemory>(() => {
     const base = initialPanelMemory();
@@ -183,11 +188,14 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
   }, [clearAutoClose]);
 
   const load = useCallback(async () => {
+    const ticket = statusOrder.current.begin();
     try {
       const data = await hmsJson<Status>("/api/hms/gmail/import/status", { cache: "no-store" });
+      if (!statusOrder.current.accept(ticket)) return wasActive.current;
       setOffline(false);
       setStatus(data);
       onStatus?.(downloadIssueFrom(data));
+      onServerStatus?.(data);
       const active = Boolean(data.active);
       if (!active) rememberDismissed(false);
       setMemory((current) => nextPanelMemory(current, active));
@@ -212,19 +220,27 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
       }
       return active;
     } catch {
+      if (!statusOrder.current.accept(ticket)) return wasActive.current;
       setOffline(true);
       return wasActive.current;
     }
-  }, [clearAutoClose, onFinished, onStatus, visible, rememberDismissed]);
+  }, [clearAutoClose, onFinished, onStatus, onServerStatus, visible, rememberDismissed]);
 
   useEffect(() => () => clearAutoClose(), [clearAutoClose]);
 
   useEffect(() => {
     let stop = false;
     let timer: number | undefined;
+    let generation = 0;
     const tick = async () => {
+      const mine = ++generation;
       const active = await load();
-      if (!stop) timer = window.setTimeout(tick, active ? 5000 : 20000);
+      if (!stop && mine === generation) {
+        window.clearTimeout(timer);
+        // En reposo también se consulta para reflejar lo que hizo otro dispositivo.
+        const hidden = document.visibilityState === "hidden";
+        timer = window.setTimeout(tick, active ? 5000 : hidden ? 20000 : 10000);
+      }
     };
     void tick();
     const kick = () => {
@@ -237,11 +253,22 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
       rememberMinimized(false);
       kick();
     };
+    let coalesce: number | undefined;
+    const refresh = () => {
+      if (coalesce !== undefined) return;
+      coalesce = window.setTimeout(() => {
+        coalesce = undefined;
+        if (!stop) kick();
+      }, 100);
+    };
     window.addEventListener("hms:import-started", started);
+    const unsubscribe = subscribeImportRefresh(refresh);
     return () => {
       stop = true;
       window.clearTimeout(timer);
+      window.clearTimeout(coalesce);
       window.removeEventListener("hms:import-started", started);
+      unsubscribe();
     };
   }, [load, rememberMinimized, rememberDismissed]);
 
@@ -249,7 +276,9 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
     setStopping(true);
     try {
       await hmsJson("/api/hms/gmail/import/cancel", { method: "POST" });
+      statusOrder.current.invalidate();
       await load();
+      notifyImportChanged();
     } finally {
       setStopping(false);
     }
