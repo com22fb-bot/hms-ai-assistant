@@ -12,6 +12,7 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { DonextoMark } from "@/components/brand/DonextoMark";
 import { GuidedImportWizard } from "@/components/GuidedImportWizard";
 import { ImportStatusPanel } from "@/components/ImportStatusPanel";
+import { DismissibleNotice } from "@/components/FloatingNotice";
 import type { DownloadIssue } from "@/lib/nucleo/dashboardV3";
 import { ConfirmEmailGate } from "@/components/auth/ConfirmEmailGate";
 import { LoginScreen } from "@/components/auth/LoginScreen";
@@ -691,9 +692,12 @@ function Dashboard({
         }}
       />
       {notice ? (
-        <p className="nx-external-notice" role="status">{notice}</p>
+        <DismissibleNotice resetKey={notice} onDismiss={() => setNotice(null)} testId="external-notice-close">
+          <p className="nx-external-notice" role="status"><span>{notice}</span></p>
+        </DismissibleNotice>
       ) : null}
       {reauth && !notice ? (
+        <DismissibleNotice resetKey={reauth.title + reauth.detail} testId="reauth-notice-close">
         <div className="nx-external-notice nx-reauth" role="alert">
           <strong>{reauth.title}</strong>
           <span>{reauth.detail}</span>
@@ -701,6 +705,7 @@ function Dashboard({
             Reconectar
           </button>
         </div>
+        </DismissibleNotice>
       ) : null}
 
         {usesGuidedImport ? (

@@ -112,7 +112,9 @@ def sanitize_preferences(raw: Any) -> dict[str, Any]:
         "vibrate": bool(raw.get("vibrate", True)),
         "captions": bool(raw.get("captions", True)),
         "transcript": bool(raw.get("transcript", True)),
-        "guide": bool(raw.get("guide", True)),
+        # Nexto: apagado salvo activación explícita con el nuevo valor por defecto.
+        "guide": raw.get("guide") is True and raw.get("guideOptIn") is True,
+        "guideOptIn": raw.get("guide") is True and raw.get("guideOptIn") is True,
         "soundEnabled": bool(raw.get("soundEnabled", True)),
         "volume": volume,
         "snooze": snooze,

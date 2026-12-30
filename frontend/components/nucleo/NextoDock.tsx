@@ -15,7 +15,8 @@ import {
   NEXTO_POS_KEY,
   bubbleSide,
   distanceToRect,
-  clampPos,
+  clampPosToBounds,
+  dockCorrection,
   isDrag,
   nudge,
   parsePos,
@@ -45,6 +46,24 @@ const HELP_SELECTOR = "[data-help-key],[data-help]";
 
 function viewport() {
   return { w: window.innerWidth, h: window.innerHeight };
+}
+
+/** Area that does not cover the desktop sidebar (account, sign out) or the mobile tab bar. */
+function safeBounds() {
+  const margin = 14;
+  let left = margin;
+  let bottom = window.innerHeight - margin;
+  const mobile = window.innerWidth <= 960;
+  if (!mobile) {
+    const sidebar = document.querySelector<HTMLElement>(".nx .sidebar");
+    const rect = sidebar?.getBoundingClientRect();
+    if (rect && rect.width > 0) left = Math.max(left, rect.right + margin);
+  } else {
+    const tabbar = document.querySelector<HTMLElement>(".nx .tabbar");
+    const rect = tabbar?.getBoundingClientRect();
+    if (rect && rect.height > 0) bottom = Math.min(bottom, rect.top - margin);
+  }
+  return { left, top: margin, right: window.innerWidth - margin, bottom };
 }
 
 /** Nearest element with help under (x, y), ignoring the robot and its bubble. */
@@ -87,7 +106,7 @@ export function NextoDock({ label, hint, bubble, robot, onActivate, onExplain, o
       return;
     }
     const box = size();
-    const clamped = clampPos(next, box, viewport());
+    const clamped = clampPosToBounds(next, box, safeBounds());
     setPlacement({ pos: clamped, side: bubbleSide(clamped, box, viewport()) });
   }, [size]);
 
@@ -141,6 +160,45 @@ export function NextoDock({ label, hint, bubble, robot, onActivate, onExplain, o
     return () => window.removeEventListener("pointermove", onMove);
   }, [watchApproach]);
 
+  // Keep the robot AND its bubble away from navigation, including saved positions.
+  const correction = useRef<DockPos>({ x: 0, y: 0 });
+  useEffect(() => {
+    const dock = dockRef.current;
+    if (!dock) return;
+    let frame = 0;
+    const adjust = () => {
+      dock.style.translate = "";
+      correction.current = { x: 0, y: 0 };
+      if (window.getComputedStyle(dock).display === "none") return;
+      const parts = Array.from(dock.querySelectorAll<HTMLElement>(":scope > .bot, :scope > .bubble, :scope > .bot-hide"))
+        .map((el) => el.getBoundingClientRect())
+        .filter((rect) => rect.width > 0 && rect.height > 0);
+      if (parts.length === 0) return;
+      const union = {
+        left: Math.min(...parts.map((p) => p.left)),
+        top: Math.min(...parts.map((p) => p.top)),
+        right: Math.max(...parts.map((p) => p.right)),
+        bottom: Math.max(...parts.map((p) => p.bottom)),
+      };
+      const next = dockCorrection(union, safeBounds());
+      correction.current = next;
+      if (next.x || next.y) dock.style.translate = next.x + "px " + next.y + "px";
+    };
+    const schedule = () => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(adjust);
+    };
+    adjust();
+    window.addEventListener("resize", schedule);
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : null;
+    observer?.observe(dock);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("resize", schedule);
+      observer?.disconnect();
+    };
+  }, [bubble, placement]);
+
   const save = (next: DockPos | null) => {
     try {
       if (next) window.localStorage.setItem(NEXTO_POS_KEY, JSON.stringify(next));
@@ -156,7 +214,7 @@ export function NextoDock({ label, hint, bubble, robot, onActivate, onExplain, o
   };
 
   function currentPos(): DockPos {
-    if (pos) return pos;
+    if (pos) return { x: pos.x + correction.current.x, y: pos.y + correction.current.y };
     const rect = botRef.current?.getBoundingClientRect();
     return { x: rect?.left ?? window.innerWidth - 120, y: rect?.top ?? window.innerHeight - 140 };
   }
@@ -185,7 +243,7 @@ export function NextoDock({ label, hint, bubble, robot, onActivate, onExplain, o
       onApproach?.();
     }
     event.preventDefault();
-    const next = clampPos({ x: state.ox + dx, y: state.oy + dy }, size(), viewport());
+    const next = clampPosToBounds({ x: state.ox + dx, y: state.oy + dy }, size(), safeBounds());
     setPos(next);
     // Live explanation while dragging, at most every 300 ms.
     const now = Date.now();
@@ -206,7 +264,7 @@ export function NextoDock({ label, hint, bubble, robot, onActivate, onExplain, o
     window.setTimeout(() => {
       suppressClick.current = false;
     }, 250);
-    const next = clampPos({ x: state.ox + event.clientX - state.sx, y: state.oy + event.clientY - state.sy }, size(), viewport());
+    const next = clampPosToBounds({ x: state.ox + event.clientX - state.sx, y: state.oy + event.clientY - state.sy }, size(), safeBounds());
     setPos(next);
     save(next);
     if (!cancelled) explainHere(next);
@@ -222,7 +280,7 @@ export function NextoDock({ label, hint, bubble, robot, onActivate, onExplain, o
     const moved = nudge(currentPos(), event.key, event.shiftKey);
     if (!moved) return;
     event.preventDefault();
-    const next = clampPos(moved, size(), viewport());
+    const next = clampPosToBounds(moved, size(), safeBounds());
     setPos(next);
     save(next);
     if (keyTimer.current !== null) window.clearTimeout(keyTimer.current);

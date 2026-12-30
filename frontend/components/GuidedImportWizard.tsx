@@ -30,6 +30,7 @@ import {
   withTimeout,
 } from "@/lib/importInventoryFallback";
 import { useModalClose } from "@/hooks/useModalClose";
+import { NoticeCloseButton } from "@/components/FloatingNotice";
 
 
 type Breakdown = {
@@ -485,6 +486,7 @@ export function GuidedImportWizard({
     const processed = progress?.downloaded ?? 0;
     const pct = expected ? Math.min(100, Math.round((processed * 100) / expected)) : 0;
     return (
+      <div className="hms-import-pill-group is-wizard">
       <button
         type="button"
         className="hms-import-minimized-chip"
@@ -498,6 +500,8 @@ export function GuidedImportWizard({
         <span>{pct}%</span>
         <Maximize2 size={16} aria-hidden />
       </button>
+      <NoticeCloseButton label={T("close")} testId="guided-import-minimized-close" onClose={onClose} />
+      </div>
     );
   }
 

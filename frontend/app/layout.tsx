@@ -9,6 +9,7 @@ import "./globals.css";
 import "./approved-ui.css";
 import "./donexto-skin.css";
 import "./modal-close.css";
+import "./floating-notices.css";
 
 const hmsSans = Outfit({
   variable: "--font-hms-sans",

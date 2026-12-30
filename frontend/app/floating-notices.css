@@ -1,0 +1,129 @@
+/* DON-100: avisos flotantes. Solo posición, tamaño y visibilidad; sin colores nuevos. */
+.dx-modal-close.dx-notice-close,
+.dx-modal-close.dx-notice-close.dx-notice-close {
+  position: relative;
+  top: auto;
+  right: auto;
+  float: none;
+  flex: 0 0 44px;
+  align-self: center;
+  display: inline-grid;
+  min-width: 44px;
+  min-height: 44px;
+  width: 44px;
+  height: 44px;
+  margin: 0 0 0 auto;
+  vertical-align: middle;
+}
+
+.nx-external-notice.dx-dismissible,
+.nx .flash.dx-dismissible,
+.nx .caption-bar.dx-dismissible,
+.nx .preview-pill.dx-dismissible,
+.nx .error-line.dx-dismissible {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.nx .flash.dx-dismissible {
+  max-width: calc(100vw - 32px);
+  box-sizing: border-box;
+}
+.nx .caption-bar.dx-dismissible { box-sizing: border-box; }
+.nx .dx-notice.dx-dismissible > .dx-notice-close { order: -1; }
+.dx-dismissible > .dx-notice-close { align-self: flex-end; }
+
+/* Píldoras de descarga: expandir y cerrar son botones separados. */
+.hms-import-pill-group {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100vw - 32px);
+  box-sizing: border-box;
+}
+.hms-import-pill-group.is-wizard { z-index: 121; }
+.hms-import-pill-group > .hms-import-status-panel.is-minimized,
+.hms-import-pill-group > .hms-import-minimized-chip {
+  position: static;
+  min-width: 0;
+  max-width: calc(100vw - 82px);
+  min-height: 44px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.hms-import-pill-group > .dx-notice-close {
+  background: var(--nx-surface, #10141c);
+  color: var(--nx-text, #f3f5f8);
+}
+
+/* Nexto y su globo: siempre fuera del menú, de la cuenta y de la navegación. */
+.nx .bot-dock,
+.nx .bot-dock.is-dragging { z-index: 20; }
+.nx .bot-dock { max-width: calc(100vw - 16px); }
+.nx .bot-dock .bubble { box-sizing: border-box; max-width: calc(100vw - 16px); }
+
+@media (min-width: 961px) {
+  .nx .bot-dock { max-width: calc(100vw - (176px + 56px * var(--fs, 1)) - 16px); }
+  .hms-import-status-panel:not(.is-minimized) { max-width: calc(100vw - 248px); }
+}
+
+@media (max-width: 960px) {
+  .nx .bot-dock:not(.is-placed) {
+    bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* El menú móvil tiene prioridad: los avisos vuelven al cerrarlo. */
+  body:has(.nx .sidebar.is-open) :is(
+    .nx .bot-dock,
+    .nx .nexto-restore,
+    .nx .flash,
+    .nx .caption-bar,
+    .nx .preview-pill,
+    .nx .sync-toast,
+    .nx .pwa-banner,
+    .nx-external-notice,
+    .hms-import-status-panel,
+    .hms-import-pill-group,
+    .hms-import-minimized-chip,
+    .dx-passkey-prompt
+  ) {
+    display: none !important;
+  }
+
+  .nx .bot-dock .bubble {
+    max-width: calc(100vw - 110px);
+    max-height: calc(100dvh - 120px - env(safe-area-inset-bottom, 0px));
+    overflow: auto;
+  }
+
+  .hms-import-pill-group {
+    right: 12px;
+    bottom: calc(84px + 12px + env(safe-area-inset-bottom, 0px));
+    max-width: calc(100vw - 24px);
+  }
+  .nx-external-notice {
+    bottom: calc(84px + 12px + env(safe-area-inset-bottom, 0px));
+    box-sizing: border-box;
+  }
+  .dx-passkey-prompt {
+    bottom: calc(84px + 12px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+}
+
+/* Con cualquier modal, hoja o menú abierto se ocultan Nexto y su globo. */
+body:has(
+  [aria-modal="true"],
+  dialog[open],
+  .nx .hp-panel,
+  .nx [role="menu"],
+  .nx .results,
+  .dx-passkey-prompt,
+  .hms-mail-detail-loading
+) .nx :is(.bot-dock, .nexto-restore),
+.nx[data-nexto-blocked="on"] :is(.bot-dock, .nexto-restore) {
+  display: none !important;
+}

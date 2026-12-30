@@ -117,3 +117,24 @@ export function distanceToRect(x: number, y: number, rect: { left: number; top: 
   const dy = Math.max(rect.top - y, 0, y - rect.bottom);
   return Math.hypot(dx, dy);
 }
+
+export type Rect = { left: number; top: number; right: number; bottom: number };
+
+/** Moves the robot together with its bubble into the area that excludes navigation. */
+export function dockCorrection(rect: Rect, bounds: Rect): DockPos {
+  let x = 0;
+  let y = 0;
+  if (rect.right > bounds.right) x = bounds.right - rect.right;
+  if (rect.left + x < bounds.left) x = bounds.left - rect.left;
+  if (rect.bottom > bounds.bottom) y = bounds.bottom - rect.bottom;
+  if (rect.top + y < bounds.top) y = bounds.top - rect.top;
+  return { x: Math.round(x), y: Math.round(y) };
+}
+
+/** Keeps the robot itself inside the safe area while dragging or restoring it. */
+export function clampPosToBounds(pos: DockPos, size: DockSize, bounds: Rect): DockPos {
+  return {
+    x: Math.round(Math.min(Math.max(pos.x, bounds.left), Math.max(bounds.left, bounds.right - size.w))),
+    y: Math.round(Math.min(Math.max(pos.y, bounds.top), Math.max(bounds.top, bounds.bottom - size.h))),
+  };
+}

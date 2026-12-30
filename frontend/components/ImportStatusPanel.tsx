@@ -23,6 +23,7 @@ import {
 } from "@/lib/nucleo/importUiState";
 import "./import-status-panel.css";
 import { useEscapeClose } from "@/hooks/useModalClose";
+import { NoticeCloseButton } from "@/components/FloatingNotice";
 
 /** Estado REAL de la importación guiada, leído del job en el servidor (nada simulado). */
 type Status = {
@@ -130,6 +131,23 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
     }
     return base;
   });
+  const [dismissed, setDismissed] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return window.sessionStorage.getItem("donexto.importPanel.dismissed") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const rememberDismissed = useCallback((value: boolean) => {
+    setDismissed(value);
+    try {
+      if (value) window.sessionStorage.setItem("donexto.importPanel.dismissed", "1");
+      else window.sessionStorage.removeItem("donexto.importPanel.dismissed");
+    } catch {
+      /* ignorar */
+    }
+  }, []);
   const rememberMinimized = useCallback((minimized: boolean) => {
     try {
       if (minimized) window.sessionStorage.setItem(IMPORT_PANEL_MINIMIZED_KEY, "1");
@@ -169,6 +187,7 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
       setStatus(data);
       onStatus?.(downloadIssueFrom(data));
       const active = Boolean(data.active);
+      if (!active) rememberDismissed(false);
       setMemory((current) => nextPanelMemory(current, active));
       const next = nextImportPanelState(
         { visible, wasActive: wasActive.current, manuallyClosed: manuallyClosed.current },
@@ -194,7 +213,7 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
       setOffline(true);
       return wasActive.current;
     }
-  }, [clearAutoClose, onFinished, onStatus, visible]);
+  }, [clearAutoClose, onFinished, onStatus, visible, rememberDismissed]);
 
   useEffect(() => () => clearAutoClose(), [clearAutoClose]);
 
@@ -211,6 +230,7 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
       void tick();
     };
     const started = () => {
+      rememberDismissed(false);
       setMemory((current) => panelOnImportStarted(current));
       rememberMinimized(false);
       kick();
@@ -221,7 +241,7 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
       window.clearTimeout(timer);
       window.removeEventListener("hms:import-started", started);
     };
-  }, [load, rememberMinimized]);
+  }, [load, rememberMinimized, rememberDismissed]);
 
   async function stopDownload() {
     setStopping(true);
@@ -244,7 +264,9 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
   const processedNow = p?.processed ?? p?.downloaded ?? 0;
   const pctNow = expectedNow ? Math.min(100, Math.round((processedNow * 100) / expectedNow)) : 0;
   if (view === "minimized") {
+    if (dismissed) return null;
     return (
+      <div className="hms-import-pill-group">
       <button
         type="button"
         className="hms-import-status-panel is-minimized"
@@ -258,6 +280,8 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
         <span>{pctNow}%</span>
         <Maximize2 size={16} aria-hidden />
       </button>
+      <NoticeCloseButton label={t.close} testId="import-status-minimized-close" onClose={() => rememberDismissed(true)} />
+      </div>
     );
   }
   const js = status.job_status ?? "";
@@ -290,6 +314,7 @@ export function ImportStatusPanel({ onFinished, onStatus }: { onFinished?: () =>
               >
                 <ChevronDown size={18} aria-hidden />
               </button>
+              <NoticeCloseButton label={t.close} testId="import-status-dismiss-active" onClose={() => { handleMinimize(); rememberDismissed(true); }} />
             </>
           ) : (
             <button type="button" className="hms-import-status-icon dx-modal-close" data-dx-close="" data-testid="import-status-close" aria-label={t.close} onClick={handleClose}>
