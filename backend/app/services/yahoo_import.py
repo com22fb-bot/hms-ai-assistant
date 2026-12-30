@@ -555,7 +555,29 @@ def _folder_uids_since(
     return _uid_search(client, "SINCE", imap_search_date(since))
 
 
-_imap_sleep = time.sleep
+import contextvars
+
+_imap_heartbeat: "contextvars.ContextVar[Any]" = contextvars.ContextVar("imap_heartbeat", default=None)
+
+
+def _imap_sleep(seconds: float) -> None:
+    """Espera IMAP. Si el trabajo dio un latido, lo renueva cada <=20 s de espera
+    para que el vigilante no confunda reintentos largos con una descarga detenida."""
+    callback = _imap_heartbeat.get()
+    if callback is None:
+        time.sleep(seconds)
+        return
+    remaining = max(0.0, float(seconds))
+    while True:
+        step = min(20.0, remaining)
+        time.sleep(step)
+        remaining -= step
+        try:
+            callback()
+        except Exception as _silent_error:
+            log_ignored_error(_silent_error, location="yahoo_import:heartbeat")
+        if remaining <= 0:
+            break
 
 
 def _collect_refs(
@@ -1025,6 +1047,21 @@ def _insert_yahoo_message_rows(
     raise AssertionError("unreachable")
 
 
+def _with_imap_heartbeat(fn: Any) -> Any:
+    import functools
+
+    @functools.wraps(fn)
+    def wrapper(*args: Any, heartbeat: Any = None, **kwargs: Any) -> Any:
+        token = _imap_heartbeat.set(heartbeat if callable(heartbeat) else None)
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _imap_heartbeat.reset(token)
+
+    return wrapper
+
+
+@_with_imap_heartbeat
 def sync_yahoo_page(
     *,
     account: dict[str, Any],
