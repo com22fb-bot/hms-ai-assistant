@@ -32,7 +32,12 @@ export type ProgressStatusData = {
   cap_reached?: boolean | null;
   max_emails_cap?: number | null;
   failure?: { reason?: string | null } | null;
+  download_phase?: string | null;
   progress?: {
+    /** DON-101: total y avance acumulado estables entre reanudaciones. */
+    total?: number | null;
+    processed_total?: number | null;
+    stored?: number | null;
     expected?: number | null;
     found?: number | null;
     processed?: number | null;
@@ -209,13 +214,19 @@ export function formatCount(value: number, lang: ProgressLang): string {
  */
 export function cumulativeProgress(status: ProgressStatus): { processed: number; expected: number; resumed: boolean } {
   const p = status?.progress ?? {};
-  const current = Math.max(n(p.processed), n(p.found), n(p.downloaded));
-  const expected = n(p.expected);
   const active = obj(status?.active) as JobLike;
   const latest = obj(status?.latest) as JobLike;
   const job = active ?? latest;
   const meta = obj(job?.metadata);
   const history = Array.isArray(meta?.resume_history) ? (meta!.resume_history as unknown[]) : [];
+  // DON-101 (servidor): total y avance acumulado ya estables entre reanudaciones.
+  if (typeof p.processed_total === "number" || typeof p.total === "number") {
+    const expected = n(p.total) || n(p.expected);
+    const processed = Math.max(n(p.processed_total), n(p.stored));
+    return { processed: expected > 0 ? Math.min(processed, expected) : processed, expected, resumed: history.length > 0 };
+  }
+  const current = Math.max(n(p.processed), n(p.found), n(p.downloaded));
+  const expected = n(p.expected);
   const provider = String(status?.provider ?? "").toLowerCase();
   let prior = 0;
   for (const entry of history) {
@@ -267,17 +278,17 @@ export function progressView(
   const reason = String(status?.failure?.reason ?? "");
   const longStall = heartbeatAgeSeconds(status) > LONG_STALL_SECONDS
     || (Boolean(options.offline) && n(options.offlineSeconds) > LONG_STALL_SECONDS);
-  const listing = expected <= 0 || (processed <= 0 && jobStatus === "queued");
-  const preparing = expected <= 0 || (processed <= 0 && (jobStatus === "queued" || n(status?.progress?.found) <= 0 && n(status?.progress?.downloaded) <= 0));
+  const downloadPhase = String(status?.download_phase ?? "").toLowerCase();
+  const preparing = downloadPhase === "listing" || expected <= 0
+    || (processed <= 0 && (jobStatus === "queued" || (n(status?.progress?.found) <= 0 && n(status?.progress?.downloaded) <= 0)));
 
   let kind: ProgressKind;
-  if (reason === "provider_throttled") kind = "provider_slow";
+  if (reason === "provider_throttled" || downloadPhase === "throttled") kind = "provider_slow";
   else if (longStall) kind = "slow";
   else if (preparing) kind = "preparing";
   else if (options.offline) kind = "working";
   else if (phase === "classifying") kind = "creating_cases";
   else kind = "reviewing";
-  void listing;
 
   let text = t[kind];
   if (kind === "provider_slow") {

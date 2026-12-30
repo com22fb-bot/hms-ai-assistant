@@ -146,3 +146,17 @@ test("el panel es una sola superficie mínima: sin pasos, sin lista de casos, si
   const apple = css.slice(css.indexOf("DON-105"));
   assert.deepEqual(apple.match(/#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/g), null);
 });
+
+test("DON-101: usa el total y el avance acumulado estables del servidor", () => {
+  const resumed: ProgressStatusData = {
+    ...running,
+    active: { id: "j", status: "running", metadata: { resume_history: [{ messages_found: 1760 }] } },
+    progress: { expected: 14309, found: 40, processed: 40, total: 16969, processed_total: 2700, stored: 2660 },
+  };
+  const c = cumulativeProgress(resumed);
+  assert.equal(c.processed, 2700);
+  assert.equal(c.expected, 16969);
+  const listing = progressView({ ...resumed, download_phase: "listing", progress: { expected: 0, total: 0, processed_total: 0 } }, "es");
+  assert.equal(listing.indeterminate, true);
+  assert.equal(listing.status, "Preparando tus correos…");
+});
