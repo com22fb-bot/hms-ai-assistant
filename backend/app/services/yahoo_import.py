@@ -199,6 +199,60 @@ def throttle_hint_seconds(error: BaseException | None) -> float | None:
     return None
 
 
+class ProviderThrottled(Exception):
+    """El proveedor frenó el acceso (p. ej. "[LIMIT]" al iniciar sesión IMAP).
+
+    No es un error del correo ni de credenciales: el trabajo se pausa con
+    motivo provider_throttled y se reanuda solo tras el enfriamiento.
+    """
+
+    def __init__(self, error: BaseException | None = None) -> None:
+        super().__init__(str(error) if error is not None else "provider_throttled")
+        self.original = error
+
+
+_AUTH_FAILURE_CODES = frozenset(
+    {"wrong_password", "app_password_required", "oauth_rejected", "yahoo_credentials_missing"}
+)
+
+
+def _is_auth_failure(error: BaseException | None) -> bool:
+    """Credenciales rechazadas o revocadas: requiere reconectar el buzón."""
+    from app.services.resilience import _imap_chain
+
+    for current in _imap_chain(error):
+        if str(getattr(current, "code", "") or "").lower() in _AUTH_FAILURE_CODES:
+            return True
+        text = str(current).lower()
+        if any(t in text for t in ("authenticationfailed", "invalid credentials", "invalid_grant")):
+            return True
+    return False
+
+
+def is_login_throttle_error(error: BaseException | None) -> bool:
+    """Freno o corte temporal al abrir/iniciar sesión IMAP (no credenciales)."""
+    from app.services.resilience import _imap_chain
+
+    if error is None:
+        return False
+    for current in _imap_chain(error):
+        code = str(getattr(current, "code", "") or "").lower()
+        if code in {"wrong_password", "app_password_required", "oauth_rejected", "yahoo_credentials_missing"}:
+            return False
+    if is_throttle_error(error):
+        return True
+    for current in _imap_chain(error):
+        code = str(getattr(current, "code", "") or "").lower()
+        if code in {"network", "throttled", "imap_connection_lost"}:
+            return True
+        if isinstance(current, (OSError, EOFError, TimeoutError)):
+            return True
+        text = str(current).lower()
+        if any(m in text for m in ("unavailable", "connection reset", "server disconnected", "eof")):
+            return True
+    return False
+
+
 class ProviderPace:
     """Ritmo de lectura IMAP: baja ante frenado y vuelve poco a poco al ritmo normal."""
 
@@ -1093,6 +1147,19 @@ def sync_yahoo_page(
                 imap_client = _open()
                 break
             except Exception as error:
+                if is_login_throttle_error(error) and not _is_auth_failure(error):
+                    # [LIMIT] / UNAVAILABLE / corte al iniciar sesión: esperar y
+                    # reintentar; si persiste, pausa por proveedor (no interrumpir).
+                    if attempt >= len(PROVIDER_RECONNECT_DELAYS):
+                        raise ProviderThrottled(error) from error
+                    delay = PROVIDER_RECONNECT_DELAYS[attempt]
+                    attempt += 1
+                    logger.warning(
+                        "yahoo_import login throttled; retry attempt=%d delay=%.1f err=%s",
+                        attempt, delay, type(error).__name__,
+                    )
+                    _imap_sleep(delay)
+                    continue
                 if not is_imap_connection_error(error):
                     raise
                 if attempt >= len(delays):
@@ -1156,10 +1223,15 @@ def sync_yahoo_page(
                         break
                     except Exception as open_error:
                         imap_client = None
-                        if not is_imap_connection_error(open_error):
+                        login_throttled = is_login_throttle_error(open_error) and not _is_auth_failure(open_error)
+                        if not login_throttled and not is_imap_connection_error(open_error):
                             _exhausted(open_error)
                             raise
                         if attempt >= len(delays):
+                            if login_throttled:
+                                # [LIMIT]/UNAVAILABLE/corte al volver a iniciar sesión,
+                                # agotados los reintentos: pausa por proveedor.
+                                raise ProviderThrottled(open_error) from open_error
                             raise _exhausted(open_error) from open_error
                         delay = delays[attempt]
                         attempt += 1
@@ -1173,6 +1245,12 @@ def sync_yahoo_page(
             "yahoo_import message retry folder_role=%s uid=%s attempt=%d err=%s",
             _role_for_safe(folder), uid, attempt, type(error).__name__,
         )
+        if imap_client is not None and not is_imap_connection_error(error):
+            # La conexión sigue abierta: esperar y repetir en la misma sesión.
+            # Volver a iniciar sesión por cada mensaje multiplica los LOGIN y
+            # provoca el freno "[LIMIT] LOGIN Rate limit hit" de Yahoo.
+            _imap_sleep(delay)
+            return
         _discard()
         _imap_sleep(delay)
         try:
@@ -1180,8 +1258,12 @@ def sync_yahoo_page(
             reconnects += 1
         except Exception as open_error:
             imap_client = None
-            if not is_imap_connection_error(open_error):
+            if not is_imap_connection_error(open_error) and not (
+                is_login_throttle_error(open_error) and not _is_auth_failure(open_error)
+            ):
                 raise
+            # No se pudo volver a abrir: el siguiente intento IMAP reconecta con
+            # sus propias esperas y, si el proveedor sigue frenando, pausa.
         _remember_client()
 
     def _role_for_safe(folder: str) -> str:
@@ -1346,6 +1428,8 @@ def sync_yahoo_page(
                             for got_uid, value in fetched_batch.items():
                                 prefetched[(folder, got_uid)] = value
                         except Exception as batch_error:
+                            if isinstance(batch_error, ProviderThrottled):
+                                raise
                             if is_throttle_error(batch_error):
                                 # Yahoo pide ir más despacio: lote más chico, espera creciente
                                 # con jitter y se sigue mensaje por mensaje (no es error).
@@ -1508,6 +1592,7 @@ def sync_yahoo_page(
                 provider_refusal = (
                     connection_lost
                     or isinstance(error, ImapConnectionLost)
+                    or isinstance(error, ProviderThrottled)
                     or is_throttle_error(error)
                 )
                 if provider_refusal:

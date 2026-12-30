@@ -120,11 +120,32 @@ _YAHOO_NETWORK = (
 )
 
 
+_YAHOO_THROTTLE_MARKERS = (
+    "[limit]",
+    "rate limit",
+    "too many",
+    "throttl",
+    "limit exceeded",
+    "[unavailable]",
+    "temporarily unavailable",
+    "server unavailable",
+    "try again later",
+)
+
+
 def classify_yahoo_app_error(error_text: str, submitted: str) -> YahooImapError:
     """Traduce el rechazo de Yahoo a un error que se puede seguir."""
     from app.services.imap_mail import scrub_secret
 
     text = scrub_secret(error_text or "", submitted).lower()
+    # DON-101: Yahoo frena el LOGIN con "[LIMIT] LOGIN Rate limit hit." (o
+    # UNAVAILABLE). No es un fallo de credenciales: es un freno temporal del
+    # proveedor y la descarga debe pausarse y reanudarse sola.
+    if any(marker in text for marker in _YAHOO_THROTTLE_MARKERS):
+        return YahooImapError(
+            scrub_secret(f"Yahoo IMAP limitó temporalmente el acceso. {error_text}".strip(), submitted),
+            code="throttled",
+        )
     if any(
         token in text
         for token in (
