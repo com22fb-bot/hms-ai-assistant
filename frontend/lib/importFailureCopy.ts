@@ -25,6 +25,7 @@ export function failureCopy(
   if (status?.failure?.reconnect_required || reason === "auth") return t("failedBody");
   if (reason === "error_rate_exceeded") return t("pausedErrorRate");
   if (reason === "stalled") return t("pausedStalled");
+  if (reason === "provider_throttled") return t("pausedProvider");
   if (isPausedDownload(status) || reason === "download_incomplete" || reason === "paused") {
     return t("pausedGeneric");
   }

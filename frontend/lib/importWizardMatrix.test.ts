@@ -30,6 +30,7 @@ const STATES: JobState[] = [
   { name: "queued", status: { phase: "downloading", active: { id: "j" }, job_status: "queued", progress: prog }, screen: "progress" },
   { name: "classifying", status: { phase: "classifying", active: { id: "j" }, job_status: "running", progress: prog }, screen: "progress" },
   { name: "paused-by-watchdog", status: { phase: "failed", needs_initial_import: true, active: null, job_status: "paused", resumable: true, failure: { reason: "error_rate_exceeded", message: "watchdog_error_rate_exceeded: la descarga se pausó automáticamente (incidencias 6 de 50 mensajes, 12.0%)." } }, inventory: true, screen: "failed" },
+  { name: "paused-provider-throttled", status: { phase: "failed", active: null, job_status: "paused", resumable: true, failure: { reason: "provider_throttled", message: "provider_throttled: el proveedor de correo pidió ir más despacio" } }, screen: "failed" },
   { name: "paused-stalled", status: { phase: "failed", active: null, job_status: "paused", resumable: true, failure: { reason: "stalled", message: "watchdog_stalled: la descarga se pausó automáticamente (sin avance durante 5 min)." } }, screen: "failed" },
   { name: "paused-by-user", status: { phase: "failed", active: null, job_status: "paused", resumable: true, failure: { reason: "paused", message: "pausada" } }, screen: "failed" },
   { name: "partial", status: { phase: "failed", active: null, job_status: "failed", resumable: true, failure: { reason: "download_incomplete", message: "La descarga quedó incompleta." } }, screen: "failed" },

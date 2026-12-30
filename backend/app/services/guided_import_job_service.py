@@ -286,6 +286,10 @@ _FRIENDLY_PAUSE_MESSAGES = {
         "Pausamos la descarga porque dejó de avanzar durante unos minutos. "
         "Lo ya descargado está a salvo."
     ),
+    "provider_throttled": (
+        "Yahoo nos pidió ir más despacio; seguimos solos en unos minutos. "
+        "Lo ya descargado está a salvo."
+    ),
 }
 
 
@@ -342,6 +346,122 @@ def _write_watchdog_admin_event(job: dict[str, Any], reason: str, counts: dict[s
     except Exception:
         _import_logger.warning("guided_import watchdog admin event failed job=%s", str(job.get("id") or "")[:8], exc_info=True)
     return None
+
+
+PROVIDER_COOLDOWN_SECONDS = (120.0, 300.0, 600.0, 1200.0)
+_provider_resume_timers: dict[str, Any] = {}
+
+
+def _provider_cooldown_seconds(attempt: int) -> float:
+    raw = os.getenv("IMPORT_PROVIDER_COOLDOWN_SECONDS", "").strip()
+    schedule = PROVIDER_COOLDOWN_SECONDS
+    if raw:
+        try:
+            schedule = tuple(float(x) for x in raw.split(",") if x.strip()) or schedule
+        except ValueError:
+            pass
+    return schedule[min(max(attempt, 0), len(schedule) - 1)]
+
+
+def _recover_provider_pause_if_due(account: dict[str, Any], jobs: list[dict[str, Any]]) -> None:
+    """Tras un reinicio, la pausa por proveedor se reanuda sola al vencer el enfriamiento."""
+    try:
+        for job in jobs or []:
+            meta = job.get("metadata") or {}
+            if str(job.get("status")) != "paused" or meta.get("pause_reason") != "provider_throttled":
+                continue
+            due = meta.get("auto_resume_at")
+            if not due or job.get("cancel_requested"):
+                return
+            when = datetime.fromisoformat(str(due).replace("Z", "+00:00"))
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+            job_id = str(job["id"])
+            if _now() >= when and job_id not in _provider_resume_timers:
+                _schedule_provider_resume(job_id, account, 0.0)
+            return
+    except Exception as error:
+        _import_logger.warning("guided_import provider pause recovery check failed err=%s", type(error).__name__)
+
+
+def pause_job_provider_throttled(job_id: str, deferred: int, cooldown: float) -> bool:
+    """Pausa reanudable con motivo propio: el proveedor corta o frena de forma sostenida."""
+    with _job_lock(job_id):
+        current = _job(job_id)
+        if _is_cancelled(current) or str(current.get("status")) not in {"running", "queued"}:
+            return False
+        meta = dict(current.get("metadata") or {})
+        meta.update({
+            "partial": True,
+            "resumable": True,
+            "completion_state": "paused",
+            "pause_reason": "provider_throttled",
+            "provider_deferred": int(deferred),
+            "auto_resume_at": _iso(_now() + timedelta(seconds=cooldown)),
+        })
+        _update_job(job_id, {
+            "status": "paused",
+            "last_error": "provider_throttled: el proveedor de correo pidió ir más despacio o cortó la conexión.",
+            "heartbeat_at": _iso(),
+            "metadata": meta,
+        })
+    _import_logger.warning("guided_import paused provider_throttled job=%s deferred=%d", job_id[:8], deferred)
+    try:
+        _write_watchdog_admin_event({**current, "metadata": meta}, "provider_throttled", _watchdog_counts(current))
+    except Exception:
+        pass
+    return True
+
+
+def _schedule_provider_resume(job_id: str, account: dict[str, Any], cooldown: float) -> None:
+    """Reanuda sola la pausa por proveedor tras el enfriamiento, si nadie la cambió."""
+    def _go() -> None:
+        _provider_resume_timers.pop(job_id, None)
+        try:
+            current = _job(job_id)
+            meta = current.get("metadata") or {}
+            if str(current.get("status")) != "paused" or meta.get("pause_reason") != "provider_throttled":
+                return
+            if current.get("cancel_requested"):
+                return
+            _resume_incomplete_job(account, current, None)
+            _import_logger.warning("guided_import auto-resumed after provider cooldown job=%s", job_id[:8])
+        except Exception as error:
+            _import_logger.warning("guided_import provider auto-resume failed job=%s err=%s", job_id[:8], type(error).__name__)
+
+    old = _provider_resume_timers.pop(job_id, None)
+    if old is not None:
+        old.cancel()
+    timer = threading.Timer(cooldown, _go)
+    timer.daemon = True
+    _provider_resume_timers[job_id] = timer
+    timer.start()
+
+
+def _handle_provider_deferral(job_id: str, account: dict[str, Any], sync_page: dict[str, Any], offset: int) -> bool:
+    """Devuelve True si el trabajo quedó pausado (provider_throttled)."""
+    deferred = int(sync_page.get("deferred_count") or 0)
+    with _job_lock(job_id):
+        current = _job(job_id)
+        meta = dict(current.get("metadata") or {})
+        rounds = int(meta.get("provider_deferral_rounds") or 0) + 1
+        meta["provider_deferral_rounds"] = rounds
+        meta["provider_deferred"] = deferred
+        # Repetir la misma página: lo ya guardado se omite como duplicado.
+        _update_job(job_id, {"next_page_token": str(offset), "heartbeat_at": _iso(), "metadata": meta})
+    sustained = bool(sync_page.get("provider_blocked")) and rounds >= 2
+    if not sustained and rounds < 4:
+        time.sleep(min(60.0, 5.0 * rounds))
+        return False
+    cooldown = _provider_cooldown_seconds(int(meta.get("provider_pause_count") or 0))
+    if pause_job_provider_throttled(job_id, deferred, cooldown):
+        with _job_lock(job_id):
+            latest = _job(job_id)
+            m = dict(latest.get("metadata") or {})
+            m["provider_pause_count"] = int(m.get("provider_pause_count") or 0) + 1
+            _update_job(job_id, {"metadata": m})
+        _schedule_provider_resume(job_id, account, cooldown)
+    return True
 
 
 def pause_job_by_watchdog(job_id: str, reason: str) -> bool:
@@ -1219,6 +1339,14 @@ def _run_job(job_id: str) -> None:
                 else:
                     work.put(inserted_message_ids)
 
+            deferred_n = int(sync_page.get("deferred_count") or 0)
+            if deferred_n and not _is_cancelled(_job(job_id)) and not _is_paused(_job(job_id)):
+                # Corte o frenado del proveedor: la página se repite (lo ya guardado se
+                # omite) y nada de esto cuenta como error. Pausa propia si es sostenido.
+                if _handle_provider_deferral(job_id, account, sync_page, int(job.get("next_page_token") or 0)):
+                    _finish_classifier(timeout=120)
+                    return
+                continue
             connection_lost = bool(sync_page.get("connection_lost"))
             if connection_lost or not bool(sync_page.get("has_more")):
                 # F1 (Gmail API): pasada de spam/papelera sin disparar el motor.
@@ -1504,6 +1632,8 @@ def get_guided_import_status(
         completed_initial = None
 
     _resume_if_needed(active)
+    if not active:
+        _recover_provider_pause_if_due(account, jobs)
 
     initial_complete = completed_initial is not None
     needs_initial = not initial_complete

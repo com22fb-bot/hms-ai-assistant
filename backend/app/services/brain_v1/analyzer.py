@@ -396,8 +396,26 @@ def _weak(result: Analysis) -> bool:
     return result.rule in _WEAK_RULES or (result.area is None and result.security_flag is None)
 
 
+def normalize_message_fields(message: dict[str, Any] | None) -> dict[str, Any]:
+    """Copia segura: remitente, destinatarios, asunto, fecha y cuerpo nunca son None."""
+    source = dict(message or {})
+    for key in ("sender", "subject", "body_text", "body_html", "snippet"):
+        if source.get(key) is None:
+            source[key] = ""
+        elif not isinstance(source.get(key), str):
+            source[key] = str(source.get(key))
+    for key in ("recipients", "cc", "bcc", "labels"):
+        value = source.get(key)
+        if value is None:
+            source[key] = []
+        elif isinstance(value, str):
+            source[key] = [value]
+    return source
+
+
 def analyze(message: dict[str, Any], *, user_verified: bool | None = None) -> Analysis:
     """Reglas deterministas y, solo con BRAIN_V1_LLM_FALLBACK activo, respaldo LLM cuando las reglas no están seguras."""
+    message = normalize_message_fields(message)
     result = _analyze_rules(message, user_verified=user_verified)
     from app.services.brain_v1 import llm_fallback
 
@@ -663,7 +681,7 @@ def _analyze(message: dict[str, Any], *, user_verified: bool | None = None) -> A
         analysis.reschedule = True
         if analysis.dates.event_at:
             return analysis
-    automated = _sender_is_automated(sender) or bool(TRANSACTIONAL_LOCALS.match(sender_email.split("@")[0].lower()))
+    automated = _sender_is_automated(sender) or bool(TRANSACTIONAL_LOCALS.match((sender_email or "").split("@")[0].lower()))
     # Post lote 4 (4): un remitente no automatizado cuenta si trae código de reserva (nunca solo por el asunto).
     firm_source = automated or bool(BOOKING_REF_RE.search(text))
     if BOOKING_RE.search(text) and firm_source and not BOOKING_NOT_FIRM_RE.search(text):

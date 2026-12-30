@@ -24,6 +24,7 @@ import logging
 import os
 import threading
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from typing import Any, Callable
@@ -214,7 +215,19 @@ def diagnose(technical: dict[str, Any], fallback: str) -> tuple[str, str]:
             if text:
                 return text, "ai"
     except Exception as error:
-        logger.warning("alert AI diagnosis failed err=%s", type(error).__name__)
+        status = getattr(error, "code", None)
+        code = ""
+        if isinstance(error, urllib.error.HTTPError):
+            try:
+                body = json.loads(error.read().decode("utf-8", "replace"))
+                code = str((body.get("error") or {}).get("code") or (body.get("error") or {}).get("type") or "")[:60]
+            except Exception:
+                code = ""
+        # Solo estado y código (sin clave ni contenido).
+        logger.warning(
+            "alert AI diagnosis failed err=%s status=%s code=%s",
+            type(error).__name__, status if isinstance(status, int) else "-", code or "-",
+        )
     return fallback[:600], "technical"
 
 
