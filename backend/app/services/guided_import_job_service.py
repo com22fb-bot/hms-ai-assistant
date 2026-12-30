@@ -712,17 +712,72 @@ def _schedule_provider_resume(job_id: str, account: dict[str, Any], cooldown: fl
     timer.start()
 
 
+def _refs_key_for(meta: dict[str, Any]) -> str | None:
+    for key in ("yahoo_refs", "icloud_refs"):
+        if key in meta:
+            return key
+    return None
+
+
+def _move_refs_to_end(refs: list[str], deferred: list[str]) -> tuple[list[str], int]:
+    """Manda las referencias diferidas al final para que el cursor avance."""
+    wanted = set(deferred)
+    keep = [ref for ref in refs if ref not in wanted]
+    moved = [ref for ref in refs if ref in wanted]
+    return keep + moved, len(moved)
+
+
 def _handle_provider_deferral(job_id: str, account: dict[str, Any], sync_page: dict[str, Any], offset: int) -> bool:
-    """Devuelve True si el trabajo quedó pausado (provider_throttled)."""
+    """Devuelve True si el trabajo quedó pausado (provider_throttled).
+
+    DON-101: los mensajes diferidos no bloquean el cursor. Tras una ronda se
+    marcan como diferidos, se mandan al final de la lista y la descarga sigue
+    con la página siguiente. Al terminar la lista principal se hace un barrido
+    final de los diferidos; si vuelven a fallar, el cursor avanza igual.
+    """
     deferred = int(sync_page.get("deferred_count") or 0)
+    deferred_refs = [str(item) for item in (sync_page.get("deferred_refs") or []) if item]
     with _job_lock(job_id):
         current = _job(job_id)
         meta = dict(current.get("metadata") or {})
         rounds = int(meta.get("provider_deferral_rounds") or 0) + 1
         meta["provider_deferral_rounds"] = rounds
         meta["provider_deferred"] = deferred
-        # Repetir la misma página: lo ya guardado se omite como duplicado.
-        _update_job(job_id, {"next_page_token": str(offset), "heartbeat_at": _iso(), "metadata": meta})
+        key = _refs_key_for(meta)
+        refs = [str(item) for item in (meta.get(key) or []) if item] if key else []
+        hold = [str(item) for item in (meta.get("deferred_hold") or []) if item]
+        in_sweep = bool(meta.get("deferred_sweep"))
+        page_size = max(1, int(current.get("batch_size") or 80))
+        values: dict[str, Any] = {"heartbeat_at": _iso()}
+        if key and refs and deferred_refs and in_sweep:
+            # Barrido final: no repetir; avanzar aunque vuelvan a fallar.
+            meta["deferred_sweep_failed"] = len(set(hold) | set(deferred_refs))
+            values["next_page_token"] = str(offset + page_size)
+            _import_logger.warning(
+                "guided_import deferred sweep advances job=%s offset=%d deferred=%d",
+                job_id[:8], offset, deferred,
+            )
+        elif key and refs and deferred_refs:
+            new_refs, moved = _move_refs_to_end(refs, deferred_refs)
+            meta[key] = new_refs
+            hold = list(dict.fromkeys([*hold, *deferred_refs]))
+            meta["deferred_hold"] = hold[-5000:]
+            # Lo que sigue en 'offset' ahora es la página siguiente.
+            tail_start = len(new_refs) - len([ref for ref in new_refs if ref in set(hold)])
+            if offset >= tail_start:
+                # Ya no queda lista principal: empieza el barrido final.
+                meta["deferred_sweep"] = True
+                values["next_page_token"] = str(tail_start)
+            else:
+                values["next_page_token"] = str(offset)
+            _import_logger.warning(
+                "guided_import deferred moved to end job=%s offset=%d moved=%d tail_start=%d sweep=%s",
+                job_id[:8], offset, moved, tail_start, bool(meta.get("deferred_sweep")),
+            )
+        else:
+            values["next_page_token"] = str(offset)
+        values["metadata"] = meta
+        _update_job(job_id, values)
     sustained = bool(sync_page.get("provider_blocked")) and rounds >= 2
     if not sustained and rounds < 4:
         time.sleep(min(60.0, 5.0 * rounds))
@@ -2325,6 +2380,13 @@ def _resume_incomplete_job(
         if ref_key in ("yahoo_refs", "icloud_refs"):
             original = [str(item) for item in (meta.get(ref_key) or []) if item]
             remaining = _remaining_imap_refs(account, original)
+            # DON-101: lo diferido antes va al final, para que la reanudación
+            # (que vuelve al inicio de la lista) siga con lo que no ha fallado.
+            held = [str(item) for item in (meta.get("download_retry_refs") or []) if item]
+            if held:
+                remaining, _moved_held = _move_refs_to_end(remaining, held)
+                meta["deferred_hold"] = held[-5000:]
+            meta.pop("deferred_sweep", None)
             if is_initial_guided_job(current):
                 remaining, cap_info = apply_initial_ref_cap(remaining, account)
                 meta.update({

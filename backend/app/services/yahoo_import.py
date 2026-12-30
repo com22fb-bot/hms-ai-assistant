@@ -40,6 +40,7 @@ from app.services.resilience import (
     describe_error,
     is_transient_imap_error,
     is_unique_violation,
+    sanitize_error_text as sanitize_imap_detail,
 )
 from app.utils.mail_clean import import_body
 from app.services.attachment_meta import has_attachments as _has_attachments
@@ -48,6 +49,7 @@ from app.services.attachment_meta import (
     persist_attachment_metadata_batch,
 )
 from app.services.imap_structure import (
+    ImapFetchRefused,
     ImapMessage,
     ImapStructureError,
     build_message,
@@ -156,6 +158,7 @@ MESSAGE_FETCH_ATTEMPTS = 3
 
 # --- Ritmo adaptable ante frenado de Yahoo ([LIMIT]) y cortes de conexión ---
 PROVIDER_RECONNECT_DELAYS = (2.0, 5.0, 15.0, 30.0, 60.0)
+MESSAGE_RETRY_LIMIT = 3  # intentos por mensaje antes de diferirlo (antes 5 esperas hasta 60 s)
 PROVIDER_REFUSAL_LIMIT = 3  # episodios seguidos sin éxito antes de pausar por proveedor
 _THROTTLE_MARKERS = ("[limit]", "throttl", "too many", "rate limit", "limit exceeded")
 
@@ -263,6 +266,7 @@ class ProviderPace:
         self.success_streak = 0
         self.refusal_episodes = 0
         self.deferred = 0
+        self.drop_ceiling: int | None = None
 
     def throttle_delay(self, error: BaseException | None) -> float:
         import random
@@ -275,12 +279,27 @@ class ProviderPace:
         delay = max(base, hint or 0.0)
         return delay + random.uniform(0, delay * 0.25)
 
+    def connection_drop(self) -> None:
+        """Caída de conexión durante un lote: 40→20→5→1. No vuelve a crecer por
+        encima del tamaño que provocó la caída dentro de esta sesión."""
+        self.success_streak = 0
+        smaller = self.chunk // 2 if self.chunk > 5 else (5 if self.chunk > 5 else 1)
+        if self.chunk > 20:
+            smaller = 20
+        elif self.chunk > 5:
+            smaller = 5
+        else:
+            smaller = 1
+        self.drop_ceiling = max(1, self.chunk - 1) if self.drop_ceiling is None else min(self.drop_ceiling, max(1, self.chunk - 1))
+        self.chunk = max(1, min(smaller, self.chunk - 1) if self.chunk > 1 else 1)
+
     def success(self) -> None:
         self.refusal_episodes = 0
-        if self.chunk < self.base_chunk:
+        limit = self.base_chunk if self.drop_ceiling is None else min(self.base_chunk, self.drop_ceiling)
+        if self.chunk < limit:
             self.success_streak += 1
             if self.success_streak >= 5:
-                self.chunk = min(self.base_chunk, self.chunk + max(1, self.base_chunk // 8))
+                self.chunk = min(limit, self.chunk + max(1, self.base_chunk // 8))
                 self.success_streak = 0
         if self.throttle_hits and self.chunk >= self.base_chunk:
             self.throttle_hits = 0
@@ -874,6 +893,16 @@ def _fetch_uid_message(
             raise ImapStructureError("sin respuesta")
         return build_message(client, uid, response, skip_body=skip_body)
     except ImapStructureError as error:
+        logger.warning(
+            "yahoo_import fetch failed uid=%s batch=1 cause=%s detail=%s",
+            uid, type(error).__name__, sanitize_imap_detail(str(error)),
+        )
+        if isinstance(error, ImapFetchRefused):
+            # Conserva la respuesta del servidor ([LIMIT]...) para clasificar el freno.
+            raise _provider_read_error(
+                mailbox_provider,
+                f"{label} rechazó la lectura del mensaje {uid}: {error.detail or error.status}",
+            ) from error
         raise _provider_read_error(
             mailbox_provider,
             f"{label} no devolvió el mensaje {uid}.",
@@ -894,8 +923,19 @@ def _fetch_uid_batch(
     out: dict[str, ImapMessage] = {}
     if not uids:
         return out
-    structures = fetch_structures(client, uids)
+    try:
+        structures = fetch_structures(client, uids)
+    except ImapFetchRefused as refused:
+        logger.warning(
+            "yahoo_import batch fetch refused batch=%d status=%s detail=%s first_uid=%s last_uid=%s",
+            len(uids), refused.status, sanitize_imap_detail(refused.detail), uids[0], uids[-1],
+        )
+        raise
     if not structures:
+        logger.warning(
+            "yahoo_import batch fetch empty batch=%d first_uid=%s last_uid=%s",
+            len(uids), uids[0], uids[-1],
+        )
         return out
     if imap_batch_sections_enabled():
         out = build_messages_batch(client, structures, skip_body=skip_body)
@@ -1187,16 +1227,13 @@ def sync_yahoo_page(
                 if is_login_throttle_error(error) and not _is_auth_failure(error):
                     # [LIMIT] / UNAVAILABLE / corte al iniciar sesión: esperar y
                     # reintentar; si persiste, pausa por proveedor (no interrumpir).
-                    if attempt >= len(PROVIDER_RECONNECT_DELAYS):
-                        raise ProviderThrottled(error) from error
-                    delay = PROVIDER_RECONNECT_DELAYS[attempt]
-                    attempt += 1
+                    # Un solo LOGIN por ventana de enfriamiento: repetir LOGIN
+                    # cuando Yahoo responde [LIMIT] prolonga el freno.
                     logger.warning(
-                        "yahoo_import login throttled; retry attempt=%d delay=%.1f err=%s",
-                        attempt, delay, type(error).__name__,
+                        "yahoo_import login throttled; pausing for provider cooldown err=%s",
+                        type(error).__name__,
                     )
-                    _imap_sleep(delay)
-                    continue
+                    raise ProviderThrottled(error) from error
                 if not is_imap_connection_error(error):
                     raise
                 if attempt >= len(delays):
@@ -1279,8 +1316,10 @@ def sync_yahoo_page(
         nonlocal imap_client, reconnects
         delay = PROVIDER_RECONNECT_DELAYS[min(attempt - 1, len(PROVIDER_RECONNECT_DELAYS) - 1)]
         logger.warning(
-            "yahoo_import message retry folder_role=%s uid=%s attempt=%d err=%s",
+            "yahoo_import message retry folder_role=%s uid=%s attempt=%d err=%s cause=%s detail=%s",
             _role_for_safe(folder), uid, attempt, type(error).__name__,
+            type(error.__cause__).__name__ if error.__cause__ is not None else "",
+            sanitize_imap_detail(str(error.__cause__ or error)),
         )
         if imap_client is not None and not is_imap_connection_error(error):
             # La conexión sigue abierta: esperar y repetir en la misma sesión.
@@ -1467,15 +1506,30 @@ def sync_yahoo_page(
                         except Exception as batch_error:
                             if isinstance(batch_error, ProviderThrottled):
                                 raise
-                            if is_throttle_error(batch_error):
+                            if isinstance(batch_error, ImapFetchRefused) and not is_throttle_error(batch_error):
+                                # El lote fue rechazado sin freno: probar mensaje por mensaje.
+                                logger.warning(
+                                    "yahoo_import batch refused; per-message fallback batch=%d status=%s",
+                                    len(chunk), batch_error.status,
+                                )
+                            elif is_throttle_error(batch_error):
                                 # Yahoo pide ir más despacio: lote más chico, espera creciente
                                 # con jitter y se sigue mensaje por mensaje (no es error).
                                 delay = pace.throttle_delay(batch_error)
                                 logger.warning(
-                                    "yahoo_import throttled ([LIMIT]); chunk=%d delay=%.1f", pace.chunk, delay,
+                                    "yahoo_import throttled ([LIMIT]); chunk=%d delay=%.1f; deferring instead of per-message retries",
+                                    pace.chunk, delay,
                                 )
                                 _imap_sleep(delay)
+                                # No repetir el lote mensaje por mensaje: eso multiplica
+                                # las peticiones justo cuando el proveedor pide frenar.
+                                raise batch_error
                             elif is_imap_connection_error(batch_error):
+                                pace.connection_drop()
+                                logger.warning(
+                                    "yahoo_import batch connection lost batch=%d next_chunk=%d first_uid=%s err=%s",
+                                    len(chunk), pace.chunk, chunk[0], type(batch_error).__name__,
+                                )
                                 raise
                             logger.warning("batch fetch failed; per-message fallback", exc_info=True)
                         finally:
@@ -1500,7 +1554,7 @@ def sync_yahoo_page(
                             except Exception as single_error:
                                 fetch_attempt += 1
                                 throttled = is_throttle_error(single_error)
-                                if throttled and fetch_attempt < len(PROVIDER_RECONNECT_DELAYS) and not connection_lost:
+                                if throttled and fetch_attempt < MESSAGE_RETRY_LIMIT and not connection_lost:
                                     delay = pace.throttle_delay(single_error)
                                     individual_fetch_retries += 1
                                     _imap_sleep(delay)
@@ -1509,7 +1563,7 @@ def sync_yahoo_page(
                                     connection_lost
                                     or isinstance(single_error, ImapConnectionLost)
                                     or throttled
-                                    or fetch_attempt >= len(PROVIDER_RECONNECT_DELAYS)
+                                    or fetch_attempt >= MESSAGE_RETRY_LIMIT
                                     or individual_fetch_retries >= 60
                                     or not (
                                         isinstance(single_error.__cause__, ImapStructureError)
